@@ -67,6 +67,9 @@ import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.model.Business
 import space.altavox.domain.settings.parseTaxRateBasisPoints
+import space.altavox.ui.components.BrandMarkStyle
+import space.altavox.ui.components.UniversalPosLogoMark
+import space.altavox.ui.theme.BrandDeepGreen
 import space.altavox.ui.theme.LocalPosColors
 
 private data class BusinessTypeChoice(
@@ -179,17 +182,16 @@ fun WorkspaceLoadingScreen(
                     ) {}
                 }
                 Surface(
-                    modifier = Modifier.size(76.dp),
+                    modifier = Modifier.size(80.dp),
                     shape = CircleShape,
-                    color = colors.primaryContainer,
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.2f))
+                    color = BrandDeepGreen,
+                    border = BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.25f))
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "UP",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Black,
-                            color = colors.onPrimaryContainer
+                        UniversalPosLogoMark(
+                            style = BrandMarkStyle.THREE_D,
+                            size = 78.dp,
+                            modifier = Modifier.testTag("workspace_loading_brand_logo")
                         )
                     }
                 }

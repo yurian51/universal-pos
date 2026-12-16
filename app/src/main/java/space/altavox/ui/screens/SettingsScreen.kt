@@ -154,11 +154,8 @@ import space.altavox.domain.settings.resolveIntegrationStatusAfterEdit
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
-import space.altavox.ui.auth.linkGoogleProvider
 import space.altavox.ui.auth.reauthenticateWithGoogle
-import space.altavox.ui.auth.reauthenticateWithPassword
 import space.altavox.ui.auth.signOutUser
-import space.altavox.ui.auth.unlinkAuthProvider
 import space.altavox.domain.model.UserDirectoryEntry
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.BusinessLogoUtils
@@ -176,9 +173,7 @@ import space.altavox.ui.screens.engines.QrMatrixCanvas
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
-import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -2170,6 +2165,13 @@ private fun BusinessSettingsEditor(
     var reminderWhatsapp by remember(biz.id) { mutableStateOf(biz.reminderWhatsappEnabled) }
     var reminderSms by remember(biz.id) { mutableStateOf(biz.reminderSmsEnabled) }
     var reminderPush by remember(biz.id) { mutableStateOf(biz.reminderPushEnabled) }
+    var debtLockScreenMasked by remember(biz.id) { mutableStateOf(biz.debtReminderLockScreenMasked) }
+    var debtQuietStartInput by remember(biz.id) { mutableStateOf(biz.debtReminderQuietStartHour.coerceIn(0, 23).toString()) }
+    var debtQuietEndInput by remember(biz.id) { mutableStateOf(biz.debtReminderQuietEndHour.coerceIn(0, 23).toString()) }
+    var debtGraceDaysInput by remember(biz.id) { mutableStateOf(biz.debtOverdueGraceDays.coerceIn(0L, 90L).toString()) }
+    var defaultCreditTermsInput by remember(biz.id) { mutableStateOf(biz.defaultCreditTermsDays.coerceIn(1L, 365L).toString()) }
+    var debtTemplateEn by remember(biz.id) { mutableStateOf(biz.debtReminderTemplateEn) }
+    var debtTemplateSw by remember(biz.id) { mutableStateOf(biz.debtReminderTemplateSw) }
     var autoBackupFrequency by remember(biz.id) { mutableStateOf(biz.autoBackupFrequency.ifBlank { "OFF" }) }
 
     var showTaxRateDialog by remember { mutableStateOf(false) }
@@ -3232,7 +3234,7 @@ private fun BusinessSettingsEditor(
             border = cardBorder
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Payment Reminders & Auto-Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(if (isSw) "Vikumbusho vya Madeni na Hifadhi" else "Customer Credit, Smart Reminders & Auto-Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("WhatsApp payment due reminders", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = reminderWhatsapp, onCheckedChange = { reminderWhatsapp = it }, modifier = Modifier.testTag("reminder_whatsapp_toggle"))
@@ -3244,6 +3246,84 @@ private fun BusinessSettingsEditor(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("In-app low stock & overdue push alerts", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = reminderPush, onCheckedChange = { reminderPush = it }, modifier = Modifier.testTag("reminder_push_toggle"))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (isSw) "Ficha majina kwenye skrini iliyofungwa" else "Hide debt amounts on lock screen", style = MaterialTheme.typography.bodySmall)
+                        Text(if (isSw) "Hutumia muhtasari wa faragha (VISIBILITY_PRIVATE)" else "Uses privacy-safe public fallback text", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
+                    Switch(enabled = canManageSettings, checked = debtLockScreenMasked, onCheckedChange = { debtLockScreenMasked = it }, modifier = Modifier.testTag("debt_reminder_lock_screen_switch"))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = defaultCreditTermsInput,
+                        onValueChange = { defaultCreditTermsInput = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Default Terms (days)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("default_credit_terms_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = debtGraceDaysInput,
+                        onValueChange = { debtGraceDaysInput = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Overdue Grace (days)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("debt_grace_days_input")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = debtQuietStartInput,
+                        onValueChange = { debtQuietStartInput = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Quiet Start Hr (0-23)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("debt_quiet_start_input")
+                    )
+                    OutlinedTextField(
+                        enabled = canManageSettings,
+                        value = debtQuietEndInput,
+                        onValueChange = { debtQuietEndInput = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Quiet End Hr (0-23)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("debt_quiet_end_input")
+                    )
+                }
+                OutlinedTextField(
+                    enabled = canManageSettings,
+                    value = debtTemplateEn,
+                    onValueChange = { debtTemplateEn = it },
+                    label = { Text("Reminder Template (English)") },
+                    supportingText = { Text("Placeholders: {customerName}, {businessName}, {amount}, {invoiceRef}, {dueDate}") },
+                    modifier = Modifier.fillMaxWidth().testTag("debt_template_en_input")
+                )
+                OutlinedTextField(
+                    enabled = canManageSettings,
+                    value = debtTemplateSw,
+                    onValueChange = { debtTemplateSw = it },
+                    label = { Text("Reminder Template (Kiswahili)") },
+                    modifier = Modifier.fillMaxWidth().testTag("debt_template_sw_input")
+                )
+                OutlinedButton(
+                    enabled = reminderPush,
+                    onClick = {
+                        space.altavox.nativebridge.services.DebtReminderScheduler(context.applicationContext).triggerImmediateCheck(
+                            businessId = biz.id,
+                            businessName = name.ifBlank { biz.name },
+                            currency = currency.ifBlank { biz.currency },
+                            lockScreenMasked = debtLockScreenMasked,
+                            quietStartHour = (debtQuietStartInput.toIntOrNull() ?: 21).coerceIn(0, 23),
+                            quietEndHour = (debtQuietEndInput.toIntOrNull() ?: 7).coerceIn(0, 23)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("test_debt_reminder_check_button")
+                ) {
+                    Text(if (isSw) "Kagua Vikumbusho vya Madeni Sasa" else "Run Debt Reminder Check Now")
                 }
                 Text("Scheduled Workspace Auto-Backup", style = MaterialTheme.typography.labelMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3350,6 +3430,13 @@ private fun BusinessSettingsEditor(
                         reminderWhatsappEnabled = reminderWhatsapp,
                         reminderSmsEnabled = reminderSms,
                         reminderPushEnabled = reminderPush,
+                        debtReminderLockScreenMasked = debtLockScreenMasked,
+                        debtReminderQuietStartHour = (debtQuietStartInput.toIntOrNull() ?: 21).coerceIn(0, 23),
+                        debtReminderQuietEndHour = (debtQuietEndInput.toIntOrNull() ?: 7).coerceIn(0, 23),
+                        debtOverdueGraceDays = (debtGraceDaysInput.toLongOrNull() ?: 0L).coerceIn(0L, 90L),
+                        defaultCreditTermsDays = (defaultCreditTermsInput.toLongOrNull() ?: 14L).coerceIn(1L, 365L),
+                        debtReminderTemplateEn = debtTemplateEn.trim().ifBlank { biz.debtReminderTemplateEn },
+                        debtReminderTemplateSw = debtTemplateSw.trim().ifBlank { biz.debtReminderTemplateSw },
                         autoBackupFrequency = autoBackupFrequency
                     )
                 ) { result ->
@@ -4000,15 +4087,8 @@ private fun SecurityPrinterBackupTab(
         }
 
         val currentFirebaseUser = Firebase.auth.currentUser
-        var providerRefreshTick by remember { mutableIntStateOf(0) }
-        var linkingProviderId by remember { mutableStateOf<String?>(null) }
-        val linkedProviderIds = remember(currentFirebaseUser?.uid, providerRefreshTick) {
-            currentFirebaseUser?.providerData
-                ?.map { it.providerId }
-                ?.filter { it != "firebase" }
-                ?.toSet()
-                .orEmpty()
-        }
+        val googleLinked = currentFirebaseUser?.providerData
+            ?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -4019,136 +4099,47 @@ private fun SecurityPrinterBackupTab(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
                     Text(
-                        if (state.language == "sw") "Njia za Kuingia" else "Connected Sign-In Methods",
+                        if (state.language == "sw") "Njia ya Kuingia" else "Sign-In Method",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
                     if (state.language == "sw") {
-                        "Akaunti yako inatumia Barua pepe, Namba ya Simu, au Google. Unaweza kuunganisha Google hapa chini."
+                        "Biashara hii inatumia Google Sign-In pekee kwa usalama wa akaunti na hifadhi ya wingu."
                     } else {
-                        "Workspace sign-in is restricted to Email, Phone Number, and Google. Link or unlink Google below."
+                        "Workspace access uses Google Sign-In exclusively for verified account security and cloud sync."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = posColors.mutedText
                 )
-                val emailLinked = EmailAuthProvider.PROVIDER_ID in linkedProviderIds
-                val phoneLinked = PhoneAuthProvider.PROVIDER_ID in linkedProviderIds
-                val googleLinked = GoogleAuthProvider.PROVIDER_ID in linkedProviderIds
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (state.language == "sw") "Barua pepe na Nenosiri" else "Email & Password",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (emailLinked) {
-                                currentFirebaseUser?.email?.takeIf { it.isNotBlank() }
-                                    ?: if (state.language == "sw") "Imeunganishwa" else "Linked"
-                            } else {
-                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (emailLinked) posColors.success else posColors.mutedText
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            if (state.language == "sw") "Namba ya Simu (SMS)" else "Phone Number (SMS)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (phoneLinked) {
-                                currentFirebaseUser?.phoneNumber?.takeIf { it.isNotBlank() }
-                                    ?: if (state.language == "sw") "Imeunganishwa" else "Linked"
-                            } else {
-                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (phoneLinked) posColors.success else posColors.mutedText
-                        )
-                    }
-                }
-                val isGoogleBusy = linkingProviderId == GoogleAuthProvider.PROVIDER_ID
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Google", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Google Sign-In", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             text = if (googleLinked) {
-                                if (state.language == "sw") "Imeunganishwa" else "Linked"
+                                currentFirebaseUser?.email?.takeIf { it.isNotBlank() }
+                                    ?: if (state.language == "sw") "Imeunganishwa" else "Connected"
                             } else {
-                                if (state.language == "sw") "Haijaunganishwa" else "Not linked"
+                                if (state.language == "sw") "Haijaunganishwa" else "Not connected"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (googleLinked) posColors.success else posColors.mutedText
                         )
                     }
-                    if (googleLinked) {
-                        OutlinedButton(
-                            enabled = !isGoogleBusy && linkedProviderIds.size > 1,
-                            onClick = {
-                                linkingProviderId = GoogleAuthProvider.PROVIDER_ID
-                                unlinkAuthProvider(
-                                    providerId = GoogleAuthProvider.PROVIDER_ID,
-                                    scope = scope,
-                                    onUnlinkSuccess = {
-                                        linkingProviderId = null
-                                        providerRefreshTick++
-                                        statusText = "Google unlinked from your account."
-                                    },
-                                    onUnlinkError = { msg ->
-                                        linkingProviderId = null
-                                        statusText = msg
-                                    }
-                                )
-                            },
-                            modifier = Modifier.testTag("unlink_provider_${GoogleAuthProvider.PROVIDER_ID}")
-                        ) {
-                            Text(if (isGoogleBusy) "..." else if (state.language == "sw") "Tenganisha" else "Unlink")
-                        }
-                    } else {
-                        FilledTonalButton(
-                            enabled = !isGoogleBusy && linkingProviderId == null,
-                            onClick = {
-                                linkingProviderId = GoogleAuthProvider.PROVIDER_ID
-                                linkGoogleProvider(
-                                    context = context,
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    onLinkSuccess = {
-                                        linkingProviderId = null
-                                        providerRefreshTick++
-                                        statusText = "Google Sign-In linked to your account."
-                                    },
-                                    onLinkError = { msg ->
-                                        linkingProviderId = null
-                                        statusText = msg
-                                    }
-                                )
-                            },
-                            modifier = Modifier.testTag("link_provider_${GoogleAuthProvider.PROVIDER_ID}")
-                        ) {
-                            Text(if (isGoogleBusy) "..." else if (state.language == "sw") "Unganisha" else "Link")
-                        }
-                    }
+                    PosStatusBadge(
+                        label = if (googleLinked) {
+                            if (state.language == "sw") "HAI" else "ACTIVE"
+                        } else {
+                            if (state.language == "sw") "ZIMA" else "INACTIVE"
+                        },
+                        foreground = if (googleLinked) posColors.success else posColors.mutedText,
+                        container = if (googleLinked) posColors.successContainer else MaterialTheme.colorScheme.surfaceVariant
+                    )
                 }
             }
         }
@@ -4680,20 +4671,12 @@ private fun DeleteAccountSecurityDialog(
     val posColors = LocalPosColors.current
     val user = Firebase.auth.currentUser
     val userEmail = user?.email ?: state.userProfile?.email.orEmpty()
-    val hasPasswordProvider = remember(user) {
-        user?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
-    }
     val hasGoogleProvider = remember(user) {
         user?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
     }
-    val hasPhoneOnlyProvider = remember(hasPasswordProvider, hasGoogleProvider, user) {
-        !hasPasswordProvider && !hasGoogleProvider &&
-            user?.providerData?.any { it.providerId == PhoneAuthProvider.PROVIDER_ID } == true
-    }
 
-    var secondaryVerified by remember(hasPhoneOnlyProvider) { mutableStateOf(hasPhoneOnlyProvider) }
+    var secondaryVerified by remember(hasGoogleProvider) { mutableStateOf(false) }
     var deviceLockVerified by remember { mutableStateOf(false) }
-    var passwordInput by remember { mutableStateOf("") }
     var impactChecked by remember { mutableStateOf(false) }
     var phraseInput by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -4757,66 +4740,31 @@ private fun DeleteAccountSecurityDialog(
                         Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.success, modifier = Modifier.size(18.dp))
                         Text("Firebase account identity re-verified.", style = MaterialTheme.typography.bodySmall, color = posColors.success, fontWeight = FontWeight.SemiBold)
                     }
-                } else {
-                    if (hasPasswordProvider) {
-                        OutlinedTextField(
-                            value = passwordInput,
-                            onValueChange = { passwordInput = it },
-                            label = { Text("Re-enter Account Password") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("delete_account_password_input")
-                        )
-                        Button(
-                            enabled = passwordInput.isNotBlank() && !isProcessing,
-                            onClick = {
-                                isProcessing = true
-                                authError = null
-                                scope.launch {
-                                    reauthenticateWithPassword(userEmail, passwordInput)
-                                        .onSuccess {
-                                            secondaryVerified = true
-                                            passwordInput = ""
-                                        }
-                                        .onFailure {
-                                            authError = it.localizedMessage ?: "Password verification failed"
-                                        }
+                } else if (hasGoogleProvider) {
+                    OutlinedButton(
+                        enabled = !isProcessing,
+                        onClick = {
+                            isProcessing = true
+                            authError = null
+                            reauthenticateWithGoogle(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onReauthSuccess = {
                                     isProcessing = false
+                                    secondaryVerified = true
+                                },
+                                onReauthError = { msg ->
+                                    isProcessing = false
+                                    authError = msg
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("verify_password_reauth_button")
-                        ) {
-                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Verify Password")
-                        }
-                    }
-                    if (hasGoogleProvider) {
-                        OutlinedButton(
-                            enabled = !isProcessing,
-                            onClick = {
-                                isProcessing = true
-                                authError = null
-                                reauthenticateWithGoogle(
-                                    context = context,
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    onReauthSuccess = {
-                                        isProcessing = false
-                                        secondaryVerified = true
-                                    },
-                                    onReauthError = { msg ->
-                                        isProcessing = false
-                                        authError = msg
-                                    }
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
-                        ) {
-                            Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Re-Verify with Google Sign-In")
-                        }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Re-Verify with Google Sign-In")
                     }
                 }
 

@@ -22,6 +22,11 @@ import space.altavox.domain.model.PurchaseLineInput
 import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
 import space.altavox.domain.model.RegisteredDevice
+import space.altavox.data.local.OfflineDebtPaymentQueueEntity
+import space.altavox.domain.finance.CustomerDebtEngine
+import space.altavox.domain.model.DebtFollowUpAction
+import space.altavox.domain.model.DebtReminder
+import space.altavox.domain.model.PromiseToPay
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockCountLineInput
 import space.altavox.domain.model.StoreOrder
@@ -61,7 +66,11 @@ data class BusinessSuiteUiState(
     val businessInvitations: List<BusinessInvitation> = emptyList(),
     val roleTemplates: List<CustomRoleTemplate> = emptyList(),
     val registeredDevices: List<RegisteredDevice> = emptyList(),
-    val vaultGoals: List<BusinessVaultGoal> = emptyList()
+    val vaultGoals: List<BusinessVaultGoal> = emptyList(),
+    val debtReminders: List<DebtReminder> = emptyList(),
+    val promisesToPay: List<PromiseToPay> = emptyList(),
+    val debtFollowUps: List<DebtFollowUpAction> = emptyList(),
+    val offlineDebtPayments: List<OfflineDebtPaymentQueueEntity> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -119,7 +128,28 @@ class BusinessSuiteViewModelDelegate(
                 safeStream(emptyList()) { staffRepo.observeRoleTemplates(bizId) },
                 safeStream(emptyList()) { staffRepo.observeRegisteredDevices(bizId) }
             ) { invitations, templates, devices -> Triple(invitations, templates, devices) }
-            combine(partA, partB, partC, partD, staff) { a, b, c, d, staffData ->
+            val debtData = combine(
+                safeStream(emptyList()) { suiteRepo.observeDebtReminders(bizId) },
+                safeStream(emptyList()) { suiteRepo.observePromisesToPay(bizId) },
+                safeStream(emptyList()) { suiteRepo.observeDebtFollowUps(bizId) },
+                safeStream(emptyList()) { suiteRepo.observeOfflineDebtPayments(bizId) }
+            ) { reminders, promises, followUps, offlinePays ->
+                listOf<Any>(reminders, promises, followUps, offlinePays)
+            }
+            val primaryCombined = combine(partA, partB, partC, partD, staff) { a, b, c, d, staffData ->
+                listOf<Any>(a, b, c, d, staffData)
+            }
+            combine(primaryCombined, debtData) { primary, debt ->
+                @Suppress("UNCHECKED_CAST")
+                val a = primary[0] as List<Any>
+                @Suppress("UNCHECKED_CAST")
+                val b = primary[1] as List<Any>
+                @Suppress("UNCHECKED_CAST")
+                val c = primary[2] as List<Any>
+                @Suppress("UNCHECKED_CAST")
+                val d = primary[3] as List<Any>
+                @Suppress("UNCHECKED_CAST")
+                val staffData = primary[4] as Triple<List<BusinessInvitation>, List<CustomRoleTemplate>, List<RegisteredDevice>>
                 @Suppress("UNCHECKED_CAST")
                 BusinessSuiteUiState(
                     saleDocuments = (a[0] as List<SaleDocument>).sortedByDescending { it.createdAt?.seconds ?: 0L },
@@ -144,7 +174,11 @@ class BusinessSuiteViewModelDelegate(
                         it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L
                     },
                     roleTemplates = staffData.second.sortedBy { it.name },
-                    registeredDevices = staffData.third.sortedByDescending { it.lastActiveEpochMs }
+                    registeredDevices = staffData.third.sortedByDescending { it.lastActiveEpochMs },
+                    debtReminders = (debt[0] as List<DebtReminder>).sortedBy { it.scheduledEpochMs },
+                    promisesToPay = (debt[1] as List<PromiseToPay>).sortedBy { it.promisedDateIso },
+                    debtFollowUps = (debt[2] as List<DebtFollowUpAction>).sortedByDescending { it.actionEpochMs },
+                    offlineDebtPayments = debt[3] as List<OfflineDebtPaymentQueueEntity>
                 )
             }
         }
@@ -339,14 +373,36 @@ class BusinessSuiteViewModelDelegate(
         referenceNo: String = "",
         linkedPurchaseId: String = "",
         notes: String = "",
-        invoiceAllocations: List<Map<String, Any>> = emptyList()
+        invoiceAllocations: List<Map<String, Any>> = emptyList(),
+        idempotencyKey: String = ""
     ) {
         val base = baseStateFlow.value
         val biz = base.activeBusiness ?: return
         val branch = base.activeBranch ?: return
-        if (!base.hasPermission(PosPermission.ACCESS_FINANCIALS) && !base.hasPermission(PosPermission.CREATE_SALES)) {
+        val hasDebtPerm = base.hasPermission(PosPermission.RECORD_DEBT_PAYMENTS) ||
+            base.hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+            base.hasPermission(PosPermission.CREATE_SALES)
+        if (!hasDebtPerm) {
             notifyFn("Permission denied")
             return
+        }
+        val effectiveAllocations = if (
+            direction == "IN" &&
+            partyType == "CUSTOMER" &&
+            invoiceAllocations.isEmpty()
+        ) {
+            CustomerDebtEngine.planFifoAllocation(
+                paymentAmountMinor = amountMinor,
+                openSales = base.sales.filter { it.customerId == partyId }
+            ).map { plan ->
+                mapOf<String, Any>(
+                    "docId" to plan.saleId,
+                    "receiptNumber" to plan.receiptNumber,
+                    "allocatedMinor" to plan.allocatedMinor
+                )
+            }
+        } else {
+            invoiceAllocations
         }
         val (actorName, actorRole) = actorInfo()
         scope.launch {
@@ -366,12 +422,103 @@ class BusinessSuiteViewModelDelegate(
                 activeCashSessionId = base.openCashSession?.id,
                 actorName = actorName,
                 actorRole = actorRole,
-                invoiceAllocations = invoiceAllocations
+                invoiceAllocations = effectiveAllocations,
+                idempotencyKey = idempotencyKey,
+                isOfflineMode = base.isOfflineMode
             ).onSuccess { num ->
-                notifyFn("${if (direction == "IN") "Payment-In" else "Payment-Out"} $num posted")
+                val label = if (base.isOfflineMode && direction == "IN" && partyType == "CUSTOMER") {
+                    "Queued offline debt payment $num"
+                } else {
+                    "${if (direction == "IN") "Payment-In" else "Payment-Out"} $num posted"
+                }
+                notifyFn(label)
             }.onFailure {
                 notifyFn(it.message ?: "Party payment failed")
             }
+        }
+    }
+
+    fun reversePartyPayment(payment: PartyPayment, reason: String) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        val canReverse = base.hasPermission(PosPermission.REVERSE_PAYMENTS) ||
+            base.hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+            base.hasPermission(PosPermission.MANAGE_ACCOUNTING)
+        if (!canReverse) {
+            notifyFn("Permission denied: REVERSE_PAYMENTS or ACCESS_FINANCIALS required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.reversePartyPaymentAtomic(
+                business = biz,
+                payment = payment,
+                reason = reason,
+                actorName = actorName,
+                actorRole = actorRole,
+                activeCashSessionId = base.openCashSession?.id
+            ).onSuccess { revNum ->
+                notifyFn("Payment reversed ($revNum) with ledger compensation")
+            }.onFailure {
+                notifyFn(it.message ?: "Payment reversal failed")
+            }
+        }
+    }
+
+    fun saveDebtReminder(reminder: DebtReminder) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        val canManage = base.hasPermission(PosPermission.MANAGE_DEBT_RECOVERY) ||
+            base.hasPermission(PosPermission.RECORD_DEBT_PAYMENTS) ||
+            base.hasPermission(PosPermission.CREATE_SALES)
+        if (!canManage) {
+            notifyFn("Permission denied: MANAGE_DEBT_RECOVERY required")
+            return
+        }
+        val (actorName, _) = actorInfo()
+        scope.launch {
+            suiteRepo.saveDebtReminder(biz, reminder, actorName)
+                .onSuccess { notifyFn("Debt reminder scheduled") }
+                .onFailure { notifyFn(it.message ?: "Failed to save reminder") }
+        }
+    }
+
+    fun updateDebtReminderStatus(reminderId: String, status: String, snoozedUntilEpochMs: Long = 0L) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        scope.launch {
+            suiteRepo.updateDebtReminderStatus(biz.id, reminderId, status, snoozedUntilEpochMs)
+                .onSuccess { notifyFn("Reminder updated ($status)") }
+                .onFailure { notifyFn(it.message ?: "Failed to update reminder") }
+        }
+    }
+
+    fun savePromiseToPay(promise: PromiseToPay) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        val canManage = base.hasPermission(PosPermission.MANAGE_DEBT_RECOVERY) ||
+            base.hasPermission(PosPermission.RECORD_DEBT_PAYMENTS) ||
+            base.hasPermission(PosPermission.CREATE_SALES)
+        if (!canManage) {
+            notifyFn("Permission denied: MANAGE_DEBT_RECOVERY required")
+            return
+        }
+        val (actorName, actorRole) = actorInfo()
+        scope.launch {
+            suiteRepo.savePromiseToPay(biz, promise, actorName, actorRole)
+                .onSuccess { notifyFn("Promise to pay saved (${promise.promisedDateIso})") }
+                .onFailure { notifyFn(it.message ?: "Failed to save promise to pay") }
+        }
+    }
+
+    fun logDebtFollowUp(followUp: DebtFollowUpAction) {
+        val base = baseStateFlow.value
+        val biz = base.activeBusiness ?: return
+        val (actorName, _) = actorInfo()
+        scope.launch {
+            suiteRepo.logDebtFollowUp(biz, followUp, actorName)
+                .onSuccess { notifyFn("Follow-up logged (${followUp.channel})") }
+                .onFailure { notifyFn(it.message ?: "Failed to log follow-up") }
         }
     }
 

@@ -98,6 +98,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,15 +116,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.storage.FirebaseStorage
-import com.google.firebase.storage.StorageMetadata
-import com.google.firebase.storage.StorageReference
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import space.altavox.domain.catalog.CatalogImageDiagnostic
+import space.altavox.domain.catalog.CatalogImageDiagnosticException
+import space.altavox.domain.catalog.CatalogImageErrorCode
+import space.altavox.domain.catalog.CatalogImageSaveOutcome
+import space.altavox.domain.catalog.CatalogImageStoragePath
+import space.altavox.domain.catalog.CatalogImageSyncStatus
+import space.altavox.domain.catalog.ProductImageState
+import space.altavox.domain.catalog.StagedCatalogImage
 import space.altavox.ui.components.CatalogImageUtils
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
@@ -124,8 +133,8 @@ import space.altavox.nativebridge.services.InventoryAlertEvaluator
 import space.altavox.nativebridge.services.InventoryMonitorScheduler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import java.io.File
 import java.time.LocalDate
-import java.util.UUID
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.engines.ScannedCodeParser
@@ -143,6 +152,8 @@ import space.altavox.domain.model.IndustryProfile
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.StockCountLineInput
+import space.altavox.domain.model.StockTransferLine
+import space.altavox.domain.model.StockTransferStatus
 import space.altavox.domain.model.Warehouse
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
@@ -348,11 +359,19 @@ fun InventoryScreen(
         }
     ) { pad ->
         Column(modifier = Modifier.fillMaxSize().padding(pad).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val (productCountTotal, serviceCountTotal) = remember(state.products) {
+                var pCount = 0
+                var sCount = 0
+                for (item in state.products) {
+                    if (item.isService) sCount++ else pCount++
+                }
+                pCount to sCount
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
                 PosPageHeader(
                     title = state.strings.inventory,
-                    subtitle = if (state.language == "sw") "${state.products.count { !it.isService }} bidhaa • ${state.products.count { it.isService }} huduma • ${state.stockMovements.size} miamala ya stoo" else "${state.products.count { !it.isService }} products • ${state.products.count { it.isService }} services • ${state.stockMovements.size} stock movements"
+                    subtitle = if (state.language == "sw") "$productCountTotal bidhaa • $serviceCountTotal huduma • ${state.stockMovements.size} miamala ya stoo" else "$productCountTotal products • $serviceCountTotal services • ${state.stockMovements.size} stock movements"
                 )
             }
             ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
@@ -361,7 +380,7 @@ fun InventoryScreen(
                     onClick = { selectedTab = 0 },
                     text = {
                         Text(
-                            if (state.language == "sw") "Bidhaa ${state.products.count { !it.isService }}" else "Products ${state.products.count { !it.isService }}",
+                            if (state.language == "sw") "Bidhaa $productCountTotal" else "Products $productCountTotal",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -372,7 +391,7 @@ fun InventoryScreen(
                     onClick = { selectedTab = 1 },
                     text = {
                         Text(
-                            if (state.language == "sw") "Huduma ${state.products.count { it.isService }}" else "Services ${state.products.count { it.isService }}",
+                            if (state.language == "sw") "Huduma $serviceCountTotal" else "Services $serviceCountTotal",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -404,6 +423,24 @@ fun InventoryScreen(
                     onClick = { selectedTab = 5 },
                     text = { Text(if (state.language == "sw") "Hesabu" else "Stocktakes", maxLines = 1) }
                 )
+                val activeBranchTransferCount = state.stockTransfers.count {
+                    it.status in StockTransferStatus.ACTIVE_WORKFLOW_STATUSES
+                }
+                Tab(
+                    selected = selectedTab == 6,
+                    onClick = { selectedTab = 6 },
+                    modifier = Modifier.testTag("inventory_tab_branch_sync"),
+                    text = {
+                        Text(
+                            text = if (state.language == "sw") {
+                                if (activeBranchTransferCount > 0) "Matawi ($activeBranchTransferCount)" else "Matawi"
+                            } else {
+                                if (activeBranchTransferCount > 0) "Branch Sync ($activeBranchTransferCount)" else "Branch Sync"
+                            },
+                            maxLines = 1
+                        )
+                    }
+                )
             }
 
             if (selectedTab == 0) {
@@ -428,7 +465,7 @@ fun InventoryScreen(
                     )
                 )
                 val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                val productStock = state.products.filterNot { it.isService }
+                val productStock = remember(state.products) { state.products.filterNot { it.isService } }
                 val today = remember { LocalDate.now() }
                 val expiryBucket: (Product) -> InventoryExpiryStatus? = { product ->
                     if (product.stockQty > 0L) InventoryExpiryEvaluator.status(product.expiryDateIso, today) else null
@@ -754,11 +791,17 @@ fun InventoryScreen(
                         }
                     )
                 }
-                val categories = remember(state.products) {
-                    state.products.filterNot { it.isService }.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                val categories = remember(productStock) {
+                    productStock.map { it.category.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
-                val units = remember(state.products) {
-                    state.products.filterNot { it.isService }.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
+                val categoryCounts = remember(productStock) {
+                    productStock.groupingBy { it.category.trim().lowercase(java.util.Locale.ROOT) }.eachCount()
+                }
+                val archivedProductCount = remember(productStock, activeProductCount) {
+                    (productStock.size - activeProductCount).coerceAtLeast(0)
+                }
+                val units = remember(productStock) {
+                    productStock.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted()
                 }
                 var unitFilterExpanded by remember { mutableStateOf(false) }
                 Row(
@@ -768,9 +811,9 @@ fun InventoryScreen(
                 ) {
                     listOf("ACTIVE", "ARCHIVED", "ALL").forEach { status ->
                         val count = when (status) {
-                            "ACTIVE" -> state.products.count { !it.isService && it.isActive }
-                            "ARCHIVED" -> state.products.count { !it.isService && !it.isActive }
-                            else -> state.products.count { !it.isService }
+                            "ACTIVE" -> activeProductCount
+                            "ARCHIVED" -> archivedProductCount
+                            else -> productStock.size
                         }
                         FilterChip(
                             selected = selectedProductStatus == status,
@@ -842,7 +885,7 @@ fun InventoryScreen(
                     }
                     Box {
                         val selectedCategoryCount = categories.firstOrNull { it.equals(selectedCategory, ignoreCase = true) }
-                            ?.let { categoryName -> state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) } }
+                            ?.let { categoryName -> categoryCounts[categoryName.lowercase(java.util.Locale.ROOT)] ?: 0 }
                         FilterChip(
                             selected = selectedCategory != "ALL",
                             onClick = { categoryFilterExpanded = true },
@@ -875,7 +918,7 @@ fun InventoryScreen(
                                 }
                             )
                             categories.forEach { categoryName ->
-                                val count = state.products.count { !it.isService && it.category.equals(categoryName, ignoreCase = true) }
+                                val count = categoryCounts[categoryName.lowercase(java.util.Locale.ROOT)] ?: 0
                                 DropdownMenuItem(
                                     text = { Text("$categoryName ($count)") },
                                     onClick = {
@@ -955,39 +998,56 @@ fun InventoryScreen(
                         )
                     }
                 }
-                val filtered = state.products.filter { product ->
-                    if (product.isService) return@filter false
-                    val matchesSearch = search.isBlank() || product.name.contains(search, true) ||
-                        product.sku.contains(search, true) || product.barcode.contains(search, true)
-                    val matchesCategory = selectedCategory == "ALL" ||
-                        product.category.equals(selectedCategory, ignoreCase = true)
-                    val matchesUnit = selectedUnit == "ALL" ||
-                        product.unit.equals(selectedUnit, ignoreCase = true)
-                    val matchesWarehouse = selectedWarehouseId == "ALL" ||
-                        product.warehouseId == selectedWarehouseId ||
-                        (product.warehouseId.isBlank() && defaultWarehouseId == selectedWarehouseId)
-                    val matchesStatus = when (selectedProductStatus) {
-                        "ACTIVE" -> product.isActive
-                        "ARCHIVED" -> !product.isActive
-                        else -> true
-                    }
-                    val matchesStockHealth = when (stockHealthFilter) {
-                        "LOW" -> product.id in lowStockOrder
-                        "OUT" -> product.id in outOfStockIds
-                        else -> true
-                    }
-                    val matchesExpiry = when (expiryFilter) {
-                        "EXPIRING" -> product.id in expiringProductIds
-                        "EXPIRED" -> product.id in expiredProductIds
-                        else -> true
-                    }
-                    matchesSearch && matchesCategory && matchesUnit && matchesWarehouse && matchesStatus && matchesStockHealth && matchesExpiry
-                }.let { list ->
-                    when {
-                        expiryFilter != "ALL" -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
-                        stockHealthFilter != "ALL" -> list.sortedBy { lowStockOrder[it.id] ?: Int.MAX_VALUE }
-                        pharmacyEnabled -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
-                        else -> list
+                val filtered = remember(
+                    productStock,
+                    search,
+                    selectedCategory,
+                    selectedUnit,
+                    selectedWarehouseId,
+                    defaultWarehouseId,
+                    selectedProductStatus,
+                    stockHealthFilter,
+                    expiryFilter,
+                    lowStockOrder,
+                    outOfStockIds,
+                    expiringProductIds,
+                    expiredProductIds,
+                    pharmacyEnabled
+                ) {
+                    val cleanSearch = search.trim()
+                    productStock.filter { product ->
+                        val matchesSearch = cleanSearch.isEmpty() || product.name.contains(cleanSearch, true) ||
+                            product.sku.contains(cleanSearch, true) || product.barcode.contains(cleanSearch, true)
+                        val matchesCategory = selectedCategory == "ALL" ||
+                            product.category.equals(selectedCategory, ignoreCase = true)
+                        val matchesUnit = selectedUnit == "ALL" ||
+                            product.unit.equals(selectedUnit, ignoreCase = true)
+                        val matchesWarehouse = selectedWarehouseId == "ALL" ||
+                            product.warehouseId == selectedWarehouseId ||
+                            (product.warehouseId.isBlank() && defaultWarehouseId == selectedWarehouseId)
+                        val matchesStatus = when (selectedProductStatus) {
+                            "ACTIVE" -> product.isActive
+                            "ARCHIVED" -> !product.isActive
+                            else -> true
+                        }
+                        val matchesStockHealth = when (stockHealthFilter) {
+                            "LOW" -> product.id in lowStockOrder
+                            "OUT" -> product.id in outOfStockIds
+                            else -> true
+                        }
+                        val matchesExpiry = when (expiryFilter) {
+                            "EXPIRING" -> product.id in expiringProductIds
+                            "EXPIRED" -> product.id in expiredProductIds
+                            else -> true
+                        }
+                        matchesSearch && matchesCategory && matchesUnit && matchesWarehouse && matchesStatus && matchesStockHealth && matchesExpiry
+                    }.let { list ->
+                        when {
+                            expiryFilter != "ALL" -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
+                            stockHealthFilter != "ALL" -> list.sortedBy { lowStockOrder[it.id] ?: Int.MAX_VALUE }
+                            pharmacyEnabled -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
+                            else -> list
+                        }
                     }
                 }
                 Row(
@@ -1097,7 +1157,11 @@ fun InventoryScreen(
                             }
                         }
                     } else {
-                        items(filtered, key = { it.id }) { prod ->
+                        items(
+                            items = filtered,
+                            key = { it.id },
+                            contentType = { "inventory_product_row" }
+                        ) { prod ->
                             Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1380,10 +1444,13 @@ fun InventoryScreen(
                     }
                 }
             } else if (selectedTab == 1) {
-                val services = state.products.filter { service ->
-                    service.isService && service.isActive &&
-                        (search.isBlank() || service.name.contains(search, true) ||
-                            service.sku.contains(search, true) || service.description.contains(search, true))
+                val services = remember(state.products, search) {
+                    val cleanSearch = search.trim()
+                    state.products.filter { service ->
+                        service.isService && service.isActive &&
+                            (cleanSearch.isEmpty() || service.name.contains(cleanSearch, true) ||
+                                service.sku.contains(cleanSearch, true) || service.description.contains(cleanSearch, true))
+                    }
                 }
                 OutlinedTextField(
                     value = search,
@@ -1400,7 +1467,11 @@ fun InventoryScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(services, key = { it.id }) { service ->
+                    items(
+                        items = services,
+                        key = { it.id },
+                        contentType = { "inventory_service_row" }
+                    ) { service ->
                         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1492,7 +1563,11 @@ fun InventoryScreen(
                             )
                         }
                     }
-                    items(filteredMovements, key = { it.id }) { mov ->
+                    items(
+                        items = filteredMovements,
+                        key = { it.id },
+                        contentType = { "stock_movement_row" }
+                    ) { mov ->
                         Card(
                             shape = RoundedCornerShape(10.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -1532,6 +1607,22 @@ fun InventoryScreen(
                     onSchedule = { showStockCountDialog = true },
                     onApprove = viewModel.suite::approveInventoryStocktake
                 )
+            } else if (selectedTab == 6) {
+                MultiBranchStockSyncPanel(
+                    state = state,
+                    currency = currency,
+                    formatQuantity = formatQuantity,
+                    onCreateTransferRequest = { srcId, dstId, lines, reason, notes ->
+                        viewModel.createStockTransferRequest(srcId, dstId, lines, reason, notes)
+                    },
+                    onInstantTransfer = viewModel::transferStock,
+                    onApproveTransfer = { tr -> viewModel.approveStockTransferRequest(tr) },
+                    onDispatchTransfer = viewModel::dispatchStockTransfer,
+                    onReceiveTransfer = viewModel::receiveStockTransfer,
+                    onRejectOrCancelTransfer = viewModel::rejectOrCancelStockTransfer,
+                    onSyncCatalogToBranches = viewModel::syncProductCatalogToBranches,
+                    onSyncQueuedNow = viewModel::syncOfflineQueueNow
+                )
             } else {
                 ProductListScreen(modifier = Modifier.fillMaxSize())
             }
@@ -1539,6 +1630,11 @@ fun InventoryScreen(
     }
 
     if (showAddProduct || editingProduct != null || prefillDraft != null) {
+        val seedProduct = editingProduct ?: prefillDraft
+        val pendingStagedPath = seedProduct?.id?.let { state.pendingImagePathsByProductId[it] }.orEmpty()
+        val pendingJob = seedProduct?.id?.let { id ->
+            state.catalogImageJobs.firstOrNull { it.productId == id }
+        }
         ProductEditorDialog(
             existing = editingProduct,
             prefillDraft = prefillDraft,
@@ -1555,13 +1651,23 @@ fun InventoryScreen(
             unitOptions = state.products.map { it.unit.trim() }.filter { it.isNotBlank() }.distinct().sorted(),
             existingProducts = state.products,
             warehouses = state.warehouses.filter { it.branchId == (editingProduct?.branchId ?: state.activeBranch?.id) },
-            onDismiss = {
-                showAddProduct = false
-                editingProduct = null
-                prefillDraft = null
+            pendingStagedPath = pendingStagedPath,
+            pendingImageError = pendingJob?.lastErrorMessage?.takeIf { it.isNotBlank() },
+            onStageImage = { uri, previousPath -> viewModel.stageCatalogImage(uri, previousPath) },
+            onDiscardStagedImage = viewModel::discardStagedCatalogImage,
+            onVerifyRemoteImage = { url, path -> viewModel.verifyExistingCatalogImage(url, path) },
+            onSaveProductWithImage = { prod, imgState, queuePending, useCompactInline, onProgress ->
+                viewModel.saveProductWithImageLifecycle(
+                    product = prod,
+                    imageState = imgState,
+                    previousImageUrl = seedProduct?.imageUrl.orEmpty(),
+                    previousUpdatedEpochMs = seedProduct?.imageUpdatedEpochMs ?: 0L,
+                    queuePendingOnUploadFailure = queuePending,
+                    useCompactInlineFallback = useCompactInline,
+                    onUploadProgress = onProgress
+                )
             },
-            onSave = { prod ->
-                viewModel.saveProduct(prod)
+            onDismiss = {
                 showAddProduct = false
                 editingProduct = null
                 prefillDraft = null
@@ -1860,16 +1966,39 @@ fun InventoryScreen(
         var selectedBranchId by remember { mutableStateOf(otherBranches.firstOrNull()?.id ?: "") }
         var qtyStr by remember { mutableStateOf("1") }
         var reason by remember { mutableStateOf("Branch restock") }
+        var trackedRequestMode by remember { mutableStateOf(true) }
+        val targetMatchId = remember(state.products, prod.sku, selectedBranchId) {
+            state.products.firstOrNull {
+                !it.isService &&
+                    it.branchId == selectedBranchId &&
+                    it.sku.equals(prod.sku, ignoreCase = true)
+            }?.id.orEmpty()
+        }
         AlertDialog(
             onDismissRequest = { transferTarget = null },
             title = { Text("Transfer ${prod.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Available: ${formatQuantity(prod.stockQty)} ${prod.unit}", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = trackedRequestMode,
+                            onClick = { trackedRequestMode = true },
+                            modifier = Modifier.testTag("product_transfer_mode_tracked"),
+                            label = { Text("Tracked Request") }
+                        )
+                        FilterChip(
+                            selected = !trackedRequestMode,
+                            onClick = { trackedRequestMode = false },
+                            modifier = Modifier.testTag("product_transfer_mode_instant"),
+                            label = { Text("Instant Move") }
+                        )
+                    }
                     otherBranches.forEach { br ->
                         FilterChip(
                             selected = selectedBranchId == br.id,
                             onClick = { selectedBranchId = br.id },
+                            modifier = Modifier.testTag("product_transfer_branch_${br.id}"),
                             label = { Text(br.name) }
                         )
                     }
@@ -1879,25 +2008,46 @@ fun InventoryScreen(
                         label = { Text("Quantity") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("product_transfer_qty_input")
                     )
                     OutlinedTextField(
                         value = reason,
                         onValueChange = { reason = it },
                         label = { Text("Transfer Note") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("product_transfer_reason_input")
                     )
                 }
             },
             confirmButton = {
+                val parsedQty = qtyStr.toLongOrNull() ?: 0L
                 Button(
-                    enabled = selectedBranchId.isNotBlank() && (qtyStr.toLongOrNull() ?: 0L) > 0L,
+                    enabled = selectedBranchId.isNotBlank() && parsedQty > 0L,
+                    modifier = Modifier.testTag("product_transfer_confirm_button"),
                     onClick = {
-                        viewModel.transferStock(prod, selectedBranchId, qtyStr.toLongOrNull() ?: 0L, reason)
+                        if (trackedRequestMode) {
+                            viewModel.createStockTransferRequest(
+                                sourceBranchId = prod.branchId,
+                                targetBranchId = selectedBranchId,
+                                lines = listOf(
+                                    StockTransferLine(
+                                        sourceProductId = prod.id,
+                                        targetProductId = targetMatchId,
+                                        sku = prod.sku,
+                                        productName = prod.name,
+                                        unit = prod.unit,
+                                        requestedQty = parsedQty,
+                                        unitCostMinor = prod.purchasePriceMinor
+                                    )
+                                ),
+                                reason = reason.ifBlank { "Branch restock" }
+                            )
+                        } else {
+                            viewModel.transferStock(prod, selectedBranchId, parsedQty, reason)
+                        }
                         transferTarget = null
                     }
-                ) { Text("Transfer") }
+                ) { Text(if (trackedRequestMode) "Submit Request" else "Transfer Now") }
             },
             dismissButton = { TextButton(onClick = { transferTarget = null }) { Text("Cancel") } }
         )
@@ -2289,20 +2439,100 @@ private fun ProductEditorDialog(
     unitOptions: List<String>,
     existingProducts: List<Product>,
     warehouses: List<Warehouse>,
-    onDismiss: () -> Unit,
-    onSave: (Product) -> Unit
+    pendingStagedPath: String = "",
+    pendingImageError: String? = null,
+    onStageImage: suspend (Uri, String?) -> Result<StagedCatalogImage>,
+    onDiscardStagedImage: (String?) -> Unit = {},
+    onVerifyRemoteImage: suspend (String, String) -> Result<Boolean> = { _, _ -> Result.success(true) },
+    onSaveProductWithImage: suspend (Product, ProductImageState, Boolean, Boolean, (Float) -> Unit) -> Result<CatalogImageSaveOutcome>,
+    onDismiss: () -> Unit
 ) {
     val seed = existing ?: prefillDraft
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var selectedImageUri by remember(seed?.id) { mutableStateOf<Uri?>(null) }
-    var catalogImageUrl by remember(seed?.id) { mutableStateOf(seed?.imageUrl.orEmpty()) }
-    var imageUploadError by remember(seed?.id) { mutableStateOf<String?>(null) }
+    val initialImageState = remember(seed?.id, seed?.imageUrl, seed?.imageStoragePath, seed?.imageStatus) {
+        val url = seed?.imageUrl.orEmpty().trim()
+        if (url.isNotBlank()) {
+            val resolvedPath = seed?.imageStoragePath.orEmpty().ifBlank {
+                CatalogImageStoragePath.extractStoragePathFromUrl(url).orEmpty()
+            }
+            ProductImageState.ExistingImage(
+                imageUrl = url,
+                storagePath = resolvedPath,
+                updatedEpochMs = seed?.imageUpdatedEpochMs ?: 0L,
+                isMissingRemote = seed?.imageStatus == CatalogImageSyncStatus.MISSING_REMOTE.name
+            )
+        } else {
+            ProductImageState.NoImage
+        }
+    }
+    var imageState by remember(seed?.id) { mutableStateOf(initialImageState) }
+    var isStagingImage by remember(seed?.id) { mutableStateOf(false) }
+    var isVerifyingRemote by remember(seed?.id) { mutableStateOf(false) }
+    var uploadProgress by remember(seed?.id) { mutableStateOf<Float?>(null) }
+    var imageDiagnostic by remember(seed?.id) {
+        mutableStateOf<CatalogImageDiagnostic?>(
+            pendingImageError?.let {
+                CatalogImageDiagnostic(
+                    errorCode = CatalogImageErrorCode.IMAGE_UPLOAD_FAILED,
+                    userMessage = it,
+                    stage = "pending_sync_job",
+                    retryable = true
+                )
+            }
+        )
+    }
     var isSaving by remember { mutableStateOf(false) }
+
+    // Proactively verify existing cloud image availability without blocking edits or form submission.
+    LaunchedEffect(seed?.id, seed?.imageUrl, seed?.imageStoragePath) {
+        val current = imageState as? ProductImageState.ExistingImage ?: return@LaunchedEffect
+        val target = current.storagePath.ifBlank { current.imageUrl }
+        if (target.isBlank() || target.startsWith("data:image/", ignoreCase = true)) return@LaunchedEffect
+        isVerifyingRemote = true
+        val verifyRes = onVerifyRemoteImage(current.imageUrl, current.storagePath)
+        isVerifyingRemote = false
+        verifyRes.onSuccess { exists ->
+            val latest = imageState
+            if (latest is ProductImageState.ExistingImage && latest.imageUrl == current.imageUrl) {
+                if (!exists) {
+                    imageState = latest.copy(isMissingRemote = true)
+                } else if (latest.isMissingRemote) {
+                    imageState = latest.copy(isMissingRemote = false)
+                }
+            }
+        }.onFailure { err ->
+            if (CatalogImageUtils.isRemoteObjectMissingError(err)) {
+                val latest = imageState
+                if (latest is ProductImageState.ExistingImage && latest.imageUrl == current.imageUrl) {
+                    imageState = latest.copy(isMissingRemote = true)
+                }
+            }
+        }
+    }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            selectedImageUri = uri
-            imageUploadError = null
+            val prevStaged = (imageState as? ProductImageState.NewImageSelected)?.stagedImage?.stagedFilePath
+            coroutineScope.launch {
+                isStagingImage = true
+                imageDiagnostic = null
+                val stageRes = onStageImage(uri, prevStaged)
+                isStagingImage = false
+                stageRes.onSuccess { staged ->
+                    imageState = ProductImageState.NewImageSelected(staged)
+                    imageDiagnostic = null
+                }.onFailure { err ->
+                    val diag = (err as? CatalogImageDiagnosticException)?.diagnostic
+                        ?: CatalogImageDiagnostic(
+                            errorCode = CatalogImageErrorCode.IMAGE_SOURCE_UNREADABLE,
+                            userMessage = err.message ?: "Unable to read selected image.",
+                            stage = "image_staging",
+                            retryable = false
+                        )
+                    imageDiagnostic = diag
+                }
+            }
         }
     }
     fun minorToInputOrBlank(minor: Long?): String =
@@ -2399,7 +2629,13 @@ private fun ProductEditorDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!isSaving) {
+                val stagedToCleanup = (imageState as? ProductImageState.NewImageSelected)?.stagedImage?.stagedFilePath
+                onDiscardStagedImage(stagedToCleanup)
+                onDismiss()
+            }
+        },
         shape = RoundedCornerShape(24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 6.dp,
@@ -2418,6 +2654,81 @@ private fun ProductEditorDialog(
             }
         },
         text = {
+            val buildDraftProduct: () -> Product = {
+                val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
+                val qty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
+                val buy = PurchaseCostCalculator.resolveUnitCostMinor(
+                    enteredAmountMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency),
+                    quantity = qty,
+                    mode = costEntryMode
+                )
+                val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
+                (seed ?: Product()).copy(
+                    itemType = itemType,
+                    description = description.trim(),
+                    branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
+                    warehouseId = if (itemType == "SERVICE") "" else selectedWarehouseId,
+                    name = name.trim(),
+                    sku = sku.trim(),
+                    barcode = barcode.trim(),
+                    hsnCode = hsnCode.trim(),
+                    mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
+                    category = category.trim().ifBlank { "General" },
+                    brand = brand.trim(),
+                    unit = if (itemType == "SERVICE") {
+                        val normalized = BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                        if (normalized == "Service" && serviceUnit.isNotBlank()) {
+                            serviceUnit.trim().take(40)
+                        } else normalized
+                    } else unit.trim().ifBlank { "Pcs" },
+                    purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
+                    sellingPriceMinor = sell,
+                    wholesalePriceMinor = whole,
+                    taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
+                    taxCalculationType = taxKind,
+                    fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
+                    stockQty = if (itemType == "SERVICE") 0L else existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
+                    minStockLevel = if (itemType == "SERVICE") 0L else minStock.toLongOrNull() ?: 5L,
+                    batchNumber = if (itemType == "SERVICE") "" else batch.trim(),
+                    expiryDateIso = if (itemType == "SERVICE") "" else expiry.trim(),
+                    requiresPrescription = requiresRx,
+                    manufacturer = manufacturer.trim(),
+                    registrationRef = regRef.trim(),
+                    size = sizeAttr.trim(),
+                    color = colorAttr.trim(),
+                    weightOrMeasure = weightAttr.trim(),
+                    warrantyMonths = warrantyMonths.toLongOrNull() ?: 0L,
+                    isActive = true
+                )
+            }
+            val submitSave: (Boolean, Boolean) -> Unit = { queuePendingOnFailure, useCompactInline ->
+                coroutineScope.launch {
+                    isSaving = true
+                    imageDiagnostic = null
+                    uploadProgress = if (imageState is ProductImageState.NewImageSelected && !useCompactInline) 0f else null
+                    val result = onSaveProductWithImage(
+                        buildDraftProduct(),
+                        imageState,
+                        queuePendingOnFailure,
+                        useCompactInline
+                    ) { progress -> uploadProgress = progress }
+                    isSaving = false
+                    uploadProgress = null
+                    result.onSuccess {
+                        onDismiss()
+                    }.onFailure { err ->
+                        val diag = (err as? CatalogImageDiagnosticException)?.diagnostic
+                            ?: CatalogImageDiagnostic(
+                                errorCode = CatalogImageErrorCode.IMAGE_UPLOAD_FAILED,
+                                userMessage = err.message ?: "Catalog image upload failed. Check connection and Storage permissions.",
+                                stage = "save_product",
+                                retryable = true
+                            )
+                        imageDiagnostic = diag
+                    }
+                }
+            }
+
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -2425,50 +2736,273 @@ private fun ProductEditorDialog(
                     modifier = Modifier.fillMaxWidth().testTag("catalog_image_editor")
                 ) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val previewModel: Any? = selectedImageUri ?: remember(catalogImageUrl) {
-                            CatalogImageUtils.resolveCatalogImageModel(catalogImageUrl)
+                        val activeNew = imageState as? ProductImageState.NewImageSelected
+                        val activeExisting = imageState as? ProductImageState.ExistingImage
+                        val pendingLocalFile = pendingStagedPath.takeIf {
+                            imageState !is ProductImageState.ImageRemoved &&
+                                activeNew == null &&
+                                it.isNotBlank() &&
+                                File(it).let { f -> f.exists() && f.length() > 0L }
+                        }.orEmpty()
+                        val previewModel = remember(activeNew, activeExisting, pendingLocalFile) {
+                            when {
+                                activeNew != null -> File(activeNew.stagedImage.stagedFilePath)
+                                pendingLocalFile.isNotBlank() -> File(pendingLocalFile)
+                                activeExisting != null -> CatalogImageUtils.resolveCatalogImageSource(activeExisting.imageUrl)
+                                else -> null
+                            }
                         }
-                        if (previewModel != null) {
-                            AsyncImage(
+                        val previewVersion = activeNew?.stagedImage?.createdEpochMs
+                            ?: activeExisting?.updatedEpochMs
+                            ?: 0L
+                        val previewRequest = remember(context, previewModel, seed?.id, previewVersion) {
+                            CatalogImageUtils.buildCatalogImageRequest(
+                                context = context,
                                 model = previewModel,
-                                contentDescription = if (itemType == "SERVICE") "Service catalog image preview" else "Product catalog image preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxWidth().height(136.dp)
+                                productId = seed?.id.orEmpty(),
+                                updatedEpochMs = previewVersion,
+                                targetWidthPx = 640,
+                                targetHeightPx = 360
                             )
-                        } else {
-                            Box(
-                                Modifier.fillMaxWidth().height(104.dp).background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(if (itemType == "SERVICE") "Add a photo that represents this service" else "Add a photo of this product", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        val painter = rememberAsyncImagePainter(model = previewRequest)
+                        val painterState = painter.state
+                        val coilMissingError = (painterState as? AsyncImagePainter.State.Error)?.result?.throwable
+                        val isRemoteUnavailable = activeExisting?.isMissingRemote == true ||
+                            (activeNew == null && pendingLocalFile.isBlank() && coilMissingError != null)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (previewRequest != null) 144.dp else 104.dp)
+                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isStagingImage -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                                        Text("Preparing image…", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                previewRequest != null && !isRemoteUnavailable -> {
+                                    Image(
+                                        painter = painter,
+                                        contentDescription = if (itemType == "SERVICE") "Service catalog image preview" else "Product catalog image preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (painterState is AsyncImagePainter.State.Loading) {
+                                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    }
+                                    val statusLabel = when {
+                                        activeNew != null -> "Ready · ${activeNew.stagedImage.widthPx}×${activeNew.stagedImage.heightPx} · ${activeNew.stagedImage.byteSize / 1024} KB"
+                                        pendingLocalFile.isNotBlank() -> "Queued offline"
+                                        isVerifyingRemote -> "Verifying cloud image…"
+                                        else -> "Synced"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                        modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = statusLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                activeExisting != null && isRemoteUnavailable -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.BrokenImage,
+                                            contentDescription = "Stored cloud image unavailable",
+                                            modifier = Modifier.size(30.dp),
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                        Text(
+                                            "Cloud image missing or unavailable (404). Product fields can still be edited safely.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                imageState is ProductImageState.ImageRemoved -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "Image will be removed when you tap Save",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(34.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            if (itemType == "SERVICE") "Add a photo that represents this service" else "Add a photo of this product",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
+
+                        if (uploadProgress != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { uploadProgress ?: 0f },
+                                    modifier = Modifier.fillMaxWidth().testTag("catalog_image_upload_progress")
+                                )
+                                Text(
+                                    "Uploading image (${((uploadProgress ?: 0f) * 100).toInt()}%)…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+
+                        val hasAnyImageOrPending = previewRequest != null || activeExisting != null || pendingLocalFile.isNotBlank()
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(
+                                enabled = !isSaving && !isStagingImage,
                                 onClick = {
                                     imagePicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f).testTag("catalog_image_pick_button")
                             ) {
                                 Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (selectedImageUri != null || catalogImageUrl.isNotBlank()) "Change image" else "Choose image")
+                                Text(
+                                    text = if (hasAnyImageOrPending) "Change image" else "Choose image",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            if (selectedImageUri != null || catalogImageUrl.isNotBlank()) {
+                            if (hasAnyImageOrPending) {
                                 TextButton(
-                                    onClick = { selectedImageUri = null; catalogImageUrl = ""; imageUploadError = null },
+                                    enabled = !isSaving && !isStagingImage,
+                                    onClick = {
+                                        val stagedToDiscard = (imageState as? ProductImageState.NewImageSelected)?.stagedImage?.stagedFilePath
+                                        onDiscardStagedImage(stagedToDiscard)
+                                        imageDiagnostic = null
+                                        val hadPersisted = !seed?.imageUrl.isNullOrBlank() || pendingLocalFile.isNotBlank()
+                                        imageState = if (hadPersisted) {
+                                            ProductImageState.ImageRemoved(
+                                                previousImageUrl = seed?.imageUrl.orEmpty(),
+                                                previousStoragePath = seed?.imageStoragePath.orEmpty()
+                                            )
+                                        } else {
+                                            ProductImageState.NoImage
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                     modifier = Modifier.testTag("catalog_image_remove_button")
-                                ) { Text("Remove") }
+                                ) {
+                                    Text("Remove", maxLines = 1, softWrap = false)
+                                }
+                            } else if (imageState is ProductImageState.ImageRemoved) {
+                                TextButton(
+                                    enabled = !isSaving && !isStagingImage,
+                                    onClick = {
+                                        imageState = initialImageState
+                                        imageDiagnostic = null
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("catalog_image_undo_remove_button")
+                                ) {
+                                    Icon(Icons.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Undo", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
-                        Text("JPEG or PNG · up to 2 MB. The image is uploaded securely and saved with this catalog item.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (imageUploadError != null) {
-                            Text(imageUploadError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("catalog_image_error"))
+                        Text(
+                            "JPEG or PNG · up to 2 MB. Syncs to Cloud Storage or compact cloud photo automatically.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val activeDiag = imageDiagnostic
+                        if (activeDiag != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${activeDiag.errorCode.name}: ${activeDiag.userMessage}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.testTag("catalog_image_error")
+                                    )
+                                    val isStorageUnprovisioned = activeDiag.errorCode == CatalogImageErrorCode.STORAGE_OBJECT_NOT_FOUND ||
+                                        activeDiag.errorCode == CatalogImageErrorCode.STORAGE_BUCKET_MISMATCH
+                                    if (imageState is ProductImageState.NewImageSelected && !isSaving) {
+                                        if (isStorageUnprovisioned) {
+                                            Text(
+                                                text = "Cloud Storage is not enabled in Firebase Console yet. You can tap Save Compact Photo to store & sync this photo in Firestore right now.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            if (isStorageUnprovisioned) {
+                                                FilledTonalButton(
+                                                    onClick = { submitSave(false, true) },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                    modifier = Modifier.testTag("catalog_image_save_compact_button")
+                                                ) {
+                                                    Text("Save Compact Photo", maxLines = 1, softWrap = false)
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = { submitSave(false, false) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("catalog_image_retry_button")
+                                            ) {
+                                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Retry Upload", maxLines = 1, softWrap = false)
+                                            }
+                                            TextButton(
+                                                onClick = { submitSave(true, false) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("catalog_image_queue_offline_button")
+                                            ) {
+                                                Icon(Icons.Filled.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Save & Upload Later", maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3061,45 +3595,11 @@ private fun ProductEditorDialog(
             Button(
                 enabled = name.isNotBlank() && (itemType == "SERVICE" || sku.isNotBlank()) && !duplicateSku && !duplicateBarcode &&
                     (itemType == "SERVICE" || validExpiry) &&
-                    (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L) && !isSaving,
+                    (itemType != "SERVICE" || MoneyFormatter.parseInputToMinor(sellPrice, currency) > 0L) &&
+                    !isSaving && !isStagingImage,
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
-                    coroutineScope.launch {
-                        isSaving = true
-                        imageUploadError = null
-                        try {
-                            val uploadedImageUrl = selectedImageUri?.let { imageUri ->
-                                val uid = FirebaseAuth.getInstance().currentUser?.uid
-                                    ?: throw IllegalStateException("Sign in again before uploading a catalog image.")
-                                require(businessId.isNotBlank()) { "Select an active business before uploading an image." }
-                                val mimeType = context.contentResolver.getType(imageUri)?.lowercase()
-                                val selectedSizeBytes = context.contentResolver
-                                    .openAssetFileDescriptor(imageUri, "r")?.use { it.length } ?: -1L
-                                val canUploadRawToStorage =
-                                    (mimeType == "image/jpeg" || mimeType == "image/png") &&
-                                        (selectedSizeBytes in 1L..2_097_152L)
-                                if (canUploadRawToStorage) {
-                                    val extension = if (mimeType == "image/png") "png" else "jpg"
-                                    val imageRef = FirebaseStorage.getInstance().reference.child(
-                                        "users/$uid/businesses/$businessId/catalog/${UUID.randomUUID()}.$extension"
-                                    )
-                                    runCatching {
-                                        uploadCatalogImage(imageRef, imageUri, mimeType)
-                                    }.getOrElse { storageError ->
-                                        if (!CatalogImageUtils.isStorageUnavailableFallback(storageError)) {
-                                            throw storageError
-                                        }
-                                        withContext(Dispatchers.IO) {
-                                            CatalogImageUtils.encodeCompactCatalogDataUri(context, imageUri).getOrThrow()
-                                        }
-                                    }
-                                } else {
-                                    withContext(Dispatchers.IO) {
-                                        CatalogImageUtils.encodeCompactCatalogDataUri(context, imageUri).getOrThrow()
-                                    }
-                                }
-                            } ?: catalogImageUrl
-                            val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
+                    val sell = MoneyFormatter.parseInputToMinor(sellPrice, currency)
                     val qty = (existing?.stockQty ?: stockQty.toLongOrNull() ?: 0L).coerceAtLeast(0L)
                     val buy = PurchaseCostCalculator.resolveUnitCostMinor(
                         enteredAmountMinor = MoneyFormatter.parseInputToMinor(buyPrice, currency),
@@ -3107,116 +3607,82 @@ private fun ProductEditorDialog(
                         mode = costEntryMode
                     )
                     val whole = if (wholesalePrice.isBlank()) sell else MoneyFormatter.parseInputToMinor(wholesalePrice, currency)
-                    onSave(
-                        (seed ?: Product()).copy(
-                            itemType = itemType,
-                            description = description.trim(),
-                            branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
-                            warehouseId = if (itemType == "SERVICE") "" else selectedWarehouseId,
-                            name = name.trim(),
-                            sku = sku.trim(),
-                            barcode = barcode.trim(),
-                            hsnCode = hsnCode.trim(),
-                            mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
-                            category = category.trim().ifBlank { "General" },
-                            brand = brand.trim(),
-                            unit = if (itemType == "SERVICE") {
-                                val normalized = BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
-                                if (normalized == "Service" && serviceUnit.isNotBlank()) {
-                                    serviceUnit.trim().take(40)
-                                } else normalized
-                            } else unit.trim().ifBlank { "Pcs" },
-                            purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
-                            sellingPriceMinor = sell,
-                            wholesalePriceMinor = whole,
-                            taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
-                            taxCalculationType = taxKind,
-                            fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
-                            stockQty = if (itemType == "SERVICE") 0L else existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
-                            minStockLevel = if (itemType == "SERVICE") 0L else minStock.toLongOrNull() ?: 5L,
-                            batchNumber = if (itemType == "SERVICE") "" else batch.trim(),
-                            expiryDateIso = if (itemType == "SERVICE") "" else expiry.trim(),
-                            requiresPrescription = requiresRx,
-                            manufacturer = manufacturer.trim(),
-                            registrationRef = regRef.trim(),
-                            size = sizeAttr.trim(),
-                            color = colorAttr.trim(),
-                            weightOrMeasure = weightAttr.trim(),
-                            warrantyMonths = warrantyMonths.toLongOrNull() ?: 0L,
-                            isActive = true,
-                            imageUrl = uploadedImageUrl
-                        )
+                    val draftProduct = (seed ?: Product()).copy(
+                        itemType = itemType,
+                        description = description.trim(),
+                        branchId = existing?.branchId?.ifBlank { branchId } ?: branchId,
+                        warehouseId = if (itemType == "SERVICE") "" else selectedWarehouseId,
+                        name = name.trim(),
+                        sku = sku.trim(),
+                        barcode = barcode.trim(),
+                        hsnCode = hsnCode.trim(),
+                        mrpMinor = MoneyFormatter.parseInputToMinor(mrpPrice, currency).coerceAtLeast(0L),
+                        category = category.trim().ifBlank { "General" },
+                        brand = brand.trim(),
+                        unit = if (itemType == "SERVICE") {
+                            val normalized = BusinessServiceCatalog.normalizeServiceUnit(serviceUnit, industryProfiles)
+                            if (normalized == "Service" && serviceUnit.isNotBlank()) {
+                                serviceUnit.trim().take(40)
+                            } else normalized
+                        } else unit.trim().ifBlank { "Pcs" },
+                        purchasePriceMinor = if (itemType == "SERVICE") 0L else buy,
+                        sellingPriceMinor = sell,
+                        wholesalePriceMinor = whole,
+                        taxRateBps = if (taxKind == "PERCENTAGE") ((percentageTaxText.replace(',', '.').toDoubleOrNull() ?: (defaultTaxBps / 100.0)) * 100.0).toLong().coerceIn(0L, 5000L) else (existing?.taxRateBps ?: defaultTaxBps),
+                        taxCalculationType = taxKind,
+                        fixedTaxMinorPerUnit = if (taxKind == "FIXED_AMOUNT") MoneyFormatter.parseInputToMinor(fixedTaxText, currency).coerceAtLeast(0L) else 0L,
+                        stockQty = if (itemType == "SERVICE") 0L else existing?.stockQty ?: (stockQty.toLongOrNull() ?: 0L),
+                        minStockLevel = if (itemType == "SERVICE") 0L else minStock.toLongOrNull() ?: 5L,
+                        batchNumber = if (itemType == "SERVICE") "" else batch.trim(),
+                        expiryDateIso = if (itemType == "SERVICE") "" else expiry.trim(),
+                        requiresPrescription = requiresRx,
+                        manufacturer = manufacturer.trim(),
+                        registrationRef = regRef.trim(),
+                        size = sizeAttr.trim(),
+                        color = colorAttr.trim(),
+                        weightOrMeasure = weightAttr.trim(),
+                        warrantyMonths = warrantyMonths.toLongOrNull() ?: 0L,
+                        isActive = true
                     )
-                        } catch (error: Exception) {
-                            imageUploadError = error.message ?: "Catalog image upload failed. Check connection and Storage permissions."
-                        } finally {
-                            isSaving = false
+                    coroutineScope.launch {
+                        isSaving = true
+                        imageDiagnostic = null
+                        uploadProgress = if (imageState is ProductImageState.NewImageSelected) 0f else null
+                        val result = onSaveProductWithImage(
+                            draftProduct,
+                            imageState,
+                            false,
+                            false
+                        ) { progress -> uploadProgress = progress }
+                        isSaving = false
+                        uploadProgress = null
+                        result.onSuccess {
+                            onDismiss()
+                        }.onFailure { err ->
+                            val diag = (err as? CatalogImageDiagnosticException)?.diagnostic
+                                ?: CatalogImageDiagnostic(
+                                    errorCode = CatalogImageErrorCode.IMAGE_UPLOAD_FAILED,
+                                    userMessage = err.message ?: "Catalog image upload failed. Check connection and Storage permissions.",
+                                    stage = "save_product",
+                                    retryable = true
+                                )
+                            imageDiagnostic = diag
                         }
                     }
                 }
-            ) { Text(if (isSaving) "Uploading / saving…" else "Save") }
+            ) { Text(if (isSaving) "Saving…" else "Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}
-
-private suspend fun uploadCatalogImage(
-    storageReference: StorageReference,
-    imageUri: Uri,
-    mimeType: String
-): String = suspendCancellableCoroutine { continuation ->
-    fun fail(stage: String, error: Exception) {
-        if (continuation.isActive) {
-            continuation.resumeWith(
-                Result.failure(
-                    IllegalStateException(
-                        "Catalog image $stage failed (bucket=${storageReference.bucket}, path=${storageReference.path}): ${error.message ?: error.javaClass.simpleName}",
-                        error
-                    )
-                )
-            )
-        }
-    }
-
-    val uploadTask = storageReference.putFile(
-        imageUri,
-        StorageMetadata.Builder().setContentType(mimeType).build()
-    )
-    continuation.invokeOnCancellation { uploadTask.cancel() }
-    uploadTask.addOnSuccessListener { snapshot ->
-        val uploadedPath = snapshot.metadata?.path
-        if (uploadedPath != null && uploadedPath != storageReference.path) {
-            fail(
-                "upload verification",
-                IllegalStateException("Upload snapshot path '$uploadedPath' does not match requested object path.")
-            )
-            return@addOnSuccessListener
-        }
-
-        // Verify the object at the exact bucket/path before asking Firebase for its
-        // tokenized download URL. This separates upload failures from missing-object
-        // or wrong-bucket failures instead of surfacing a misleading generic error.
-        storageReference.metadata
-            .addOnSuccessListener { metadata ->
-                if (metadata.path != storageReference.path) {
-                    fail(
-                        "metadata path verification",
-                        IllegalStateException("Metadata path '${metadata.path}' does not match requested object path.")
-                    )
-                    return@addOnSuccessListener
+        dismissButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = {
+                    val stagedToCleanup = (imageState as? ProductImageState.NewImageSelected)?.stagedImage?.stagedFilePath
+                    onDiscardStagedImage(stagedToCleanup)
+                    onDismiss()
                 }
-                storageReference.downloadUrl
-                    .addOnSuccessListener { downloadUri ->
-                        if (continuation.isActive) continuation.resume(downloadUri.toString())
-                    }
-                    .addOnFailureListener { error -> fail("download URL resolution", error) }
-            }
-            .addOnFailureListener { error -> fail("post-upload object lookup", error) }
-    }.addOnFailureListener { error ->
-        fail("upload", error)
-    }.addOnCanceledListener {
-        if (continuation.isActive) continuation.cancel()
-    }
+            ) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

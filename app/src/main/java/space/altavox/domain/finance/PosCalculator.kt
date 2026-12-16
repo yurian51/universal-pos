@@ -155,7 +155,9 @@ data class PaymentAllocationResult(
     val nonCashOverpaymentMinor: Long = 0L,
     val isOverpaymentBlocked: Boolean = false,
     val cashTenderedMinor: Long = 0L,
-    val nonCashPaidMinor: Long = 0L
+    val nonCashPaidMinor: Long = 0L,
+    val creditChargeMinor: Long = 0L,
+    val settledCashAndNonCashMinor: Long = 0L
 )
 
 /**
@@ -298,27 +300,37 @@ object PosCalculator {
         payments: List<SplitPaymentEntry>
     ): PaymentAllocationResult {
         val validEntries = payments.filter { it.amountMinor > 0L }
-        val nonCashPaid = safeSum(validEntries.filter { it.method != PaymentMethod.CASH }.map { it.amountMinor })
+        val creditCharge = safeSum(validEntries.filter { it.method == PaymentMethod.CUSTOMER_CREDIT }.map { it.amountMinor })
+        val nonCashCollected = safeSum(
+            validEntries
+                .filter { it.method != PaymentMethod.CASH && it.method != PaymentMethod.CUSTOMER_CREDIT }
+                .map { it.amountMinor }
+        )
+        val nonCashPaidAll = safeAdd(nonCashCollected, creditCharge)
         val cashPaid = safeSum(validEntries.filter { it.method == PaymentMethod.CASH }.map { it.amountMinor })
-        val validPaid = safeAdd(nonCashPaid, cashPaid)
+        val collectedGross = safeAdd(nonCashCollected, cashPaid)
+        val totalCoveredWithCredit = safeAdd(collectedGross, creditCharge)
 
-        val nonCashExcess = if (totalDueMinor <= 0L) nonCashPaid else max(0L, nonCashPaid - totalDueMinor)
-        val remainingAfterNonCash = max(0L, totalDueMinor - nonCashPaid)
-        val balanceDue = if (totalDueMinor <= 0L) 0L else max(0L, totalDueMinor - validPaid)
-        val cashChange = if (cashPaid <= remainingAfterNonCash) 0L else {
-            BigDecimal.valueOf(cashPaid).subtract(BigDecimal.valueOf(remainingAfterNonCash)).toSafeMinor()
+        val nonCashExcess = if (totalDueMinor <= 0L) nonCashPaidAll else max(0L, nonCashPaidAll - totalDueMinor)
+        val remainingAfterNonCashAndCredit = max(0L, totalDueMinor - nonCashPaidAll)
+        val cashChange = if (cashPaid <= remainingAfterNonCashAndCredit) 0L else {
+            BigDecimal.valueOf(cashPaid).subtract(BigDecimal.valueOf(remainingAfterNonCashAndCredit)).toSafeMinor()
         }
+        val collectedNet = min(totalDueMinor.coerceAtLeast(0L), collectedGross)
+        val balanceDue = if (totalDueMinor <= 0L) 0L else max(0L, totalDueMinor - collectedNet)
         val overpaymentBlocked = nonCashExcess > 0L
 
         return PaymentAllocationResult(
-            paidMinor = validPaid,
+            paidMinor = if (creditCharge > 0L) collectedNet else collectedGross,
             balanceDueMinor = balanceDue,
             changeDueMinor = cashChange,
-            isFullyCovered = validPaid >= totalDueMinor && totalDueMinor > 0L && !overpaymentBlocked,
+            isFullyCovered = totalCoveredWithCredit >= totalDueMinor && totalDueMinor > 0L && !overpaymentBlocked,
             nonCashOverpaymentMinor = nonCashExcess,
             isOverpaymentBlocked = overpaymentBlocked,
             cashTenderedMinor = cashPaid,
-            nonCashPaidMinor = nonCashPaid
+            nonCashPaidMinor = nonCashPaidAll,
+            creditChargeMinor = creditCharge,
+            settledCashAndNonCashMinor = collectedNet
         )
     }
 

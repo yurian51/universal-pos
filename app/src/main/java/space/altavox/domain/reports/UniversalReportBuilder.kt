@@ -6,6 +6,7 @@ import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.finance.BusinessRatioEngine
 import space.altavox.domain.finance.CreditControlEngine
 import space.altavox.domain.finance.CreditStatus
+import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.OpenBill
 import space.altavox.domain.finance.PurchaseCostCalculator
 import space.altavox.domain.finance.RatioInputs
@@ -97,9 +98,7 @@ object UniversalReportBuilder {
     fun computeCustomerAgeing(customer: Customer, sales: List<Sale>, nowMs: Long = System.currentTimeMillis()): AgeingBuckets {
         if (customer.outstandingBalanceMinor <= 0L) return AgeingBuckets()
         val creditSales = sales.filter {
-            it.customerId == customer.id &&
-                it.status in setOf("COMPLETED", "PARTIALLY_REFUNDED") &&
-                it.paymentSummary.contains("CREDIT", ignoreCase = true)
+            it.customerId == customer.id && CustomerDebtEngine.saleUnpaidMinor(it) > 0L
         }.sortedByDescending { it.createdAt?.seconds ?: 0L }
 
         if (creditSales.isEmpty()) {
@@ -114,7 +113,7 @@ object UniversalReportBuilder {
             if (remaining <= 0L) break
             val createdMs = (sale.createdAt?.seconds ?: (nowMs / 1000L)) * 1000L
             val ageDays = ((nowMs - createdMs) / 86_400_000L).coerceAtLeast(0L)
-            val slice = minOf(remaining, sale.totalMinor.coerceAtLeast(0L))
+            val slice = minOf(remaining, CustomerDebtEngine.saleUnpaidMinor(sale))
             when {
                 ageDays <= 30L -> b30 += slice
                 ageDays <= 60L -> b60 += slice
@@ -234,7 +233,7 @@ object UniversalReportBuilder {
                 completedSales.forEach { s ->
                     entries.add(DayRow(s.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(s.createdAt, tz, dateFmt), "Sale", s.customerName.ifBlank { "Walk-in" }, s.receiptNumber, s.totalMinor, 0L))
                 }
-                suite.partyPayments.forEach { pp ->
+                suite.partyPayments.filter { !it.status.equals("REVERSED", ignoreCase = true) && !it.isReversalEntry }.forEach { pp ->
                     entries.add(DayRow(pp.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(pp.createdAt, tz, dateFmt), if (pp.direction == "IN") "Payment-In" else "Payment-Out", pp.partyName, pp.receiptNumber, if (pp.direction == "IN") pp.amountMinor else 0L, if (pp.direction == "OUT") pp.amountMinor else 0L))
                 }
                 suite.otherIncomes.forEach { inc ->
@@ -289,7 +288,7 @@ object UniversalReportBuilder {
                 scopedExpenses.forEach { e ->
                     all.add(TxRow(e.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(e.createdAt, tz, dateFmt), "EXPENSE", e.expenseNumber.ifBlank { e.id.take(6) }, e.category, e.paymentMethod, 0L, e.amountMinor))
                 }
-                scopedPartyPayments.forEach { pp ->
+                scopedPartyPayments.filter { !it.status.equals("REVERSED", ignoreCase = true) && !it.isReversalEntry }.forEach { pp ->
                     all.add(TxRow(pp.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(pp.createdAt, tz, dateFmt), if (pp.direction == "IN") "PAYMENT IN" else "PAYMENT OUT", pp.receiptNumber, pp.partyName, pp.method, if (pp.direction == "IN") pp.amountMinor else 0L, if (pp.direction == "OUT") pp.amountMinor else 0L))
                 }
                 suite.otherIncomes.forEach { inc ->
@@ -413,11 +412,46 @@ object UniversalReportBuilder {
                 val partyTitle: String
                 when {
                     cust != null -> {
-                        state.sales.filter { it.customerId == cust.id && it.status != "CANCELLED" && it.status != "QUOTATION" }.forEach { s ->
-                            lines.add(StmtLine(s.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(s.createdAt, tz, dateFmt), s.receiptNumber, "Sale Invoice (${s.paymentSummary})", s.totalMinor, if (s.paymentSummary.contains("CREDIT", true)) 0L else s.paidMinor.coerceAtMost(s.totalMinor)))
+                        if (cust.openingBalanceMinor > 0L) {
+                            val isReceivable = cust.openingBalanceType.equals("RECEIVABLE", ignoreCase = true)
+                            lines.add(
+                                StmtLine(
+                                    ts = cust.createdAt?.seconds ?: 0L,
+                                    date = MoneyFormatter.formatTimestamp(cust.createdAt, tz, dateFmt),
+                                    ref = "OPENING",
+                                    desc = "Opening balance (${cust.openingBalanceType})",
+                                    drMinor = if (isReceivable) cust.openingBalanceMinor else 0L,
+                                    crMinor = if (!isReceivable) cust.openingBalanceMinor else 0L
+                                )
+                            )
                         }
-                        suite.partyPayments.filter { it.partyId == cust.id && it.direction == "IN" }.forEach { pp ->
-                            lines.add(StmtLine(pp.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(pp.createdAt, tz, dateFmt), pp.receiptNumber, "Payment-In (${pp.method})", 0L, pp.amountMinor))
+                        val custPayments = suite.partyPayments.filter { it.partyId == cust.id && it.direction == "IN" }
+                        state.sales.filter { it.customerId == cust.id && it.status !in setOf("CANCELLED", "VOIDED", "QUOTATION") }.forEach { s ->
+                            val unpaidNow = CustomerDebtEngine.saleUnpaidMinor(s)
+                            val activeInstallmentsPaid = custPayments
+                                .filter { p ->
+                                    !p.isReversalEntry && !p.status.equals("REVERSED", ignoreCase = true) &&
+                                        (p.linkedDocId == s.id || p.invoiceAllocations.any {
+                                            (it["docId"] ?: it["saleId"] ?: it["invoiceId"]) == s.id
+                                        })
+                                }
+                                .sumOf { p ->
+                                    if (p.invoiceAllocations.isNotEmpty()) {
+                                        p.invoiceAllocations.sumOf { a ->
+                                            val id = (a["docId"] ?: a["saleId"] ?: a["invoiceId"]) as? String
+                                            if (id == s.id) ((a["allocatedMinor"] as? Number)?.toLong() ?: (a["amountMinor"] as? Number)?.toLong() ?: 0L) else 0L
+                                        }
+                                    } else if (p.linkedDocId == s.id) p.amountMinor else 0L
+                                }
+                            val collectedAtCheckout = (s.totalMinor - s.refundedMinor - unpaidNow - activeInstallmentsPaid).coerceAtLeast(0L)
+                            lines.add(StmtLine(s.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(s.createdAt, tz, dateFmt), s.receiptNumber, "Sale Invoice (${s.paymentStatus})", s.totalMinor, collectedAtCheckout))
+                        }
+                        custPayments.forEach { pp ->
+                            when {
+                                pp.isReversalEntry -> lines.add(StmtLine(pp.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(pp.createdAt, tz, dateFmt), pp.receiptNumber, "Reversal: ${pp.reversalReason.ifBlank { pp.notes }}", pp.amountMinor, 0L))
+                                pp.status.equals("REVERSED", ignoreCase = true) -> Unit
+                                else -> lines.add(StmtLine(pp.createdAt?.seconds ?: 0L, MoneyFormatter.formatTimestamp(pp.createdAt, tz, dateFmt), pp.receiptNumber, "Payment-In (${pp.method})", 0L, pp.amountMinor))
+                            }
                         }
                         closingMinor = cust.outstandingBalanceMinor
                         partyTitle = "${cust.name} (AR Account)"

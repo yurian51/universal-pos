@@ -41,6 +41,8 @@ import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.ProductionOrder
+import space.altavox.domain.model.StockTransferLine
+import space.altavox.domain.model.StockTransferStatus
 import space.altavox.ui.EngineUiState
 import space.altavox.ui.EngineViewModelDelegate
 import space.altavox.ui.ErpUiState
@@ -120,6 +122,29 @@ fun OperationsHubScreen(
                 }
             )
             1 -> {
+                val activeTransferCount = posState.stockTransfers.count {
+                    it.status in StockTransferStatus.ACTIVE_WORKFLOW_STATUSES
+                }
+                val inTransitCount = posState.stockTransfers.count {
+                    it.status == StockTransferStatus.IN_TRANSIT
+                }
+                if (activeTransferCount > 0) {
+                    Card(
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                        modifier = Modifier.fillMaxWidth().testTag("ops_active_transfers_banner")
+                    ) {
+                        Text(
+                            text = if (sw) {
+                                "Maombi $activeTransferCount ya uhamisho yanaendelea ($inTransitCount njiani). Fungua Stoo -> Usawazishaji kusimamia."
+                            } else {
+                                "$activeTransferCount active branch transfer(s) ($inTransitCount in transit). Manage approvals, dispatch & receiving in Inventory -> Branch Sync."
+                            },
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
                 if (engineState.transferSuggestions.isEmpty()) {
                     Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Text(
@@ -132,14 +157,41 @@ fun OperationsHubScreen(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(engineState.transferSuggestions, key = { "${it.fromProductId}_${it.toProductId}" }) { tr ->
                             Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text("${tr.productName} (${tr.sku})", fontWeight = FontWeight.Bold)
                                     Text("Transfer ${tr.suggestedTransferQty} units: ${tr.fromBranchName} (${tr.fromAvailableQty}) -> ${tr.toBranchName} (${tr.toCurrentQty})", style = MaterialTheme.typography.bodySmall)
                                     val srcProd = posState.products.firstOrNull { it.id == tr.fromProductId }
                                     if (srcProd != null && posState.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-                                        OutlinedButton(onClick = {
-                                            viewModel.transferStock(srcProd, tr.toBranchId, tr.suggestedTransferQty, "Autonomous rebalancing")
-                                        }) { Text(if (sw) "Hamisha Tawi" else "Execute Branch Transfer") }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.createStockTransferRequest(
+                                                        sourceBranchId = tr.fromBranchId,
+                                                        targetBranchId = tr.toBranchId,
+                                                        lines = listOf(
+                                                            StockTransferLine(
+                                                                sourceProductId = srcProd.id,
+                                                                targetProductId = tr.toProductId,
+                                                                sku = srcProd.sku,
+                                                                productName = srcProd.name,
+                                                                unit = srcProd.unit,
+                                                                requestedQty = tr.suggestedTransferQty,
+                                                                unitCostMinor = srcProd.purchasePriceMinor
+                                                            )
+                                                        ),
+                                                        reason = "Autonomous branch rebalancing",
+                                                        notes = "Suggested due to low stock at ${tr.toBranchName}"
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("ops_request_transfer_${tr.sku}")
+                                            ) { Text(if (sw) "Omba Uhamisho" else "Request Transfer") }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    viewModel.transferStock(srcProd, tr.toBranchId, tr.suggestedTransferQty, "Autonomous rebalancing")
+                                                },
+                                                modifier = Modifier.testTag("ops_instant_transfer_${tr.sku}")
+                                            ) { Text(if (sw) "Hamisha Papo Hapo" else "Instant Transfer") }
+                                        }
                                     }
                                 }
                             }

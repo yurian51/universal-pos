@@ -12,8 +12,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.core.content.ContextCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import space.altavox.R
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.local.CachedProductEntity
 import space.altavox.data.local.OfflineSaleQueueEntity
@@ -29,12 +31,15 @@ import space.altavox.ui.auth.AuthScreenContent
 import space.altavox.ui.auth.AuthUiState
 import space.altavox.ui.auth.AuthUiStatus
 import space.altavox.ui.auth.resolveFirebaseAuthErrorMessage
+import space.altavox.ui.components.UniversalPosLaunchSplash
+import space.altavox.ui.components.WorkspaceLoadingScreen as PrimaryWorkspaceLoadingScreen
 import space.altavox.ui.screens.DashboardScreen
 import space.altavox.ui.screens.WorkspaceLoadingScreen
 import space.altavox.ui.theme.UniversalPosTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -205,7 +210,7 @@ class StartupAndAppDatabaseTest {
     }
 
     @Test
-    fun authScreenContent_exposesEmailPasswordAndGoogleAuthOptions() {
+    fun authScreenContent_exposesGoogleSignInExclusively() {
         composeRule.setContent {
             UniversalPosTheme {
                 AuthScreenContent(
@@ -219,53 +224,32 @@ class StartupAndAppDatabaseTest {
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithText("Sign in with Google").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_email_input").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_password_input").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("email_password_auth_button").performScrollTo().assertIsDisplayed()
-        composeRule.onAllNodesWithText("Sign in with phone", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("Sign in with Facebook", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("verified email", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("Universal POS").get(1).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Developed by Altavox Tech").performScrollTo().assertIsDisplayed()
-        composeRule.onAllNodesWithText("Secured by Google Sign-In", substring = true).assertCountEquals(0)
 
-        composeRule.onNodeWithTag("auth_tab_sign_up").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_confirm_password_input").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Sign up with Google").performScrollTo().assertIsDisplayed()
-        composeRule.onAllNodesWithText("Sign up with phone", substring = true).assertCountEquals(0)
-    }
-
-    @Test
-    fun authScreenContent_submitsEmailPasswordRegistrationFromSignUpTab() {
-        var submittedEmail = ""
-        var submittedPassword = ""
-        var submittedConfirmation = ""
-        var submittedAsSignUp = false
-        composeRule.setContent {
-            UniversalPosTheme {
-                AuthScreenContent(
-                    authState = AuthUiState(status = AuthUiStatus.Unauthenticated),
-                    onGoogleSignIn = {},
-                    onEmailPasswordAuth = { email, password, confirmation, isSignUp ->
-                        submittedEmail = email
-                        submittedPassword = password
-                        submittedConfirmation = confirmation
-                        submittedAsSignUp = isSignUp
-                    }
-                )
-            }
+        listOf(
+            "auth_method_email",
+            "auth_method_phone",
+            "auth_tab_sign_in",
+            "auth_tab_sign_up",
+            "auth_email_input",
+            "auth_password_input",
+            "auth_confirm_password_input",
+            "email_password_auth_button",
+            "auth_forgot_password",
+            "auth_phone_input",
+            "auth_phone_otp_input",
+            "auth_phone_send_code_button",
+            "auth_phone_verify_button",
+            "provider_sign_in_github",
+            "provider_sign_in_facebook",
+            "provider_sign_in_microsoft",
+            "provider_sign_in_apple",
+            "provider_sign_in_twitter",
+            "oauth_handler_toggle"
+        ).forEach { removedTag ->
+            composeRule.onAllNodes(hasTestTag(removedTag)).assertCountEquals(0)
         }
-
-        composeRule.onNodeWithTag("auth_tab_sign_up").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_email_input").performScrollTo().performTextInput("owner@example.com")
-        composeRule.onNodeWithTag("auth_password_input").performScrollTo().performTextInput("safe-pass-123")
-        composeRule.onNodeWithTag("auth_confirm_password_input").performScrollTo().performTextInput("safe-pass-123")
-        composeRule.onNodeWithTag("email_password_auth_button").performScrollTo().performClick()
-
-        assertEquals("owner@example.com", submittedEmail)
-        assertEquals("safe-pass-123", submittedPassword)
-        assertEquals("safe-pass-123", submittedConfirmation)
-        assertTrue(submittedAsSignUp)
     }
 
     @Test
@@ -326,92 +310,22 @@ class StartupAndAppDatabaseTest {
     }
 
     @Test
-    fun authScreenContent_allowsOnlyEmailPhoneAndGoogleSignIn() {
-        var sentPhone = ""
-        var verifiedOtp = ""
-        composeRule.setContent {
-            UniversalPosTheme {
-                AuthScreenContent(
-                    authState = AuthUiState(
-                        status = AuthUiStatus.Unauthenticated,
-                        isLoading = false
-                    ),
-                    onGoogleSignIn = {},
-                    onSendPhoneCode = { sentPhone = it }
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("auth_method_email").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_method_phone").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
-
-        listOf(
-            "provider_sign_in_github",
-            "provider_sign_in_facebook",
-            "provider_sign_in_microsoft",
-            "provider_sign_in_apple",
-            "provider_sign_in_twitter",
-            "oauth_handler_toggle"
-        ).forEach { removedTag ->
-            composeRule.onAllNodes(hasTestTag(removedTag)).assertCountEquals(0)
-        }
-
-        composeRule.onNodeWithTag("auth_method_phone").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_phone_input").performScrollTo().performTextInput("+255712345678")
-        composeRule.onNodeWithTag("auth_phone_send_code_button").performScrollTo().performClick()
-        assertEquals("+255712345678", sentPhone)
-    }
-
-    @Test
-    fun authScreenContent_submitsPhoneOtpCodeWhenVerificationIdPresent() {
-        var verifiedOtp = ""
-        composeRule.setContent {
-            UniversalPosTheme {
-                AuthScreenContent(
-                    authState = AuthUiState(
-                        status = AuthUiStatus.Unauthenticated,
-                        isLoading = false,
-                        phoneVerificationId = "verif_id_123",
-                        pendingPhoneNumber = "+255712345678"
-                    ),
-                    onGoogleSignIn = {},
-                    onVerifyPhoneCode = { verifiedOtp = it }
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("auth_method_phone").performScrollTo().performClick()
-        composeRule.onNodeWithTag("auth_phone_otp_input").performScrollTo().performTextInput("654321")
-        composeRule.onNodeWithTag("auth_phone_verify_button").performScrollTo().performClick()
-        assertEquals("654321", verifiedOtp)
-    }
-
-    @Test
-    fun authErrors_mapPhoneAndEmailCodesWithoutOAuthHandlerUrl() {
-        val invalidPhoneMsg = resolveFirebaseAuthErrorMessage(
-            IllegalStateException("ERROR_INVALID_PHONE_NUMBER"),
-            "Phone"
+    fun authErrors_mapGoogleSignInCodesWithoutOAuthHandlerUrl() {
+        val blockedMsg = resolveFirebaseAuthErrorMessage(
+            IllegalStateException("ERROR_APP_NOT_AUTHORIZED"),
+            "Google"
         )
-        assertTrue(invalidPhoneMsg.contains("+255712345678"))
+        assertTrue(blockedMsg.contains("SHA-1/SHA-256"))
 
-        val invalidOtpMsg = resolveFirebaseAuthErrorMessage(
-            IllegalStateException("ERROR_INVALID_VERIFICATION_CODE"),
-            "Phone"
+        val networkMsg = resolveFirebaseAuthErrorMessage(
+            IllegalStateException("Network issue").let { it },
+            "Google"
         )
-        assertTrue(invalidOtpMsg.contains("SMS"))
-
-        val expiredOtpMsg = resolveFirebaseAuthErrorMessage(
-            IllegalStateException("ERROR_SESSION_EXPIRED"),
-            "Phone"
-        )
-        assertTrue(expiredOtpMsg.contains("Resend Code"))
+        assertTrue(networkMsg.isNotBlank())
 
         val disabledMsg = resolveFirebaseAuthErrorMessage(
             IllegalStateException("ERROR_OPERATION_NOT_ALLOWED"),
-            "Phone"
+            "Google"
         )
         assertTrue(disabledMsg.contains("Sign-in method"))
         assertTrue(!disabledMsg.contains("firebaseapp.com/__/auth/handler"))
@@ -429,5 +343,60 @@ class StartupAndAppDatabaseTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("workspace_loading_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_loading_brand_logo").assertIsDisplayed()
+        composeRule.onAllNodesWithText("UP").assertCountEquals(0)
+    }
+
+    @Test
+    fun primaryWorkspaceLoadingScreen_displaysBrandLogoWithoutMonogram() {
+        composeRule.setContent {
+            UniversalPosTheme {
+                PrimaryWorkspaceLoadingScreen(isSwahili = true, isSavingSetup = false)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("workspace_loading_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_loading_brand_logo").assertIsDisplayed()
+        composeRule.onAllNodesWithText("UP").assertCountEquals(0)
+    }
+
+    @Test
+    fun brandIdentityResources_andLaunchSplash_areConfiguredCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("Universal POS", context.getString(R.string.app_name))
+        assertTrue(
+            context.resources.getIdentifier("Theme.UniversalPos.Splash", "style", context.packageName) != 0
+        )
+
+        listOf(
+            R.drawable.ic_launcher_foreground,
+            R.drawable.ic_launcher_background,
+            R.drawable.ic_launcher_monochrome,
+            R.drawable.ic_universal_pos_flat,
+            R.drawable.ic_universal_pos_monochrome,
+            R.drawable.ic_splash_emblem,
+            R.drawable.img_universal_pos_emblem_3d,
+            R.drawable.img_universal_pos_icon_3d_fg,
+            R.drawable.img_universal_pos_splash_bg,
+            R.mipmap.ic_launcher,
+            R.mipmap.ic_launcher_round
+        ).forEach { resId ->
+            assertNotNull("Expected drawable resource ${context.resources.getResourceName(resId)} to resolve", ContextCompat.getDrawable(context, resId))
+        }
+
+        listOf(R.font.montserrat, R.font.poppins).forEach { fontId ->
+            val bytes = context.resources.openRawResource(fontId).use { it.readBytes() }
+            assertTrue("Expected font resource ${context.resources.getResourceName(fontId)} to be non-empty", bytes.isNotEmpty())
+        }
+
+        composeRule.setContent {
+            UniversalPosTheme {
+                UniversalPosLaunchSplash(isSwahili = false)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("launch_loading_content").assertIsDisplayed()
+        composeRule.onNodeWithTag("splash_brand_logo").assertIsDisplayed()
+        composeRule.onNodeWithTag("launch_loading_indicator").assertIsDisplayed()
     }
 }

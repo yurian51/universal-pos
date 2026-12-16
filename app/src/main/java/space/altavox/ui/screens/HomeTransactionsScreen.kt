@@ -789,7 +789,13 @@ fun HomeTransactionsScreen(
                         method = method,
                         linkedPurchaseId = sale.id,
                         notes = "Invoice ${sale.receiptNumber}",
-                        invoiceAllocations = listOf(mapOf("saleId" to sale.id, "amountMinor" to amt))
+                        invoiceAllocations = listOf(
+                            mapOf(
+                                "docId" to sale.id,
+                                "receiptNumber" to sale.receiptNumber,
+                                "allocatedMinor" to amt
+                            )
+                        )
                     )
                 }
                 paymentPromptSale = null

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Official Universal POS Monochrome Master (Single Color #000000, No Gradients, No Shadows) -->
+  <!-- Lower-left dynamic swoosh arc -->
+  <path d="M104 198 C50 264, 58 364, 134 410 C192 444, 274 446, 344 416 C268 428, 194 416, 146 382 C92 342, 82 264, 104 198 Z" fill="#000000"/>
+  <!-- Upper-right swoosh accent -->
+  <path d="M368 128 C416 154, 444 202, 438 242 C432 204, 404 166, 360 146 Z" fill="#000000"/>
+
+  <!-- Bold Receipt Silhouette with evenodd cutouts for header & line items -->
+  <path fill-rule="evenodd" clip-rule="evenodd"
+        d="M154 86 H312 C332 86, 348 102, 348 122 V236 H204 C188 236, 176 248, 176 264 V386 L156 370 L136 386 L118 372 V122 C118 102, 134 86, 154 86 Z
+           M162 130 H262 V150 H162 Z
+           M162 168 H304 V186 H162 Z
+           M162 204 H276 V222 H162 Z"
+        fill="#000000"/>
+
+  <!-- Bold Payment Card Silhouette with evenodd EMV chip, contactless waves & card bars -->
+  <path fill-rule="evenodd" clip-rule="evenodd"
+        d="M226 256 H416 C433 256, 446 269, 446 286 V376 C446 393, 433 406, 416 406 H226 C209 406, 196 393, 196 376 V286 C196 269, 209 256, 226 256 Z
+           M238 282 H278 C284 282, 288 286, 288 292 V320 C288 326, 284 330, 278 330 H238 C232 330, 228 326, 228 320 V292 C228 286, 232 282, 238 282 Z
+           M388 286 A28 28 0 0 1 388 326 L381 319 A18 18 0 0 0 381 293 Z
+           M402 272 A48 48 0 0 1 402 340 L395 333 A38 38 0 0 0 395 279 Z
+           M228 358 H360 V376 H228 Z
+           M378 358 H414 V376 H378 Z"
+        fill="#000000"/>
+</svg>

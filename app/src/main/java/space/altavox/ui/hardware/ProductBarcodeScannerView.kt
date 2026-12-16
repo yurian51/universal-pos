@@ -256,35 +256,55 @@ fun ProductBarcodeScannerView(
             if (scanner == null) {
                 scannerError = "Barcode scanner engine is unavailable; use manual code entry."
             } else {
-                runCatching { InputImage.fromFilePath(context, uri) }
-                    .onSuccess { inputImage ->
+                analysisExecutor.execute {
+                    val tempFile = java.io.File(context.applicationContext.cacheDir, "scan_${System.nanoTime()}.tmp")
+                    var decoded: android.graphics.Bitmap? = null
+                    var upright: android.graphics.Bitmap? = null
+                    try {
+                        space.altavox.data.catalog.CatalogImageProcessor.copyUriToTempFile(context.applicationContext, uri, tempFile)
+                        space.altavox.data.catalog.CatalogImageProcessor.inspectImageBytes(tempFile)
+                        val exif = space.altavox.data.catalog.CatalogImageProcessor.readExifOrientation(tempFile)
+                        decoded = space.altavox.data.catalog.CatalogImageProcessor.decodeSampledBitmap(tempFile, 1600)
+                            ?: throw IllegalStateException("Selected image could not be decoded.")
+                        upright = space.altavox.data.catalog.CatalogImageProcessor.applyExifOrientation(decoded, exif)
+                        val inputImage = InputImage.fromBitmap(upright, 0)
                         scanner.process(inputImage)
-                        .addOnSuccessListener(mainExecutor) { barcodes ->
-                            val detected = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                            val raw = detected?.rawValue?.trim().orEmpty()
-                            if (raw.isNotEmpty()) {
-                                scannerError = null
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val scanResult = resolveBarcodeScanResult(
-                                    rawValue = raw,
-                                    formatLabel = barcodeFormatLabel(detected?.format ?: Barcode.FORMAT_UNKNOWN),
-                                    products = latestProducts,
-                                    localProducts = latestLocalProducts,
-                                    sales = latestSales,
-                                    isContinuousScan = continuousModeState
-                                )
-                                lastScanResult = scanResult
-                                latestOnScanned(scanResult)
-                            } else {
-                                scannerError = "No QR code or barcode detected in selected image."
+                            .addOnSuccessListener(mainExecutor) { barcodes ->
+                                val detected = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                                val raw = detected?.rawValue?.trim().orEmpty()
+                                if (raw.isNotEmpty()) {
+                                    scannerError = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val scanResult = resolveBarcodeScanResult(
+                                        rawValue = raw,
+                                        formatLabel = barcodeFormatLabel(detected?.format ?: Barcode.FORMAT_UNKNOWN),
+                                        products = latestProducts,
+                                        localProducts = latestLocalProducts,
+                                        sales = latestSales,
+                                        isContinuousScan = continuousModeState
+                                    )
+                                    lastScanResult = scanResult
+                                    latestOnScanned(scanResult)
+                                } else {
+                                    scannerError = "No QR code or barcode detected in selected image."
+                                }
                             }
+                            .addOnFailureListener(mainExecutor) { err ->
+                                scannerError = err.localizedMessage ?: "Failed to decode image QR/barcode."
+                            }
+                            .addOnCompleteListener {
+                                if (upright != null && upright !== decoded && !upright.isRecycled) upright.recycle()
+                                if (decoded != null && !decoded.isRecycled) decoded.recycle()
+                                tempFile.delete()
+                            }
+                    } catch (err: Exception) {
+                        if (upright != null && upright !== decoded && !upright.isRecycled) upright.recycle()
+                        if (decoded != null && !decoded.isRecycled) decoded.recycle()
+                        tempFile.delete()
+                        mainExecutor.execute {
+                            scannerError = err.localizedMessage ?: "Unable to read selected image."
                         }
-                        .addOnFailureListener(mainExecutor) { err ->
-                            scannerError = err.localizedMessage ?: "Failed to decode image QR/barcode."
-                        }
-                }
-                .onFailure { err ->
-                    scannerError = err.localizedMessage ?: "Unable to read selected image."
+                    }
                 }
             }
         }

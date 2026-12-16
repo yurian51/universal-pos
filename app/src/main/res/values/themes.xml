@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/window_splash_bg</item>
+    <style name="Theme.UniversalPos" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/brand_neutral_light</item>
     </style>
+
+    <style name="Theme.UniversalPos.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/brand_deep_green</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_emblem</item>
+        <item name="postSplashScreenTheme">@style/Theme.UniversalPos</item>
+    </style>
+
+    <!-- Backwards-compatible alias -->
+    <style name="Theme.MyApplication" parent="Theme.UniversalPos" />
 </resources>

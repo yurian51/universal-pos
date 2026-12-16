@@ -25,6 +25,7 @@ import space.altavox.data.automation.OutboxFlushResult
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.remote.PosRepository
 import space.altavox.data.remote.SyncRunSummary
+import space.altavox.data.catalog.CatalogImageSyncSummary
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,7 +41,8 @@ interface PosSyncWorkerEntryPoint {
 
 /**
  * WorkManager worker that synchronizes queued offline sales, queued offline expenses,
- * and configured automation outbox events for a tenant workspace when network constraints are met.
+ * pending catalog image uploads/orphan deletions, and configured automation outbox events
+ * for a tenant workspace when network constraints are met.
  */
 class PosSyncWorker(
     appContext: Context,
@@ -57,6 +59,8 @@ class PosSyncWorker(
             val eventDao = db.eventDao()
             val pendingSales = db.offlineSaleQueueDao().getPendingItems(businessId)
             val pendingExpenses = db.offlineExpenseQueueDao().getPendingExpenses(businessId)
+            val pendingCatalogImages = db.catalogImageJobDao().getAllPendingJobs(businessId)
+            val pendingDebtPayments = db.offlineDebtPaymentQueueDao().getPending(businessId)
             val pendingOutbox = eventDao.getRetryableAndQueued(businessId)
 
             val entryPoint = runCatching {
@@ -68,9 +72,11 @@ class PosSyncWorker(
 
             var salesSyncSummary = SyncRunSummary(0, 0, 0)
             var syncedExpensesCount = 0
+            var syncedDebtPaymentsCount = 0
+            var imageSyncSummary = CatalogImageSyncSummary()
             var queuedOperationsDeferred = false
 
-            if (pendingSales.isNotEmpty() || pendingExpenses.isNotEmpty()) {
+            if (pendingSales.isNotEmpty() || pendingExpenses.isNotEmpty() || pendingCatalogImages.isNotEmpty() || pendingDebtPayments.isNotEmpty()) {
                 val signedInUid = entryPoint?.firebaseAuth()?.currentUser?.uid
                 if (entryPoint == null || signedInUid.isNullOrBlank()) {
                     queuedOperationsDeferred = true
@@ -93,6 +99,17 @@ class PosSyncWorker(
                                 actorName = actorName,
                                 actorRole = actorRole
                             ).syncedCount
+                        }
+                        if (pendingDebtPayments.isNotEmpty()) {
+                            syncedDebtPaymentsCount = entryPoint.posRepository().suiteRepo.syncPendingDebtPayments(
+                                business = business,
+                                actorName = actorName,
+                                actorRole = actorRole
+                            ).getOrDefault(0)
+                        }
+                        if (pendingCatalogImages.isNotEmpty()) {
+                            imageSyncSummary = entryPoint.posRepository().catalogImageLifecycleRepository
+                                .syncPendingJobs(business = business, forceImmediate = false)
                         }
                     }
                 }
@@ -127,19 +144,26 @@ class PosSyncWorker(
 
             val remainingPendingSales = db.offlineSaleQueueDao().getPendingItems(businessId).size
             val remainingPendingExpenses = db.offlineExpenseQueueDao().getPendingExpenses(businessId).size
+            val remainingPendingImages = db.catalogImageJobDao().getAllPendingJobs(businessId).size
+            val remainingDebtPayments = db.offlineDebtPaymentQueueDao().getPending(businessId).size
             val resultMsg = "Sales(synced=${salesSyncSummary.syncedCount}, failed=${salesSyncSummary.failedCount}, " +
                 "review=${salesSyncSummary.reconciliationCount}, remaining=$remainingPendingSales), " +
                 "Expenses(synced=$syncedExpensesCount, remaining=$remainingPendingExpenses), " +
+                "DebtPayments(synced=$syncedDebtPaymentsCount, remaining=$remainingDebtPayments), " +
+                "Images(uploaded=${imageSyncSummary.uploadedCount}, cleaned=${imageSyncSummary.cleanedOrphansCount}, remaining=$remainingPendingImages), " +
                 "Outbox(delivered=${flushRes.deliveredCount}, retried=${flushRes.retriedCount})"
 
             val hasRetryableWork = flushRes.retriedCount > 0 ||
                 salesSyncSummary.failedCount > 0 ||
                 queuedOperationsDeferred ||
-                remainingPendingExpenses > 0
+                remainingPendingExpenses > 0 ||
+                remainingDebtPayments > 0 ||
+                imageSyncSummary.failedRetryableCount > 0 ||
+                remainingPendingImages > 0
 
             if (hasRetryableWork && runAttemptCount < 4) {
                 Result.retry()
-            } else if (queuedOperationsDeferred && remainingPendingSales + remainingPendingExpenses > 0) {
+            } else if (queuedOperationsDeferred && remainingPendingSales + remainingPendingExpenses + remainingPendingImages + remainingDebtPayments > 0) {
                 Result.failure(
                     workDataOf(
                         KEY_BUSINESS_ID to businessId,
@@ -148,7 +172,7 @@ class PosSyncWorker(
                         KEY_SYNCED_EXPENSES_COUNT to syncedExpensesCount,
                         KEY_RECONCILIATION_COUNT to salesSyncSummary.reconciliationCount,
                         KEY_PENDING_OUTBOX_COUNT to pendingOutbox.size,
-                        KEY_RESULT_MESSAGE to "Sign in required to upload $remainingPendingSales sale(s) and $remainingPendingExpenses expense(s)"
+                        KEY_RESULT_MESSAGE to "Sign in required to upload $remainingPendingSales sale(s), $remainingPendingExpenses expense(s), and $remainingPendingImages catalog image(s)"
                     )
                 )
             } else {

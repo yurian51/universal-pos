@@ -77,6 +77,11 @@ data class CachedProductEntity(
     val manufacturer: String = "",
     val registrationRef: String = "",
     val isQuarantined: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val imageUrl: String = "",
+    @ColumnInfo(defaultValue = "''") val imageStoragePath: String = "",
+    @ColumnInfo(defaultValue = "''") val imageStatus: String = "",
+    @ColumnInfo(defaultValue = "0") val imageUpdatedEpochMs: Long = 0L,
+    @ColumnInfo(defaultValue = "''") val localStagedImagePath: String = "",
     val isActive: Boolean,
     val updatedEpochMs: Long = System.currentTimeMillis()
 )
@@ -90,11 +95,21 @@ data class CachedCustomerEntity(
     val businessId: String,
     val name: String,
     val phone: String,
+    @ColumnInfo(defaultValue = "''") val normalizedPhone: String = "",
+    @ColumnInfo(defaultValue = "''") val secondaryPhone: String = "",
     val category: String,
+    @ColumnInfo(defaultValue = "'RETAIL'") val customerType: String = "RETAIL",
     val priceTier: String,
+    @ColumnInfo(defaultValue = "1") val creditEligible: Boolean = true,
     val creditLimitMinor: Long,
     val outstandingBalanceMinor: Long,
-    val loyaltyPoints: Long
+    val loyaltyPoints: Long,
+    @ColumnInfo(defaultValue = "0") val totalPaymentsMinor: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val lastPaymentEpochMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val lastPurchaseEpochMs: Long = 0L,
+    @ColumnInfo(defaultValue = "'WHATSAPP'") val preferredContactMethod: String = "WHATSAPP",
+    @ColumnInfo(defaultValue = "'ACTIVE'") val status: String = "ACTIVE",
+    @ColumnInfo(defaultValue = "'ON_TIME'") val recoveryStage: String = "ON_TIME"
 )
 
 @Entity(
@@ -267,4 +282,186 @@ data class ProcessedPaymentCallbackEntity(
     val paymentId: String,
     val outcome: String,
     val processedEpochMs: Long = System.currentTimeMillis()
+)
+
+object CatalogImageJobTypes {
+    const val UPLOAD = "UPLOAD"
+    const val DELETE_ORPHAN = "DELETE_ORPHAN"
+}
+
+@Entity(
+    tableName = "catalog_image_jobs",
+    indices = [
+        Index(
+            name = "index_catalog_image_jobs_businessId_status_nextAttemptEpochMs",
+            value = ["businessId", "status", "nextAttemptEpochMs"]
+        ),
+        Index(
+            name = "index_catalog_image_jobs_businessId_productId_jobType",
+            value = ["businessId", "productId", "jobType"]
+        )
+    ]
+)
+data class CatalogImageJobEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val productId: String,
+    val jobType: String,
+    val ownerUid: String,
+    val imageId: String = "",
+    val stagedFilePath: String = "",
+    val mimeType: String = "image/jpeg",
+    val extension: String = "jpg",
+    val targetStoragePath: String = "",
+    val previousStoragePath: String = "",
+    val status: String = OfflineSyncStates.QUEUED,
+    val retryCount: Int = 0,
+    val nextAttemptEpochMs: Long = 0L,
+    val lastErrorCode: String = "",
+    val lastErrorMessage: String = "",
+    val createdEpochMs: Long = System.currentTimeMillis(),
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "cached_stock_transfers",
+    indices = [
+        Index(
+            name = "index_cached_stock_transfers_businessId_status_requestedEpochMs",
+            value = ["businessId", "status", "requestedEpochMs"]
+        )
+    ]
+)
+data class CachedStockTransferEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val ownerId: String = "",
+    val transferNumber: String = "",
+    val sourceBranchId: String = "",
+    val sourceBranchName: String = "",
+    val sourceWarehouseId: String = "",
+    val targetBranchId: String = "",
+    val targetBranchName: String = "",
+    val targetWarehouseId: String = "",
+    val status: String = "REQUESTED",
+    val itemsJson: String = "[]",
+    val totalRequestedQty: Long = 0L,
+    val totalDispatchedQty: Long = 0L,
+    val totalReceivedQty: Long = 0L,
+    val reason: String = "",
+    val notes: String = "",
+    val discrepancyNote: String = "",
+    val requestedByUid: String = "",
+    val requestedByName: String = "",
+    val approvedByUid: String = "",
+    val approvedByName: String = "",
+    val dispatchedByUid: String = "",
+    val dispatchedByName: String = "",
+    val receivedByUid: String = "",
+    val receivedByName: String = "",
+    val cancelledOrRejectedByUid: String = "",
+    val cancelledOrRejectedByName: String = "",
+    val requestedEpochMs: Long = 0L,
+    val dispatchedEpochMs: Long = 0L,
+    val receivedEpochMs: Long = 0L,
+    val syncStatus: String = OfflineSyncStates.SYNCHRONIZED,
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "debt_reminders",
+    indices = [
+        Index(value = ["businessId", "status", "scheduledEpochMs"]),
+        Index(value = ["businessId", "customerId"])
+    ]
+)
+data class DebtReminderEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val customerId: String,
+    val customerName: String,
+    val customerPhone: String = "",
+    val saleId: String = "",
+    val receiptNumber: String = "",
+    val title: String = "",
+    val message: String = "",
+    val channel: String = "PUSH",
+    val scheduledEpochMs: Long = 0L,
+    val dueDateIso: String = "",
+    val amountDueMinor: Long = 0L,
+    val status: String = "SCHEDULED",
+    val snoozedUntilEpochMs: Long = 0L,
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "promises_to_pay",
+    indices = [
+        Index(value = ["businessId", "customerId", "status"]),
+        Index(value = ["businessId", "promisedDateIso"])
+    ]
+)
+data class PromiseToPayEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val customerId: String,
+    val customerName: String,
+    val saleId: String = "",
+    val receiptNumber: String = "",
+    val promisedAmountMinor: Long = 0L,
+    val fulfilledAmountMinor: Long = 0L,
+    val promisedDateIso: String = "",
+    val status: String = "OPEN",
+    val note: String = "",
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "debt_follow_ups",
+    indices = [
+        Index(value = ["businessId", "customerId", "actionEpochMs"])
+    ]
+)
+data class DebtFollowUpEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val customerId: String,
+    val customerName: String,
+    val saleId: String = "",
+    val channel: String = "WHATSAPP",
+    val outcome: String = "REMINDER_SENT",
+    val recoveryStage: String = "",
+    val messagePreview: String = "",
+    val note: String = "",
+    val performedByUid: String = "",
+    val performedByName: String = "",
+    val actionEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "offline_debt_payment_queue",
+    indices = [
+        Index(value = ["businessId", "syncStatus", "createdEpochMs"]),
+        Index(value = ["businessId", "idempotencyKey"])
+    ]
+)
+data class OfflineDebtPaymentQueueEntity(
+    @PrimaryKey val localId: String,
+    val businessId: String,
+    val branchId: String,
+    val idempotencyKey: String,
+    val partyId: String,
+    val partyName: String,
+    val amountMinor: Long,
+    val method: String,
+    val bankAccountId: String = "",
+    val referenceNo: String = "",
+    val notes: String = "",
+    val invoiceAllocationsJson: String = "[]",
+    val recordedByUid: String = "",
+    val recordedByName: String = "",
+    val syncStatus: String = OfflineSyncStates.QUEUED,
+    val retryCount: Int = 0,
+    val lastError: String = "",
+    val createdEpochMs: Long = System.currentTimeMillis()
 )

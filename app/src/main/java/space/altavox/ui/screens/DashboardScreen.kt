@@ -96,7 +96,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.altavox.data.security.PosLocalPreferences
-import space.altavox.domain.engines.BusinessAutopilotEngine
 import space.altavox.domain.engines.BusinessPulseEngine
 import space.altavox.domain.engines.TreasuryAndRunwayEngine
 import space.altavox.domain.finance.MoneyFormatter
@@ -140,17 +139,6 @@ fun DashboardScreen(
     val strings = state.strings
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
-    val autopilotRecommendations = remember(
-        engineState?.evaluatedRiskAlerts,
-        engineState?.persistedRiskAlerts,
-        engineState?.replenishmentSuggestions
-    ) {
-        BusinessAutopilotEngine.buildRecommendations(
-            riskAlerts = engineState?.persistedRiskAlerts.orEmpty() +
-                engineState?.evaluatedRiskAlerts.orEmpty(),
-            replenishment = engineState?.replenishmentSuggestions.orEmpty()
-        )
-    }
     var showAllKpis by remember { mutableStateOf(false) }
     val pulse = remember(
         state.sales,
@@ -403,15 +391,6 @@ fun DashboardScreen(
                     }
                 }
             }
-        }
-
-        item {
-            DashboardAutopilotCard(
-                recommendations = autopilotRecommendations,
-                posState = state,
-                onNavigateRoute = onNavigateRoute,
-                onCreatePurchaseOrder = onCreatePurchaseOrder
-            )
         }
 
         val unreadAnnouncements = state.globalAnnouncements.filter {

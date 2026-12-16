@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Official Universal POS Flat Vector Master (No 3D, No Gradients, No Shadows) -->
+  <!-- Background Rounded Square (#0B3D2E Primary Deep Green) -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="#0B3D2E"/>
+
+  <!-- Subtle Flat Accent Swooshes (#F9B233 Gold & #00C853 Emerald) -->
+  <path d="M126 196 C66 254, 70 348, 138 394 C222 448, 376 436, 444 308 C394 398, 240 426, 150 374 C92 338, 88 256, 126 196 Z" fill="#F9B233"/>
+  <path d="M358 142 C414 166, 444 218, 434 274 C432 224, 404 180, 354 160 Z" fill="#00C853"/>
+
+  <!-- Flat Tilted Receipt Group -->
+  <g transform="rotate(14 238 242)">
+    <!-- Receipt top fold shadow strip (flat muted mint-green, no gradient) -->
+    <rect x="292" y="106" width="38" height="68" rx="12" fill="#00C853"/>
+    <!-- Receipt paper body -->
+    <path d="M168 106 H298 C312 106, 322 116, 322 130 V372 L302 358 L282 372 L262 358 L242 372 L222 358 L202 372 L182 358 L162 372 V130 C162 116, 172 106, 186 106 Z" fill="#FFFFFF"/>
+    <!-- Top curl flat highlight tab -->
+    <path d="M148 128 C148 115, 158 106, 170 106 H190 C176 106, 168 116, 168 130 V156 H148 Z" fill="#E2EFE8"/>
+
+    <!-- Minimal Flat Shopping Cart Icon (#00C853) -->
+    <path d="M210 138 H222 L231 174 H267 L275 148 H226" stroke="#00C853" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="235" cy="186" r="5.5" fill="#00C853"/>
+    <circle cx="263" cy="186" r="5.5" fill="#00C853"/>
+
+    <!-- Receipt Line Items (#00C853) -->
+    <rect x="184" y="208" width="116" height="10" rx="5" fill="#00C853"/>
+    <rect x="184" y="230" width="76" height="10" rx="5" fill="#00C853"/>
+    <rect x="272" y="230" width="28" height="10" rx="5" fill="#00C853"/>
+    <rect x="184" y="252" width="62" height="10" rx="5" fill="#00C853"/>
+    <rect x="272" y="252" width="28" height="10" rx="5" fill="#00C853"/>
+
+    <!-- Simplified Flat Decorative QR Matrix (#081826) -->
+    <rect x="184" y="280" width="16" height="16" rx="2.5" stroke="#081826" stroke-width="4.5"/>
+    <rect x="208" y="280" width="16" height="16" rx="2.5" stroke="#081826" stroke-width="4.5"/>
+    <rect x="184" y="304" width="16" height="16" rx="2.5" stroke="#081826" stroke-width="4.5"/>
+    <rect x="206" y="302" width="7" height="7" rx="1" fill="#081826"/>
+    <rect x="218" y="302" width="7" height="7" rx="1" fill="#081826"/>
+    <rect x="212" y="314" width="13" height="7" rx="1" fill="#081826"/>
+
+    <!-- Simplified Flat Barcode Stripes (#081826) -->
+    <rect x="238" y="294" width="5" height="28" rx="1.5" fill="#081826"/>
+    <rect x="247" y="294" width="8" height="28" rx="1.5" fill="#081826"/>
+    <rect x="259" y="294" width="4" height="28" rx="1.5" fill="#081826"/>
+    <rect x="267" y="294" width="7" height="28" rx="1.5" fill="#081826"/>
+  </g>
+
+  <!-- Flat Overlapping Payment Card Group -->
+  <g transform="rotate(-14 326 332)">
+    <!-- Knockout spacing ring (#0B3D2E) for crisp flat separation -->
+    <rect x="206" y="250" width="224" height="148" rx="28" fill="#0B3D2E"/>
+    <!-- Card body (#00C853 Emerald Green) -->
+    <rect x="216" y="260" width="204" height="128" rx="20" fill="#00C853"/>
+    <!-- Flat diagonal accent band inside card (subtle deep green, no gradient) -->
+    <path d="M216 336 L420 282 V296 L216 350 Z" fill="#0B3D2E" fill-opacity="0.14"/>
+
+    <!-- Gold EMV Chip (#F9B233) -->
+    <rect x="240" y="292" width="40" height="30" rx="6" fill="#F9B233"/>
+    <line x1="254" y1="292" x2="254" y2="322" stroke="#0B3D2E" stroke-width="2.5"/>
+    <line x1="266" y1="292" x2="266" y2="322" stroke="#0B3D2E" stroke-width="2.5"/>
+    <line x1="240" y1="307" x2="280" y2="307" stroke="#0B3D2E" stroke-width="2.5"/>
+
+    <!-- Contactless Payment Waves (#FFFFFF) -->
+    <path d="M368 296 A10 10 0 0 1 368 312" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+    <path d="M377 289 A20 20 0 0 1 377 319" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+    <path d="M386 282 A30 30 0 0 1 386 326" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- Card Number Dashes & Underline (#FFFFFF) -->
+    <rect x="240" y="344" width="30" height="8" rx="4" fill="#FFFFFF"/>
+    <rect x="280" y="344" width="30" height="8" rx="4" fill="#FFFFFF"/>
+    <rect x="320" y="344" width="30" height="8" rx="4" fill="#FFFFFF"/>
+    <rect x="360" y="344" width="30" height="8" rx="4" fill="#FFFFFF"/>
+    <rect x="240" y="362" width="96" height="6" rx="3" fill="#F5F7FA" fill-opacity="0.85"/>
+  </g>
+</svg>

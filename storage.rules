@@ -7,26 +7,53 @@ service firebase.storage {
         request.auth.uid == uid && (
           request.auth.token.get('email_verified', false) == true ||
           request.auth.token.get('firebase', {}).get('sign_in_provider', '') in [
-            'google.com',
-            'phone'
+            'google.com'
           ]
         );
+    }
+
+    function isValidCatalogImageName(fileName) {
+      return fileName.matches('^[A-Za-z0-9_-]{1,128}\\.(jpg|png)$');
+    }
+
+    function isValidSafeSegment(segment) {
+      return segment.matches('^[A-Za-z0-9_-]{1,128}$');
     }
 
     match /users/{uid}/businesses/{businessId}/branding/{imageFile} {
       allow read: if isVerifiedOwner(uid);
       allow write: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
         request.resource != null &&
         request.resource.size < 1048576 &&
         request.resource.contentType.matches('image/(jpeg|png)');
       allow delete: if isVerifiedOwner(uid);
     }
 
-    // Product/service artwork is tenant-scoped to the authenticated verified owner.
-    // Download URLs are stored on catalog records; raw object access remains owner-only.
+    // Canonical per-product catalog image path:
+    // users/{uid}/businesses/{businessId}/catalog/{productId}/{imageId}.{ext}
+    match /users/{uid}/businesses/{businessId}/catalog/{productId}/{imageFile} {
+      allow read: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(productId);
+      allow write: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(productId) &&
+        isValidCatalogImageName(imageFile) &&
+        request.resource != null &&
+        request.resource.size <= 2097152 &&
+        request.resource.contentType.matches('image/(jpeg|png)');
+      allow delete: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(productId);
+    }
+
+    // Legacy single-segment catalog path retained for backward-compatible reads and cleanup.
     match /users/{uid}/businesses/{businessId}/catalog/{imageFile} {
       allow read: if isVerifiedOwner(uid);
       allow write: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidCatalogImageName(imageFile) &&
         request.resource != null &&
         request.resource.size <= 2097152 &&
         request.resource.contentType.matches('image/(jpeg|png)');

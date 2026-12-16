@@ -36,9 +36,10 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithTag("google_sign_in_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("email_password_auth_button")
-            .performScrollTo()
-            .assertIsDisplayed()
+        check(
+            composeRule.onAllNodesWithTag("email_password_auth_button")
+                .fetchSemanticsNodes().isEmpty()
+        )
     }
 
     @Test

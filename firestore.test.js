@@ -3689,7 +3689,717 @@ test("Product catalog allows owner imageUrl create/update with compact data URI 
     imageUrl: "https://example.com/hijack.jpg",
     updatedAt: nowTs(),
   }));
+
+  await assertSucceeds(prodRef.update({
+    imageUrl: "https://firebasestorage.googleapis.com/v0/b/demo/o/users%2F" + ALICE_UID + "%2Fbusinesses%2Fbiz_1%2Fcatalog%2Fenv_a4%2Fimg_1.jpg?alt=media",
+    imageStoragePath: "users/" + ALICE_UID + "/businesses/biz_1/catalog/env_a4/img_1.jpg",
+    imageStatus: "SYNCED",
+    imageUpdatedEpochMs: 1700000000123,
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(prodRef.update({
+    imageStoragePath: "x".repeat(513),
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(prodRef.update({
+    imageUpdatedEpochMs: -1,
+    updatedAt: nowTs(),
+  }));
 });
+
+test("Multi-branch stock_transfers enforce state machine, permissions, branch existence, and audit immutability", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const rivalDb = verifiedAuthContext(BOB_UID).firestore();
+  const bizRef = ownerDb.collection("businesses").doc("biz_1");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminBiz = ctx.firestore().collection("businesses").doc("biz_1");
+    await adminBiz.collection("branches").doc("br_1").set({
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
+      name: "HQ Branch", code: "HQ-01", isMain: true, isActive: true, createdAt: nowTs(), updatedAt: nowTs(),
+    });
+    await adminBiz.collection("branches").doc("br_2").set({
+      businessId: "biz_1", ownerId: ALICE_UID, memberUids: [ALICE_UID, CASHIER_UID],
+      name: "Arusha Branch", code: "ARU-02", isMain: false, isActive: true, createdAt: nowTs(), updatedAt: nowTs(),
+    });
+  });
+
+  const trfRef = bizRef.collection("stock_transfers").doc("trf_001");
+  const baseTransfer = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+    transferNumber: "TRF-2026-0001-001",
+    sourceBranchId: "br_1",
+    sourceBranchName: "HQ Branch",
+    sourceWarehouseId: "",
+    targetBranchId: "br_2",
+    targetBranchName: "Arusha Branch",
+    targetWarehouseId: "",
+    status: "REQUESTED",
+    items: [
+      {
+        sourceProductId: "prd_1",
+        targetProductId: "",
+        sku: "CEM-50",
+        productName: "Simba Cement 50kg",
+        unit: "Bag",
+        requestedQty: 15,
+        dispatchedQty: 0,
+        receivedQty: 0,
+        unitCostMinor: 15000,
+      },
+    ],
+    totalRequestedQty: 15,
+    totalDispatchedQty: 0,
+    totalReceivedQty: 0,
+    reason: "Branch replenishment",
+    notes: "Urgent dispatch",
+    discrepancyNote: "",
+    requestedByUid: ALICE_UID,
+    requestedByName: "Alice",
+    approvedByUid: "",
+    approvedByName: "",
+    dispatchedByUid: "",
+    dispatchedByName: "",
+    receivedByUid: "",
+    receivedByName: "",
+    cancelledOrRejectedByUid: "",
+    cancelledOrRejectedByName: "",
+    requestedEpochMs: Date.now(),
+    dispatchedEpochMs: 0,
+    receivedEpochMs: 0,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  };
+
+  // Cashier without MANAGE_INVENTORY cannot create transfer requests
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1").collection("stock_transfers").doc("trf_cashier").set({
+      ...baseTransfer,
+      requestedByUid: CASHIER_UID,
+    })
+  );
+
+  // Rival outside tenant cannot read or write
+  await assertFails(
+    rivalDb.collection("businesses").doc("biz_1").collection("stock_transfers").doc("trf_rival").set({
+      ...baseTransfer,
+      requestedByUid: BOB_UID,
+    })
+  );
+
+  // Same source & target branch rejected
+  await assertFails(
+    bizRef.collection("stock_transfers").doc("trf_same").set({
+      ...baseTransfer,
+      targetBranchId: "br_1",
+    })
+  );
+
+  // Non-existent branch rejected
+  await assertFails(
+    bizRef.collection("stock_transfers").doc("trf_ghost_br").set({
+      ...baseTransfer,
+      targetBranchId: "br_missing",
+    })
+  );
+
+  // Cannot skip directly to RECEIVED on create
+  await assertFails(
+    bizRef.collection("stock_transfers").doc("trf_skip").set({
+      ...baseTransfer,
+      status: "RECEIVED",
+      totalDispatchedQty: 15,
+      totalReceivedQty: 15,
+    })
+  );
+
+  // Valid create by owner (REQUESTED)
+  await assertSucceeds(trfRef.set(baseTransfer));
+
+  // Tenant-scoped list query succeeds for member; rival fails
+  await assertSucceeds(
+    cashierDb.collection("businesses").doc("biz_1").collection("stock_transfers")
+      .where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    rivalDb.collection("businesses").doc("biz_1").collection("stock_transfers")
+      .where("memberUids", "array-contains", BOB_UID).get()
+  );
+
+  // Cannot jump REQUESTED -> RECEIVED without dispatch
+  await assertFails(trfRef.update({
+    status: "RECEIVED",
+    totalReceivedQty: 15,
+    receivedByUid: ALICE_UID,
+    updatedAt: nowTs(),
+  }));
+
+  // Approve REQUESTED -> APPROVED
+  await assertSucceeds(trfRef.update({
+    status: "APPROVED",
+    approvedByUid: ALICE_UID,
+    approvedByName: "Alice",
+    notes: "Approved by HQ",
+    updatedAt: nowTs(),
+  }));
+
+  // Dispatch APPROVED -> IN_TRANSIT
+  await assertSucceeds(trfRef.update({
+    status: "IN_TRANSIT",
+    items: [{ ...baseTransfer.items[0], dispatchedQty: 15 }],
+    totalDispatchedQty: 15,
+    dispatchedByUid: ALICE_UID,
+    dispatchedByName: "Alice",
+    dispatchedEpochMs: Date.now(),
+    updatedAt: nowTs(),
+  }));
+
+  // Receive IN_TRANSIT -> RECEIVED (with partial receipt / shortage note)
+  await assertSucceeds(trfRef.update({
+    status: "RECEIVED",
+    items: [{ ...baseTransfer.items[0], dispatchedQty: 15, receivedQty: 14 }],
+    totalReceivedQty: 14,
+    receivedByUid: ALICE_UID,
+    receivedByName: "Alice",
+    receivedEpochMs: Date.now(),
+    discrepancyNote: "1 bag torn in transit",
+    updatedAt: nowTs(),
+  }));
+
+  // Terminal state lock: RECEIVED transfer cannot be mutated or deleted
+  await assertFails(trfRef.update({
+    status: "CANCELLED",
+    cancelledOrRejectedByUid: ALICE_UID,
+    updatedAt: nowTs(),
+  }));
+  await assertFails(trfRef.delete());
+});
+
+test("Customer credit profiles, debt reminders, promises to pay, follow-ups, and atomic payment reversals", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const rivalDb = verifiedAuthContext(BOB_UID).firestore();
+  const ownerBiz = ownerDb.collection("businesses").doc("biz_1");
+  const cashierBiz = cashierDb.collection("businesses").doc("biz_1");
+  const rivalBiz = rivalDb.collection("businesses").doc("biz_1");
+
+  const tenantFields = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+  };
+
+  // 1. Business reminder policy settings
+  await assertSucceeds(ownerBiz.update({
+    debtReminderLockScreenMasked: false,
+    debtReminderQuietStartHour: 22,
+    debtReminderQuietEndHour: 6,
+    debtOverdueGraceDays: 3,
+    defaultCreditTermsDays: 14,
+    debtReminderTemplateEn: "Hi {customerName}, balance {amount} for {invoiceRef} due {dueDate}.",
+    debtReminderTemplateSw: "Habari {customerName}, salio {amount} ({invoiceRef}) tarehe {dueDate}.",
+    updatedAt: nowTs(),
+  }));
+  await assertFails(ownerBiz.update({
+    debtReminderQuietStartHour: 25,
+    updatedAt: nowTs(),
+  }));
+
+  // 2. Customer credit profile + recovery updates (marketingConsent still owner-only)
+  const custRef = ownerBiz.collection("customers").doc("cust_john");
+  await assertSucceeds(custRef.set({
+    ...tenantFields,
+    name: "John Mwangi",
+    phone: "255712345678",
+    normalizedPhone: "255712345678",
+    secondaryPhone: "",
+    email: "",
+    address: "Kariakoo",
+    category: "Retail",
+    customerType: "REGULAR",
+    priceTier: "RETAIL",
+    openingBalanceMinor: 0,
+    openingBalanceType: "RECEIVABLE",
+    creditEligible: true,
+    creditLimitMinor: 50000,
+    outstandingBalanceMinor: 1500,
+    loyaltyPoints: 0,
+    totalSpentMinor: 2000,
+    totalPaymentsMinor: 500,
+    lastPaymentEpochMs: 0,
+    lastPurchaseEpochMs: Date.now(),
+    preferredContactMethod: "WHATSAPP",
+    notes: "Steady customer",
+    status: "ACTIVE",
+    recoveryStage: "ON_TIME",
+    isDisputed: false,
+    visitCount: 1,
+    visitCountInitialized: true,
+    source: "CRM",
+    marketingConsent: false,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  await assertFails(cashierBiz.collection("customers").doc("cust_john").update({
+    marketingConsent: true,
+    updatedAt: nowTs(),
+  }));
+
+  // 3. Partial-payment credit sale + installment settlement + atomic reversal
+  const saleRef = ownerBiz.collection("sales").doc("sale_credit_1");
+  await assertSucceeds(saleRef.set({
+    ...tenantFields,
+    receiptNumber: "INV-5001",
+    invoicePrefix: "INV",
+    idempotencyKey: "idem_sale_credit_1",
+    branchId: "br_1",
+    cashierUid: ALICE_UID,
+    cashierName: "Alice",
+    customerId: "cust_john",
+    customerName: "John Mwangi",
+    customerPhone: "+255712345678",
+    status: "COMPLETED",
+    paymentStatus: "PARTIALLY_PAID",
+    dueDateIso: "2026-12-20",
+    reminderAtEpochMs: Date.now() + 86400000,
+    subtotalMinor: 2000,
+    discountMinor: 0,
+    taxMinor: 0,
+    totalMinor: 2000,
+    paidMinor: 500,
+    dueAmountMinor: 1500,
+    balanceDueMinor: 1500,
+    balanceMinor: 1500,
+    changeDueMinor: 0,
+    refundedMinor: 0,
+    costOfGoodsMinor: 1200,
+    paymentSummary: "Cash 500 + Customer Credit 1500",
+    syncStatus: "SYNCHRONIZED",
+    items: [{ productId: "p1", name: "Photocopy", qty: 10, unitPriceMinor: 200 }],
+    notes: "",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  // Settle 500 TZS installment on sale_credit_1 & cust_john
+  const ppRef = ownerBiz.collection("party_payments").doc("pp_inst_1");
+  const settleBatch = ownerDb.batch();
+  settleBatch.set(ppRef, {
+    ...tenantFields,
+    direction: "IN",
+    partyType: "CUSTOMER",
+    partyId: "cust_john",
+    partyName: "John Mwangi",
+    branchId: "br_1",
+    receiptNumber: "PI-9001",
+    method: "MPESA",
+    bankAccountId: "",
+    referenceNo: "MPESA-XYZ",
+    linkedDocId: "",
+    invoiceAllocations: [{ docId: "sale_credit_1", receiptNumber: "INV-5001", allocatedMinor: 500 }],
+    amountMinor: 500,
+    notes: "Installment",
+    idempotencyKey: "idem_pp_inst_1",
+    status: "CONFIRMED",
+    isReversalEntry: false,
+    reversalDocId: "",
+    reversedByUid: "",
+    reversedByName: "",
+    reversedAtEpochMs: 0,
+    reversalReason: "",
+    recordedByUid: ALICE_UID,
+    recordedByName: "Alice",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  });
+  settleBatch.update(saleRef, {
+    paidMinor: 1000,
+    dueAmountMinor: 1000,
+    balanceDueMinor: 1000,
+    balanceMinor: 1000,
+    paymentStatus: "PARTIALLY_PAID",
+    updatedAt: nowTs(),
+  });
+  settleBatch.update(custRef, {
+    outstandingBalanceMinor: 1000,
+    totalPaymentsMinor: 1000,
+    lastPaymentEpochMs: Date.now(),
+    updatedAt: nowTs(),
+  });
+  await assertSucceeds(settleBatch.commit());
+
+  // Negative: orphan mark-REVERSED without compensating reversal doc MUST FAIL
+  await assertFails(ppRef.update({
+    status: "REVERSED",
+    reversalDocId: "pp_missing_rev",
+    reversedByUid: ALICE_UID,
+    reversedByName: "Alice",
+    reversedAtEpochMs: Date.now(),
+    reversalReason: "Attempt without compensating entry",
+    updatedAt: nowTs(),
+  }));
+
+  // Negative: cashier without REVERSE_PAYMENTS cannot reverse
+  const cashierRevBatch = cashierDb.batch();
+  cashierRevBatch.update(cashierBiz.collection("party_payments").doc("pp_inst_1"), {
+    status: "REVERSED",
+    reversalDocId: "pp_rev_cashier",
+    reversedByUid: CASHIER_UID,
+    reversedByName: "Carol",
+    reversedAtEpochMs: Date.now(),
+    reversalReason: "Cashier self-reversal",
+    updatedAt: nowTs(),
+  });
+  cashierRevBatch.set(cashierBiz.collection("party_payments").doc("pp_rev_cashier"), {
+    ...tenantFields,
+    direction: "IN",
+    partyType: "CUSTOMER",
+    partyId: "cust_john",
+    partyName: "John Mwangi",
+    branchId: "br_1",
+    receiptNumber: "REV-PI-9001",
+    method: "MPESA",
+    amountMinor: 500,
+    status: "CONFIRMED",
+    isReversalEntry: true,
+    reversalDocId: "pp_inst_1",
+    reversedByUid: CASHIER_UID,
+    reversedByName: "Carol",
+    reversedAtEpochMs: Date.now(),
+    reversalReason: "Cashier self-reversal",
+    recordedByUid: CASHIER_UID,
+    recordedByName: "Carol",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  });
+  await assertFails(cashierRevBatch.commit());
+
+  // Positive: Owner atomically reverses pp_inst_1 + creates compensating entry + restores sale & customer
+  const revRef = ownerBiz.collection("party_payments").doc("pp_rev_1");
+  const revBatch = ownerDb.batch();
+  revBatch.update(ppRef, {
+    status: "REVERSED",
+    reversalDocId: "pp_rev_1",
+    reversedByUid: ALICE_UID,
+    reversedByName: "Alice",
+    reversedAtEpochMs: Date.now(),
+    reversalReason: "Duplicate M-Pesa receipt",
+    updatedAt: nowTs(),
+  });
+  revBatch.set(revRef, {
+    ...tenantFields,
+    direction: "IN",
+    partyType: "CUSTOMER",
+    partyId: "cust_john",
+    partyName: "John Mwangi",
+    branchId: "br_1",
+    receiptNumber: "REV-PI-9001",
+    method: "MPESA",
+    bankAccountId: "",
+    referenceNo: "PI-9001",
+    linkedDocId: "pp_inst_1",
+    invoiceAllocations: [{ docId: "sale_credit_1", receiptNumber: "INV-5001", allocatedMinor: 500 }],
+    amountMinor: 500,
+    notes: "Reversal: Duplicate M-Pesa receipt",
+    idempotencyKey: "rev_pp_inst_1",
+    status: "CONFIRMED",
+    isReversalEntry: true,
+    reversalDocId: "pp_inst_1",
+    reversedByUid: ALICE_UID,
+    reversedByName: "Alice",
+    reversedAtEpochMs: Date.now(),
+    reversalReason: "Duplicate M-Pesa receipt",
+    recordedByUid: ALICE_UID,
+    recordedByName: "Alice",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  });
+  revBatch.update(saleRef, {
+    paidMinor: 500,
+    dueAmountMinor: 1500,
+    balanceDueMinor: 1500,
+    balanceMinor: 1500,
+    paymentStatus: "PARTIALLY_PAID",
+    updatedAt: nowTs(),
+  });
+  revBatch.update(custRef, {
+    outstandingBalanceMinor: 1500,
+    totalPaymentsMinor: 500,
+    updatedAt: nowTs(),
+  });
+  await assertSucceeds(revBatch.commit());
+
+  // Double reversal & delete are blocked
+  await assertFails(ppRef.delete());
+  await assertFails(revRef.delete());
+
+  // 4. Debt reminders, Promises to Pay, and immutable Follow-up Logs
+  const remRef = ownerBiz.collection("debt_reminders").doc("rem_1");
+  await assertSucceeds(remRef.set({
+    ...tenantFields,
+    customerId: "cust_john",
+    customerName: "John Mwangi",
+    customerPhone: "+255712345678",
+    saleId: "sale_credit_1",
+    receiptNumber: "INV-5001",
+    title: "Payment Reminder",
+    message: "Please settle TZS 1,500",
+    channel: "WHATSAPP",
+    scheduledEpochMs: Date.now() + 3600000,
+    dueDateIso: "2026-12-20",
+    amountDueMinor: 1500,
+    status: "SCHEDULED",
+    snoozedUntilEpochMs: 0,
+    createdByUid: ALICE_UID,
+    createdByName: "Alice",
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(remRef.update({
+    status: "SNOOZED",
+    snoozedUntilEpochMs: Date.now() + 7200000,
+    updatedAt: nowTs(),
+  }));
+  await assertFails(remRef.delete());
+  await assertFails(rivalBiz.collection("debt_reminders").doc("rem_1").get());
+
+  const ptpRef = ownerBiz.collection("promises_to_pay").doc("ptp_1");
+  await assertSucceeds(ptpRef.set({
+    ...tenantFields,
+    customerId: "cust_john",
+    customerName: "John Mwangi",
+    saleId: "sale_credit_1",
+    receiptNumber: "INV-5001",
+    promisedAmountMinor: 1500,
+    fulfilledAmountMinor: 0,
+    promisedDateIso: "2026-12-22",
+    status: "OPEN",
+    note: "Will send Friday",
+    createdByUid: ALICE_UID,
+    createdByName: "Alice",
+    resolvedAtEpochMs: 0,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+  await assertSucceeds(ptpRef.update({
+    customerName: "John Mwangi",
+    saleId: "sale_credit_1",
+    receiptNumber: "INV-5001",
+    promisedAmountMinor: 1500,
+    fulfilledAmountMinor: 1500,
+    promisedDateIso: "2026-12-22",
+    status: "KEPT",
+    note: "Settled on time",
+    createdByName: "Alice",
+    resolvedAtEpochMs: Date.now(),
+    updatedAt: nowTs(),
+  }));
+  await assertFails(ptpRef.delete());
+
+  const fuRef = ownerBiz.collection("debt_follow_ups").doc("fu_1");
+  await assertSucceeds(fuRef.set({
+    ...tenantFields,
+    customerId: "cust_john",
+    customerName: "John Mwangi",
+    saleId: "sale_credit_1",
+    channel: "CALL",
+    outcome: "SPOKE_WITH_CUSTOMER",
+    recoveryStage: "GENTLE_REMINDER",
+    messagePreview: "",
+    note: "Customer confirmed payout Friday",
+    performedByUid: ALICE_UID,
+    performedByName: "Alice",
+    actionEpochMs: Date.now(),
+    createdAt: nowTs(),
+  }));
+  await assertFails(fuRef.update({ note: "Tampered" }));
+  await assertFails(fuRef.delete());
+});
+
+test("POS checkout creates name-only or phone walk-in customer, updates visit stats, and issues repeat-visit coupon atomically", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1").update({
+      repeatVisitCouponEveryN: 1,
+      repeatVisitCouponPercent: 5,
+    });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const tenantFields = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, CASHIER_UID],
+  };
+
+  // 1. Name-only walk-in customer creation (matches PosRepository.saveCustomer)
+  const nameOnlyRef = ownerDb.collection("businesses").doc("biz_1").collection("customers").doc("cust_nameonly_1");
+  await assertSucceeds(nameOnlyRef.set({
+    ...tenantFields,
+    name: "Juma",
+    phone: "",
+    normalizedPhone: "",
+    secondaryPhone: "",
+    email: "",
+    address: "",
+    category: "Retail",
+    customerType: "RETAIL",
+    priceTier: "RETAIL",
+    openingBalanceMinor: 0,
+    openingBalanceType: "RECEIVABLE",
+    creditEligible: true,
+    creditLimitMinor: 0,
+    outstandingBalanceMinor: 0,
+    loyaltyPoints: 0,
+    totalSpentMinor: 0,
+    totalPaymentsMinor: 0,
+    lastPaymentEpochMs: 0,
+    lastPurchaseEpochMs: 0,
+    preferredContactMethod: "WHATSAPP",
+    notes: "",
+    status: "ACTIVE",
+    recoveryStage: "ON_TIME",
+    isDisputed: false,
+    visitCount: 0,
+    visitCountInitialized: true,
+    source: "POS_WALKIN",
+    marketingConsent: false,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  // 2. Non-existent walk-in lookup by phone hash succeeds before create (matches savePosWalkInCustomer)
+  const walkInRef = cashierDb.collection("businesses").doc("biz_1").collection("customers").doc("walkin_abcdef1234567890abcdef12");
+  await assertSucceeds(walkInRef.get());
+
+  // 3. Atomic sale + customer visit update + future-expiring repeat-visit coupon creation succeeds
+  const saleRef = ownerDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_idem_walkin_1");
+  const couponRef = ownerDb.collection("businesses").doc("biz_1").collection("coupons").doc("AB12CD34");
+  const futureExpiry = new Date(Date.now() + 7 * 86_400_000);
+  await assertSucceeds(ownerDb.runTransaction(async (tx) => {
+    await tx.get(saleRef);
+    await tx.get(nameOnlyRef);
+    await tx.get(couponRef);
+    tx.update(nameOnlyRef, {
+      outstandingBalanceMinor: 0,
+      loyaltyPoints: 1,
+      totalSpentMinor: 1000,
+      lastPurchaseEpochMs: Date.now(),
+      visitCount: 1,
+      visitCountInitialized: true,
+      updatedAt: nowTs(),
+    });
+    tx.set(saleRef, {
+      ...tenantFields,
+      receiptNumber: "INV-000101",
+      invoicePrefix: "INV",
+      idempotencyKey: "idem_walkin_1",
+      requestFingerprint: "fp_walkin_1",
+      branchId: "branch_1",
+      cashierUid: ALICE_UID,
+      cashierName: "Alice",
+      customerId: "cust_nameonly_1",
+      customerName: "Juma",
+      customerPhone: "",
+      repeatVisitCouponCode: "AB12CD34",
+      status: "COMPLETED",
+      paymentStatus: "PAID",
+      dueDateIso: "",
+      reminderAtEpochMs: 0,
+      taxEnabled: false,
+      subtotalMinor: 1000,
+      discountMinor: 0,
+      discountAppliedBy: "",
+      promoCode: "",
+      discountSource: "NONE",
+      taxMinor: 0,
+      additionalChargeLabel: "",
+      additionalChargeMinor: 0,
+      roundOffMinor: 0,
+      totalMinor: 1000,
+      paidMinor: 1000,
+      dueAmountMinor: 0,
+      balanceDueMinor: 0,
+      balanceMinor: 0,
+      changeDueMinor: 0,
+      refundedMinor: 0,
+      costOfGoodsMinor: 500,
+      paymentSummary: "Cash",
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_1", name: "Water", qty: 1, unitPriceMinor: 1000, netLineMinor: 1000 }],
+      notes: "",
+      prescriptionRef: "",
+      tableName: "",
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+    tx.set(couponRef, {
+      ...tenantFields,
+      customerId: "cust_nameonly_1",
+      code: "AB12CD34",
+      percent: 5,
+      issuedVisitCount: 1,
+      issuedBySaleId: "sale_idem_walkin_1",
+      expiresAt: futureExpiry,
+      usedAt: null,
+      usedBySaleId: "",
+      createdAt: nowTs(),
+    });
+  }));
+
+  // 4. Coupon with already-expired timestamp is still rejected
+  const expiredSaleRef = ownerDb.collection("businesses").doc("biz_1").collection("sales").doc("sale_idem_walkin_2");
+  const expiredCouponRef = ownerDb.collection("businesses").doc("biz_1").collection("coupons").doc("EF56GH78");
+  await assertFails(ownerDb.runTransaction(async (tx) => {
+    tx.update(nameOnlyRef, { visitCount: 2, updatedAt: nowTs() });
+    tx.set(expiredSaleRef, {
+      ...tenantFields,
+      receiptNumber: "INV-000102",
+      idempotencyKey: "idem_walkin_2",
+      branchId: "branch_1",
+      cashierUid: ALICE_UID,
+      customerId: "cust_nameonly_1",
+      customerName: "Juma",
+      repeatVisitCouponCode: "EF56GH78",
+      status: "COMPLETED",
+      subtotalMinor: 1000,
+      discountMinor: 0,
+      taxMinor: 0,
+      totalMinor: 1000,
+      paidMinor: 1000,
+      balanceMinor: 0,
+      refundedMinor: 0,
+      costOfGoodsMinor: 500,
+      syncStatus: "SYNCHRONIZED",
+      items: [{ productId: "prod_1", name: "Water", qty: 1, unitPriceMinor: 1000, netLineMinor: 1000 }],
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+    tx.set(expiredCouponRef, {
+      ...tenantFields,
+      customerId: "cust_nameonly_1",
+      code: "EF56GH78",
+      percent: 5,
+      issuedVisitCount: 2,
+      issuedBySaleId: "sale_idem_walkin_2",
+      expiresAt: nowTs(),
+      usedAt: null,
+      usedBySaleId: "",
+      createdAt: nowTs(),
+    });
+  }));
+});
+
+
 
 
 

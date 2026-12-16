@@ -326,6 +326,31 @@ object AccountingEngine {
         }
     }
 
+    fun buildPartyPaymentReversalJournal(
+        reversalId: String,
+        originalReceiptNumber: String,
+        partyName: String,
+        amountMinor: Long,
+        method: String,
+        reason: String
+    ): BuiltJournalPayload {
+        val settleCode = when {
+            method.equals("CASH", ignoreCase = true) -> "1010" to "Cash on Hand & Drawer"
+            method.equals("CHEQUE", ignoreCase = true) -> "1025" to "Cheques in Hand"
+            else -> "1020" to "Bank & Mobile Money Clearing"
+        }
+        return buildValidatedJournal(
+            entryNumber = "JRN-REV-${reversalId.takeLast(6)}",
+            sourceType = "ADJUSTMENT",
+            sourceId = reversalId,
+            description = "Reversal $originalReceiptNumber ($partyName): ${reason.take(80)}",
+            rawLines = listOf(
+                JournalLineInput("1200", "Accounts Receivable", debitMinor = amountMinor),
+                JournalLineInput(settleCode.first, settleCode.second, creditMinor = amountMinor)
+            )
+        )
+    }
+
     fun buildPurchaseReturnJournal(
         returnId: String,
         returnNumber: String,

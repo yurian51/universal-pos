@@ -141,7 +141,7 @@ fun PartyPaymentDialog(
                 if (direction == "IN" && openSales.isNotEmpty()) {
                     Text("Link to Open Sales Invoices", style = MaterialTheme.typography.labelMedium)
                     openSales.take(6).forEach { sale ->
-                        val due = sale.dueAmountMinor.coerceAtLeast(0L)
+                        val due = space.altavox.domain.finance.CustomerDebtEngine.saleUnpaidMinor(sale)
                         val checked = sale.id in selectedSaleIds
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
@@ -149,11 +149,11 @@ fun PartyPaymentDialog(
                                     checked = checked,
                                     onCheckedChange = { isChecked ->
                                         if (isChecked) selectedSaleIds.add(sale.id) else selectedSaleIds.remove(sale.id)
-                                        val linkedSum = openSales.filter { it.id in selectedSaleIds }.sumOf { it.dueAmountMinor.coerceAtLeast(0L) }
+                                        val linkedSum = openSales.filter { it.id in selectedSaleIds }.sumOf { space.altavox.domain.finance.CustomerDebtEngine.saleUnpaidMinor(it) }
                                         if (linkedSum > 0L) amountInput = MoneyFormatter.minorToPlainInput(linkedSum, currency)
                                     }
                                 )
-                                Text(sale.receiptNumber, style = MaterialTheme.typography.bodySmall)
+                                Text("${sale.receiptNumber} (${sale.paymentStatus})", style = MaterialTheme.typography.bodySmall)
                             }
                             Text(MoneyFormatter.format(due, currency), style = MaterialTheme.typography.labelSmall)
                         }
@@ -228,9 +228,9 @@ fun PartyPaymentDialog(
                         if (direction == "IN") {
                             openSales.filter { it.id in selectedSaleIds }.forEach { sale ->
                                 if (rem <= 0L) return@forEach
-                                val alloc = minOf(rem, sale.dueAmountMinor.coerceAtLeast(0L))
+                                val alloc = minOf(rem, space.altavox.domain.finance.CustomerDebtEngine.saleUnpaidMinor(sale))
                                 if (alloc > 0L) {
-                                    add(mapOf("invoiceId" to sale.id, "invoiceNumber" to sale.receiptNumber, "amountMinor" to alloc))
+                                    add(mapOf("docId" to sale.id, "receiptNumber" to sale.receiptNumber, "allocatedMinor" to alloc))
                                     rem -= alloc
                                 }
                             }
@@ -239,7 +239,7 @@ fun PartyPaymentDialog(
                                 if (rem <= 0L) return@forEach
                                 val alloc = minOf(rem, po.balanceMinor.coerceAtLeast(0L))
                                 if (alloc > 0L) {
-                                    add(mapOf("purchaseId" to po.id, "poNumber" to po.poNumber, "amountMinor" to alloc))
+                                    add(mapOf("purchaseId" to po.id, "poNumber" to po.poNumber, "allocatedMinor" to alloc))
                                     rem -= alloc
                                 }
                             }

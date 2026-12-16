@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +47,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import space.altavox.ui.theme.BrandDeepGreen
+import space.altavox.ui.theme.BrandEmerald
+import space.altavox.ui.theme.BrandGold
 import space.altavox.ui.theme.LocalPosColors
 import kotlin.math.cos
 import kotlin.math.sin
@@ -189,7 +192,7 @@ private fun LoadingBrandMark(rotation: Float) {
                 style = Stroke(width = strokeWidth)
             )
             drawArc(
-                color = colors.primary,
+                color = BrandEmerald,
                 startAngle = rotation,
                 sweepAngle = arcSweep,
                 useCenter = false,
@@ -198,7 +201,7 @@ private fun LoadingBrandMark(rotation: Float) {
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
             drawCircle(
-                color = colors.tertiary,
+                color = BrandGold,
                 radius = 5.dp.toPx(),
                 center = Offset(
                     x = center.x + (cos(dotAngle) * radius).toFloat(),
@@ -206,19 +209,19 @@ private fun LoadingBrandMark(rotation: Float) {
                 )
             )
         }
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(colors.primary),
-            contentAlignment = Alignment.Center
+        Surface(
+            modifier = Modifier.size(84.dp),
+            shape = CircleShape,
+            color = BrandDeepGreen,
+            shadowElevation = 4.dp
         ) {
-            Text(
-                text = "UP",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Black,
-                color = colors.onPrimary
-            )
+            Box(contentAlignment = Alignment.Center) {
+                UniversalPosLogoMark(
+                    style = BrandMarkStyle.THREE_D,
+                    size = 82.dp,
+                    modifier = Modifier.testTag("workspace_loading_brand_logo")
+                )
+            }
         }
     }
 }

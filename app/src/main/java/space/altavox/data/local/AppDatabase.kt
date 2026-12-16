@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Single source of truth for the Room schema version; backups validate against it. */
-const val APP_DATABASE_VERSION = 19
+const val APP_DATABASE_VERSION = 22
 
 @Database(
     entities = [
@@ -24,6 +24,12 @@ const val APP_DATABASE_VERSION = 19
         ServiceOrderEntity::class,
         DocumentSequenceEntity::class,
         ProcessedPaymentCallbackEntity::class,
+        CatalogImageJobEntity::class,
+        CachedStockTransferEntity::class,
+        DebtReminderEntity::class,
+        PromiseToPayEntity::class,
+        DebtFollowUpEntity::class,
+        OfflineDebtPaymentQueueEntity::class,
         PaperProductEntity::class,
         PaperLotEntity::class,
         PaperMovementEntity::class,
@@ -50,6 +56,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun serviceOrderDao(): ServiceOrderDao
     abstract fun documentSequenceDao(): DocumentSequenceDao
     abstract fun processedPaymentCallbackDao(): ProcessedPaymentCallbackDao
+    abstract fun catalogImageJobDao(): CatalogImageJobDao
+    abstract fun stockTransferCacheDao(): StockTransferCacheDao
+    abstract fun debtReminderDao(): DebtReminderDao
+    abstract fun promiseToPayDao(): PromiseToPayDao
+    abstract fun debtFollowUpDao(): DebtFollowUpDao
+    abstract fun offlineDebtPaymentQueueDao(): OfflineDebtPaymentQueueDao
     abstract fun paperDao(): PaperDao
 
     companion object {
@@ -534,12 +546,239 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingCols = db.query("PRAGMA table_info(cached_products)").use { cursor ->
+                    buildSet {
+                        while (cursor.moveToNext()) add(cursor.getString(1))
+                    }
+                }
+                if ("imageUrl" !in existingCols) {
+                    db.execSQL("ALTER TABLE cached_products ADD COLUMN imageUrl TEXT NOT NULL DEFAULT ''")
+                }
+                if ("imageStoragePath" !in existingCols) {
+                    db.execSQL("ALTER TABLE cached_products ADD COLUMN imageStoragePath TEXT NOT NULL DEFAULT ''")
+                }
+                if ("imageStatus" !in existingCols) {
+                    db.execSQL("ALTER TABLE cached_products ADD COLUMN imageStatus TEXT NOT NULL DEFAULT ''")
+                }
+                if ("imageUpdatedEpochMs" !in existingCols) {
+                    db.execSQL("ALTER TABLE cached_products ADD COLUMN imageUpdatedEpochMs INTEGER NOT NULL DEFAULT 0")
+                }
+                if ("localStagedImagePath" !in existingCols) {
+                    db.execSQL("ALTER TABLE cached_products ADD COLUMN localStagedImagePath TEXT NOT NULL DEFAULT ''")
+                }
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `catalog_image_jobs` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `jobType` TEXT NOT NULL,
+                        `ownerUid` TEXT NOT NULL,
+                        `imageId` TEXT NOT NULL,
+                        `stagedFilePath` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `extension` TEXT NOT NULL,
+                        `targetStoragePath` TEXT NOT NULL,
+                        `previousStoragePath` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `nextAttemptEpochMs` INTEGER NOT NULL,
+                        `lastErrorCode` TEXT NOT NULL,
+                        `lastErrorMessage` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_catalog_image_jobs_businessId_status_nextAttemptEpochMs` " +
+                        "ON `catalog_image_jobs` (`businessId`, `status`, `nextAttemptEpochMs`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_catalog_image_jobs_businessId_productId_jobType` " +
+                        "ON `catalog_image_jobs` (`businessId`, `productId`, `jobType`)"
+                )
+            }
+        }
+
+        val MIGRATION_20_21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_stock_transfers` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `ownerId` TEXT NOT NULL,
+                        `transferNumber` TEXT NOT NULL,
+                        `sourceBranchId` TEXT NOT NULL,
+                        `sourceBranchName` TEXT NOT NULL,
+                        `sourceWarehouseId` TEXT NOT NULL,
+                        `targetBranchId` TEXT NOT NULL,
+                        `targetBranchName` TEXT NOT NULL,
+                        `targetWarehouseId` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `itemsJson` TEXT NOT NULL,
+                        `totalRequestedQty` INTEGER NOT NULL,
+                        `totalDispatchedQty` INTEGER NOT NULL,
+                        `totalReceivedQty` INTEGER NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `discrepancyNote` TEXT NOT NULL,
+                        `requestedByUid` TEXT NOT NULL,
+                        `requestedByName` TEXT NOT NULL,
+                        `approvedByUid` TEXT NOT NULL,
+                        `approvedByName` TEXT NOT NULL,
+                        `dispatchedByUid` TEXT NOT NULL,
+                        `dispatchedByName` TEXT NOT NULL,
+                        `receivedByUid` TEXT NOT NULL,
+                        `receivedByName` TEXT NOT NULL,
+                        `cancelledOrRejectedByUid` TEXT NOT NULL,
+                        `cancelledOrRejectedByName` TEXT NOT NULL,
+                        `requestedEpochMs` INTEGER NOT NULL,
+                        `dispatchedEpochMs` INTEGER NOT NULL,
+                        `receivedEpochMs` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_cached_stock_transfers_businessId_status_requestedEpochMs` " +
+                        "ON `cached_stock_transfers` (`businessId`, `status`, `requestedEpochMs`)"
+                )
+            }
+        }
+
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingCols = db.query("PRAGMA table_info(cached_customers)").use { cursor ->
+                    buildSet {
+                        while (cursor.moveToNext()) add(cursor.getString(1))
+                    }
+                }
+                if ("normalizedPhone" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN normalizedPhone TEXT NOT NULL DEFAULT ''")
+                if ("secondaryPhone" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN secondaryPhone TEXT NOT NULL DEFAULT ''")
+                if ("customerType" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN customerType TEXT NOT NULL DEFAULT 'RETAIL'")
+                if ("creditEligible" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN creditEligible INTEGER NOT NULL DEFAULT 1")
+                if ("totalPaymentsMinor" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN totalPaymentsMinor INTEGER NOT NULL DEFAULT 0")
+                if ("lastPaymentEpochMs" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN lastPaymentEpochMs INTEGER NOT NULL DEFAULT 0")
+                if ("lastPurchaseEpochMs" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN lastPurchaseEpochMs INTEGER NOT NULL DEFAULT 0")
+                if ("preferredContactMethod" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN preferredContactMethod TEXT NOT NULL DEFAULT 'WHATSAPP'")
+                if ("status" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'")
+                if ("recoveryStage" !in existingCols) db.execSQL("ALTER TABLE cached_customers ADD COLUMN recoveryStage TEXT NOT NULL DEFAULT 'ON_TIME'")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `debt_reminders` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `customerId` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `customerPhone` TEXT NOT NULL,
+                        `saleId` TEXT NOT NULL,
+                        `receiptNumber` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `channel` TEXT NOT NULL,
+                        `scheduledEpochMs` INTEGER NOT NULL,
+                        `dueDateIso` TEXT NOT NULL,
+                        `amountDueMinor` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `snoozedUntilEpochMs` INTEGER NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debt_reminders_businessId_status_scheduledEpochMs` ON `debt_reminders` (`businessId`, `status`, `scheduledEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debt_reminders_businessId_customerId` ON `debt_reminders` (`businessId`, `customerId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `promises_to_pay` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `customerId` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `saleId` TEXT NOT NULL,
+                        `receiptNumber` TEXT NOT NULL,
+                        `promisedAmountMinor` INTEGER NOT NULL,
+                        `fulfilledAmountMinor` INTEGER NOT NULL,
+                        `promisedDateIso` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_promises_to_pay_businessId_customerId_status` ON `promises_to_pay` (`businessId`, `customerId`, `status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_promises_to_pay_businessId_promisedDateIso` ON `promises_to_pay` (`businessId`, `promisedDateIso`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `debt_follow_ups` (
+                        `id` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `customerId` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL,
+                        `saleId` TEXT NOT NULL,
+                        `channel` TEXT NOT NULL,
+                        `outcome` TEXT NOT NULL,
+                        `recoveryStage` TEXT NOT NULL,
+                        `messagePreview` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `performedByUid` TEXT NOT NULL,
+                        `performedByName` TEXT NOT NULL,
+                        `actionEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_debt_follow_ups_businessId_customerId_actionEpochMs` ON `debt_follow_ups` (`businessId`, `customerId`, `actionEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `offline_debt_payment_queue` (
+                        `localId` TEXT NOT NULL,
+                        `businessId` TEXT NOT NULL,
+                        `branchId` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL,
+                        `partyId` TEXT NOT NULL,
+                        `partyName` TEXT NOT NULL,
+                        `amountMinor` INTEGER NOT NULL,
+                        `method` TEXT NOT NULL,
+                        `bankAccountId` TEXT NOT NULL,
+                        `referenceNo` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `invoiceAllocationsJson` TEXT NOT NULL,
+                        `recordedByUid` TEXT NOT NULL,
+                        `recordedByName` TEXT NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`localId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_offline_debt_payment_queue_businessId_syncStatus_createdEpochMs` ON `offline_debt_payment_queue` (`businessId`, `syncStatus`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_offline_debt_payment_queue_businessId_idempotencyKey` ON `offline_debt_payment_queue` (`businessId`, `idempotencyKey`)")
+            }
+        }
+
         /** Ordered, contiguous chain of migrations; add new ones here when bumping [APP_DATABASE_VERSION]. */
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
             MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
-            MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19
+            MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
+            MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22
         )
 
         fun getInstance(context: Context): AppDatabase {

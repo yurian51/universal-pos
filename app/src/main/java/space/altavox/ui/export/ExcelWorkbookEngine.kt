@@ -606,11 +606,11 @@ $sheetDefs
         return listOf(
             ExcelSheet(
                 name = "Customers",
-                headers = listOf("name", "phone", "email", "category", "priceTier", "creditLimitMinor", "outstandingBalanceMinor", "loyaltyPoints", "totalSpentMinor"),
+                headers = listOf("name", "phone", "normalizedPhone", "email", "customerType", "priceTier", "creditEligible", "creditLimitMinor", "outstandingBalanceMinor", "totalPaymentsMinor", "status", "recoveryStage", "loyaltyPoints", "totalSpentMinor"),
                 rows = customers.map { c ->
-                    listOf(c.name, c.phone, c.email, c.category, c.priceTier, c.creditLimitMinor, c.outstandingBalanceMinor, c.loyaltyPoints, c.totalSpentMinor)
+                    listOf(c.name, c.phone, c.normalizedPhone, c.email, c.customerType, c.priceTier, c.creditEligible, c.creditLimitMinor, c.outstandingBalanceMinor, c.totalPaymentsMinor, c.status, c.recoveryStage, c.loyaltyPoints, c.totalSpentMinor)
                 },
-                numericColumns = setOf(5, 6, 7, 8)
+                numericColumns = setOf(7, 8, 9, 12, 13)
             ),
             ExcelSheet(
                 name = "Suppliers",
@@ -622,11 +622,11 @@ $sheetDefs
             ),
             ExcelSheet(
                 name = "Party_Payments",
-                headers = listOf("receiptNumber", "direction", "partyType", "partyName", "method", "referenceNo", "amountMinor", "notes", "date"),
+                headers = listOf("receiptNumber", "direction", "partyType", "partyName", "method", "referenceNo", "amountMinor", "status", "isReversalEntry", "notes", "date"),
                 rows = vouchers.map { v ->
                     listOf(
                         v.receiptNumber, v.direction, v.partyType, v.partyName, v.method, v.referenceNo,
-                        v.amountMinor, v.notes, MoneyFormatter.formatTimestamp(v.createdAt, tz)
+                        v.amountMinor, v.status, v.isReversalEntry, v.notes, MoneyFormatter.formatTimestamp(v.createdAt, tz)
                     )
                 },
                 numericColumns = setOf(6)

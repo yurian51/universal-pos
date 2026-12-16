@@ -25,7 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -324,6 +328,7 @@ fun PosTerminalScreen(
                         selectedCategory = "All"
                     },
                     products = filteredProducts,
+                    pendingImagePathsByProductId = state.pendingImagePathsByProductId,
                     basketSuggestions = basketSuggestions,
                     isSw = isSw,
                     warehouseNames = warehouseNames,
@@ -426,6 +431,7 @@ fun PosTerminalScreen(
                             selectedCategory = "All"
                         },
                         products = filteredProducts,
+                        pendingImagePathsByProductId = state.pendingImagePathsByProductId,
                         basketSuggestions = basketSuggestions,
                         isSw = isSw,
                         warehouseNames = warehouseNames,
@@ -735,6 +741,23 @@ fun PosTerminalScreen(
             requireMobileMoneyRef = state.activeBusiness?.requireMobileMoneyRef == true,
             hasApplyCreditPermission = state.hasPermission(PosPermission.APPLY_CREDIT),
             defaultDueDateIso = state.selectedDueDateIso,
+            defaultCreditTermsDays = (state.activeBusiness?.defaultCreditTermsDays ?: 14L).toInt(),
+            onDueDateChanged = viewModel::setDueDateIso,
+            onConfirmSaleWithCreditMeta = { payments, note, rxRef, tableName, customerName, customerPhone, consent, reminderEpochMs, allowSharedPhone, openReceipt ->
+                viewModel.submitSale(
+                    payments = payments,
+                    notes = note,
+                    prescriptionRef = rxRef,
+                    tableName = tableName,
+                    openReceipt = openReceipt,
+                    walkInCustomerName = customerName,
+                    walkInCustomerPhone = customerPhone,
+                    marketingConsent = consent,
+                    reminderAtEpochMs = reminderEpochMs,
+                    allowSeparateProfileOnSharedPhone = allowSharedPhone
+                )
+                showCheckoutDialog = false
+            },
             customerSales = state.sales,
             onVerifyManagerPin = viewModel::verifyManagerPin
         )
@@ -928,7 +951,7 @@ fun PosTerminalScreen(
 }
 
 @Composable
-private fun CatalogPane(
+internal fun CatalogPane(
     modifier: Modifier,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
@@ -938,6 +961,7 @@ private fun CatalogPane(
     onCategorySelect: (String) -> Unit,
     onClearFilters: () -> Unit,
     products: List<Product>,
+    pendingImagePathsByProductId: Map<String, String> = emptyMap(),
     basketSuggestions: List<BasketSuggestion>,
     isSw: Boolean,
     warehouseNames: Map<String, String>,
@@ -1190,6 +1214,10 @@ private fun CatalogPane(
                 }
             }
         } else {
+            val density = LocalDensity.current
+            val (thumbWidthPx, thumbHeightPx) = remember(density.density) {
+                if (density.density >= 2.5f) 360 to 240 else 280 to 220
+            }
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 152.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1197,8 +1225,13 @@ private fun CatalogPane(
                 contentPadding = PaddingValues(bottom = 8.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(products, key = { it.id }) { prod ->
+                items(
+                    items = products,
+                    key = { it.id },
+                    contentType = { if (it.isService) "service_card" else "product_card" }
+                ) { prod ->
                     val price = if (useWholesale && prod.wholesalePriceMinor > 0L) prod.wholesalePriceMinor else prod.sellingPriceMinor
+                    val formattedPrice = remember(price, currency) { MoneyFormatter.format(price, currency) }
                     val isZeroPrice = price <= 0L
                     val isLowOrOut = !prod.isService && prod.stockQty <= prod.minStockLevel
                     val isOut = !prod.isService && prod.stockQty <= 0L
@@ -1211,6 +1244,7 @@ private fun CatalogPane(
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_product_card_${prod.sku}")
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val context = LocalContext.current
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1219,16 +1253,31 @@ private fun CatalogPane(
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .testTag("pos_catalog_image_${prod.sku}")
                             ) {
-                                val imageModel = remember(prod.imageUrl) {
-                                    space.altavox.ui.components.CatalogImageUtils.resolveCatalogImageModel(prod.imageUrl)
+                                val stagedPath = pendingImagePathsByProductId[prod.id].orEmpty()
+                                val imageModel = remember(prod.imageUrl, stagedPath) {
+                                    space.altavox.ui.components.CatalogImageUtils.resolveCatalogImageSource(
+                                        rawUrl = prod.imageUrl,
+                                        localStagedFilePath = stagedPath
+                                    )
                                 }
-                                var imageLoadFailed by remember(prod.id, prod.imageUrl) { mutableStateOf(false) }
-                                if (imageModel != null && !imageLoadFailed) {
-                                    AsyncImage(
+                                val imageRequest = remember(context, imageModel, prod.id, prod.imageUpdatedEpochMs, thumbWidthPx, thumbHeightPx) {
+                                    space.altavox.ui.components.CatalogImageUtils.buildCatalogImageRequest(
+                                        context = context,
                                         model = imageModel,
+                                        productId = prod.id,
+                                        updatedEpochMs = prod.imageUpdatedEpochMs,
+                                        targetWidthPx = thumbWidthPx,
+                                        targetHeightPx = thumbHeightPx,
+                                        preferRgb565 = true
+                                    )
+                                }
+                                val painter = rememberAsyncImagePainter(model = imageRequest)
+                                val painterState = painter.state
+                                if (imageRequest != null && painterState !is AsyncImagePainter.State.Error) {
+                                    Image(
+                                        painter = painter,
                                         contentDescription = if (prod.isService) "${prod.name} service image" else "${prod.name} product image",
                                         contentScale = ContentScale.Crop,
-                                        onError = { imageLoadFailed = true },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
@@ -1275,7 +1324,7 @@ private fun CatalogPane(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        MoneyFormatter.format(price, currency),
+                                        formattedPrice,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold,

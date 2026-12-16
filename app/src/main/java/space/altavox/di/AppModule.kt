@@ -21,6 +21,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.firestoreSettings
+import com.google.firebase.firestore.persistentCacheSettings
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -43,7 +45,17 @@ object AppModule {
         @ApplicationContext context: Context
     ): FirebaseFirestore {
         val databaseId = context.getString(R.string.firestore_database_id)
-        return FirebaseFirestore.getInstance(databaseId)
+        return FirebaseFirestore.getInstance(databaseId).apply {
+            runCatching {
+                firestoreSettings = firestoreSettings {
+                    setLocalCacheSettings(
+                        persistentCacheSettings {
+                            setSizeBytes(100L * 1024L * 1024L)
+                        }
+                    )
+                }
+            }
+        }
     }
 
     @Provides

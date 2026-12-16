@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+
+    <!-- Primary Deep Green rounded-square backdrop -->
+    <path
+        android:fillColor="#FF0B3D2E"
+        android:pathData="M112,0 H400 A112,112 0 0,1 512,112 V400 A112,112 0 0,1 400,512 H112 A112,112 0 0,1 0,400 V112 A112,112 0 0,1 112,0 Z" />
+
+    <!-- Flat gold & emerald orbital swoosh accents -->
+    <path
+        android:fillColor="#FFF9B233"
+        android:pathData="M126,196 C66,254 70,348 138,394 C222,448 376,436 444,308 C394,398 240,426 150,374 C92,338 88,256 126,196 Z" />
+    <path
+        android:fillColor="#FF00C853"
+        android:pathData="M358,142 C414,166 444,218 434,274 C432,224 404,180 354,160 Z" />
+
+    <!-- Flat tilted receipt -->
+    <group
+        android:pivotX="238"
+        android:pivotY="242"
+        android:rotation="14">
+        <path
+            android:fillColor="#FF00C853"
+            android:pathData="M304,106 H318 A12,12 0 0,1 330,118 V162 A12,12 0 0,1 318,174 H304 A12,12 0 0,1 292,162 V118 A12,12 0 0,1 304,106 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M186,106 H298 C312,106 322,116 322,130 V372 L302,358 L282,372 L262,358 L242,372 L222,358 L202,372 L182,358 L162,372 V130 C162,116 172,106 186,106 Z" />
+        <path
+            android:fillColor="#FFE2EFE8"
+            android:pathData="M148,128 C148,115 158,106 170,106 H190 C176,106 168,116 168,130 V156 H148 Z" />
+        <!-- Shopping cart -->
+        <path
+            android:pathData="M210,138 H222 L231,174 H267 L275,148 H226"
+            android:strokeColor="#FF00C853"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="8" />
+        <path
+            android:fillColor="#FF00C853"
+            android:pathData="M235,180.5 A5.5,5.5 0 1,1 235,191.5 A5.5,5.5 0 1,1 235,180.5 Z M263,180.5 A5.5,5.5 0 1,1 263,191.5 A5.5,5.5 0 1,1 263,180.5 Z" />
+        <!-- Receipt item bars -->
+        <path
+            android:fillColor="#FF00C853"
+            android:pathData="M189,208 H295 A5,5 0 0,1 300,213 A5,5 0 0,1 295,218 H189 A5,5 0 0,1 184,213 A5,5 0 0,1 189,208 Z
+                              M189,230 H255 A5,5 0 0,1 260,235 A5,5 0 0,1 255,240 H189 A5,5 0 0,1 184,235 A5,5 0 0,1 189,230 Z
+                              M277,230 H295 A5,5 0 0,1 300,235 A5,5 0 0,1 295,240 H277 A5,5 0 0,1 272,235 A5,5 0 0,1 277,230 Z
+                              M189,252 H241 A5,5 0 0,1 246,257 A5,5 0 0,1 241,262 H189 A5,5 0 0,1 184,257 A5,5 0 0,1 189,252 Z
+                              M277,252 H295 A5,5 0 0,1 300,257 A5,5 0 0,1 295,262 H277 A5,5 0 0,1 272,257 A5,5 0 0,1 277,252 Z" />
+        <!-- Decorative QR outline -->
+        <path
+            android:pathData="M184,280 H200 V296 H184 Z M208,280 H224 V296 H208 Z M184,304 H200 V320 H184 Z"
+            android:strokeColor="#FF081826"
+            android:strokeLineJoin="round"
+            android:strokeWidth="4.5" />
+        <!-- Decorative QR modules & barcode stripes -->
+        <path
+            android:fillColor="#FF081826"
+            android:pathData="M206,302 H213 V309 H206 Z M218,302 H225 V309 H218 Z M212,314 H225 V321 H212 Z
+                              M238,294 H243 V322 H238 Z M247,294 H255 V322 H247 Z M259,294 H263 V322 H259 Z M267,294 H274 V322 H267 Z" />
+    </group>
+
+    <!-- Flat overlapping payment card -->
+    <group
+        android:pivotX="326"
+        android:pivotY="332"
+        android:rotation="-14">
+        <path
+            android:fillColor="#FF0B3D2E"
+            android:pathData="M234,250 H402 A28,28 0 0,1 430,278 V370 A28,28 0 0,1 402,398 H234 A28,28 0 0,1 206,370 V278 A28,28 0 0,1 234,250 Z" />
+        <path
+            android:fillColor="#FF00C853"
+            android:pathData="M236,260 H400 A20,20 0 0,1 420,280 V368 A20,20 0 0,1 400,388 H236 A20,20 0 0,1 216,368 V280 A20,20 0 0,1 236,260 Z" />
+        <path
+            android:fillColor="#240B3D2E"
+            android:pathData="M216,336 L420,282 V296 L216,350 Z" />
+        <!-- Gold EMV chip -->
+        <path
+            android:fillColor="#FFF9B233"
+            android:pathData="M246,292 H274 A6,6 0 0,1 280,298 V316 A6,6 0 0,1 274,322 H246 A6,6 0 0,1 240,316 V298 A6,6 0 0,1 246,292 Z" />
+        <path
+            android:pathData="M254,292 V322 M266,292 V322 M240,307 H280"
+            android:strokeColor="#FF0B3D2E"
+            android:strokeWidth="2.5" />
+        <!-- Contactless waves -->
+        <path
+            android:pathData="M368,296 A10,10 0 0,1 368,312 M377,289 A20,20 0 0,1 377,319 M386,282 A30,30 0 0,1 386,326"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="5" />
+        <!-- Card number dashes & underline -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M244,344 H266 A4,4 0 0,1 270,348 A4,4 0 0,1 266,352 H244 A4,4 0 0,1 240,348 A4,4 0 0,1 244,344 Z
+                              M284,344 H306 A4,4 0 0,1 310,348 A4,4 0 0,1 306,352 H284 A4,4 0 0,1 280,348 A4,4 0 0,1 284,344 Z
+                              M324,344 H346 A4,4 0 0,1 350,348 A4,4 0 0,1 346,352 H324 A4,4 0 0,1 320,348 A4,4 0 0,1 324,344 Z
+                              M364,344 H386 A4,4 0 0,1 390,348 A4,4 0 0,1 386,352 H364 A4,4 0 0,1 360,348 A4,4 0 0,1 364,344 Z" />
+        <path
+            android:fillColor="#D9F5F7FA"
+            android:pathData="M243,362 H333 A3,3 0 0,1 336,365 A3,3 0 0,1 333,368 H243 A3,3 0 0,1 240,365 A3,3 0 0,1 243,362 Z" />
+    </group>
+</vector>

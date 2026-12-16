@@ -1,18 +1,26 @@
 package space.altavox.ui
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import space.altavox.data.catalog.CatalogImageProcessor
 import space.altavox.data.export.FirestoreDataExportService
 import space.altavox.data.export.FirestoreExportSummary
 import space.altavox.data.backup.BackupEntityModule
 import space.altavox.data.backup.WorkspaceBackupPreview
+import space.altavox.data.local.CachedCustomerEntity
 import space.altavox.data.local.CachedProductEntity
+import space.altavox.data.local.CachedStockTransferEntity
+import space.altavox.data.local.CatalogImageJobEntity
+import space.altavox.data.local.CatalogImageJobTypes
 import space.altavox.data.local.OfflineExpenseQueueEntity
 import space.altavox.data.local.OfflineSaleQueueEntity
+import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.ParkedCartEntity
 import space.altavox.data.local.ServiceOrderDao
 import space.altavox.data.local.ServiceOrderEntity
@@ -23,6 +31,13 @@ import space.altavox.data.remote.PosRepository
 import space.altavox.data.remote.SaleSubmissionResult
 import space.altavox.data.remote.TenantDiagnosticsSummary
 import space.altavox.data.security.PosPreferencesStore
+import space.altavox.domain.catalog.CatalogImageDiagnostic
+import space.altavox.domain.catalog.CatalogImageDiagnosticException
+import space.altavox.domain.catalog.CatalogImageErrorCode
+import space.altavox.domain.catalog.CatalogImageSaveOutcome
+import space.altavox.domain.catalog.ProductImageState
+import space.altavox.domain.catalog.StagedCatalogImage
+import space.altavox.ui.components.CatalogImageUtils
 import space.altavox.ui.export.ExportReportSelection
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -40,6 +55,7 @@ import space.altavox.domain.finance.ExpenseImportValidationEngine
 import space.altavox.domain.inventory.ProductImportValidationEngine
 import space.altavox.domain.finance.BalanceSheetSummary
 import space.altavox.domain.finance.CartItem
+import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.finance.PhoneNormalizer
@@ -56,6 +72,7 @@ import space.altavox.domain.model.BusinessInvitation
 import space.altavox.domain.model.BusinessMember
 import space.altavox.domain.model.CashSession
 import space.altavox.domain.model.Customer
+import space.altavox.domain.model.DebtReminder
 import space.altavox.domain.model.RepeatVisitCoupon
 import space.altavox.domain.model.DiningTable
 import space.altavox.domain.model.Expense
@@ -77,6 +94,9 @@ import space.altavox.domain.model.RolePermissionMatrix
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockMovement
+import space.altavox.domain.model.StockTransferLine
+import space.altavox.domain.model.StockTransferRequest
+import space.altavox.domain.model.StockTransferStatus
 import space.altavox.domain.model.StoreOrder
 import space.altavox.domain.model.ServiceOrder
 import space.altavox.domain.inventory.ServiceOrderEngine
@@ -102,9 +122,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import space.altavox.data.remote.PlatformAdminSession
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -293,7 +315,11 @@ data class PosUiState(
     val activeMember: BusinessMember? = null,
     val products: List<Product> = emptyList(),
     val cachedProducts: List<CachedProductEntity> = emptyList(),
+    val catalogImageJobs: List<CatalogImageJobEntity> = emptyList(),
+    val pendingImagePathsByProductId: Map<String, String> = emptyMap(),
     val stockMovements: List<StockMovement> = emptyList(),
+    val stockTransfers: List<StockTransferRequest> = emptyList(),
+    val pendingOfflineTransferCount: Int = 0,
     val customers: List<Customer> = emptyList(),
     val suppliers: List<Supplier> = emptyList(),
     val purchases: List<PurchaseOrder> = emptyList(),
@@ -374,7 +400,9 @@ private data class CoreBusinessData(
     val integrationConnections: List<IntegrationConnection> = emptyList(),
     val members: List<BusinessMember> = emptyList(),
     val products: List<Product> = emptyList(),
-    val cachedProducts: List<CachedProductEntity> = emptyList()
+    val remoteProductsLoaded: Boolean = false,
+    val cachedProducts: List<CachedProductEntity> = emptyList(),
+    val catalogImageJobs: List<CatalogImageJobEntity> = emptyList()
 )
 
 private data class PlatformUiData(
@@ -389,7 +417,10 @@ private data class PlatformUiData(
 
 private data class LedgerBusinessData(
     val stockMovements: List<StockMovement> = emptyList(),
+    val stockTransfers: List<StockTransferRequest>? = null,
+    val cachedStockTransfers: List<CachedStockTransferEntity> = emptyList(),
     val customers: List<Customer> = emptyList(),
+    val cachedCustomers: List<CachedCustomerEntity> = emptyList(),
     val suppliers: List<Supplier> = emptyList(),
     val purchases: List<PurchaseOrder> = emptyList(),
     val sales: List<Sale> = emptyList(),
@@ -732,6 +763,7 @@ class PosViewModel @AssistedInject constructor(
     }
 
     private val bootstrapJobs = ReplaceableCoroutineJob(viewModelScope)
+    private val adminResolveJobs = ReplaceableCoroutineJob(viewModelScope)
 
     private fun bootstrapWorkspace() {
         bootstrapJobs.launch {
@@ -741,7 +773,7 @@ class PosViewModel @AssistedInject constructor(
                 }
             } ?: Result.failure(IllegalStateException("Workspace initialization timed out. Check your internet connection and retry."))
             res.onSuccess { profile ->
-                val isPlatformAdmin = resolvePlatformAdminBounded()
+                val cachedAdmin = PlatformAdminSession.isPlatformAdminFor(currentUserId)
                 val initialBusinessId = profile.activeBusinessId
                 activeBizIdFlow.value = initialBusinessId
                 val deviceLanguage = runCatching {
@@ -757,7 +789,7 @@ class PosViewModel @AssistedInject constructor(
                 localState.update {
                     it.copy(
                         isBootstrapping = false,
-                        isPlatformAdmin = isPlatformAdmin,
+                        isPlatformAdmin = cachedAdmin,
                         userProfile = profile,
                         personalBusinessId = initialBusinessId,
                         activeBusinessId = initialBusinessId,
@@ -765,6 +797,15 @@ class PosViewModel @AssistedInject constructor(
                         language = preferredLanguage,
                         errorMessage = null
                     )
+                }
+                // Verify admin claims asynchronously so cold startup never blocks up to 5s on token refresh.
+                adminResolveJobs.launch {
+                    val resolvedAdmin = withContext(Dispatchers.IO) {
+                        resolvePlatformAdminBounded()
+                    }
+                    if (resolvedAdmin != localState.value.isPlatformAdmin) {
+                        localState.update { it.copy(isPlatformAdmin = resolvedAdmin) }
+                    }
                 }
                 awaitActiveBusinessOrReportTimeout()
             }.onFailure { err ->
@@ -825,18 +866,22 @@ class PosViewModel @AssistedInject constructor(
                 safeRepoFlow(emptyList()) { repository.observeInvoiceTemplates(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeIntegrationConnections(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeMembers(bizId) },
-                safeRepoFlow(emptyList()) { repository.observeProducts(bizId) },
-                safeRepoFlow(emptyList()) { repository.observeCachedProducts(bizId) }
+                safeRepoFlow<List<Product>?>(null) { repository.observeProducts(bizId).map { it } },
+                safeRepoFlow(emptyList()) { repository.observeCachedProducts(bizId) },
+                safeRepoFlow(emptyList()) { repository.observeCatalogImageJobs(bizId) }
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
+                val remoteProducts = values[5] as List<Product>?
                 CoreBusinessData(
                     branches = values[0] as List<Branch>,
                     warehouses = values[1] as List<Warehouse>,
                     invoiceTemplates = values[2] as List<InvoiceTemplateDefinition>,
                     integrationConnections = values[3] as List<IntegrationConnection>,
                     members = values[4] as List<BusinessMember>,
-                    products = values[5] as List<Product>,
-                    cachedProducts = values[6] as List<CachedProductEntity>
+                    products = remoteProducts ?: emptyList(),
+                    remoteProductsLoaded = remoteProducts != null,
+                    cachedProducts = values[6] as List<CachedProductEntity>,
+                    catalogImageJobs = values[7] as List<CatalogImageJobEntity>
                 )
             }
         }
@@ -866,18 +911,24 @@ class PosViewModel @AssistedInject constructor(
                 safeRepoFlow(emptyList()) { repository.observeLedgerAccounts(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeJournalEntries(bizId) },
                 safeRepoFlow(emptyList()) { repository.observeDiningTables(bizId) },
-                safeRepoFlow(emptyList()) { repository.observeOfflineExpenses(bizId) }
-            ) { accounts, journals, tables, offlineExps ->
-                listOf<Any>(accounts, journals, tables, offlineExps)
+                safeRepoFlow(emptyList()) { repository.observeOfflineExpenses(bizId) },
+                safeRepoFlow<List<StockTransferRequest>?>(null) { repository.observeStockTransfers(bizId).map { it } }
+            ) { accounts, journals, tables, offlineExps, transfers ->
+                listOf<Any?>(accounts, journals, tables, offlineExps, transfers)
             }
+            val cachedTransfersFlow = safeRepoFlow(emptyList()) { repository.observeCachedStockTransfers(bizId) }
+            val cachedCustomersFlow = safeRepoFlow(emptyList()) { repository.observeCachedCustomers(bizId) }
 
-            combine(partA, partB, partC) { a, b, c ->
+            combine(partA, partB, partC, cachedTransfersFlow, cachedCustomersFlow) { a, b, c, cachedTransfers, cachedCustomers ->
                 @Suppress("UNCHECKED_CAST")
                 LedgerBusinessData(
-                    stockMovements = a[0] as List<StockMovement>,
+                    stockMovements = (a[0] as List<StockMovement>).sortedByDescending { it.createdAt?.seconds ?: 0L },
+                    stockTransfers = c[4] as List<StockTransferRequest>?,
+                    cachedStockTransfers = cachedTransfers,
                     customers = a[1] as List<Customer>,
+                    cachedCustomers = cachedCustomers,
                     suppliers = a[2] as List<Supplier>,
-                    purchases = a[3] as List<PurchaseOrder>,
+                    purchases = (a[3] as List<PurchaseOrder>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     sales = (a[4] as List<Sale>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     payments = (a[5] as List<PaymentRecord>).sortedByDescending { it.createdAt?.seconds ?: 0L },
                     refunds = b[0] as List<RefundRecord>,
@@ -914,50 +965,72 @@ class PosViewModel @AssistedInject constructor(
             ?: core.branches.firstOrNull { it.isMain }
             ?: core.branches.firstOrNull()
         val activeMember = core.members.firstOrNull { it.userId == currentUserId }
-        val effectiveProducts = effectiveProductsMemo.get(core.products, core.cachedProducts, local.isOfflineMode) {
-        if (core.products.isNotEmpty() || !local.isOfflineMode) {
-            core.products.filter { it.isActive }
-        } else {
-            core.cachedProducts.filter { it.isActive }.map { cp ->
-                Product(
-                    id = cp.id,
-                    businessId = cp.businessId,
-                    branchId = cp.branchId,
-                    name = cp.name,
-                    sku = cp.sku,
-                    barcode = cp.barcode,
-                    category = cp.category,
-                    brand = cp.brand,
-                    variantName = cp.variantName,
-                    unit = cp.unit,
-                    purchasePriceMinor = cp.purchasePriceMinor,
-                    sellingPriceMinor = cp.sellingPriceMinor,
-                    wholesalePriceMinor = cp.wholesalePriceMinor,
-                    taxRateBps = cp.taxRateBps,
-                    taxCalculationType = cp.taxCalculationType,
-                    fixedTaxMinorPerUnit = cp.fixedTaxMinorPerUnit,
-                    stockQty = cp.stockQty,
-                    minStockLevel = cp.minStockLevel,
-                    damagedQty = cp.damagedQty,
-                    expiredQty = cp.expiredQty,
-                    batchNumber = cp.batchNumber,
-                    expiryDateIso = cp.expiryDateIso,
-                    requiresPrescription = cp.requiresPrescription,
-                    manufacturer = cp.manufacturer,
-                    registrationRef = cp.registrationRef,
-                    isQuarantined = cp.isQuarantined,
-                    itemType = cp.itemType,
-                    secondaryUnit = cp.secondaryUnit,
-                    unitConversionFactor = cp.unitConversionFactor,
-                    secondaryStockRemainder = cp.secondaryStockRemainder,
-                    size = cp.size,
-                    color = cp.color,
-                    weightOrMeasure = cp.weightOrMeasure,
-                    warrantyMonths = cp.warrantyMonths,
-                    isActive = cp.isActive
-                )
+        val effectiveProducts = effectiveProductsMemo.get(
+            core.products,
+            core.cachedProducts,
+            core.remoteProductsLoaded,
+            local.isOfflineMode
+        ) {
+            if (core.remoteProductsLoaded && (!local.isOfflineMode || core.products.isNotEmpty())) {
+                core.products.filter { it.isActive }
+            } else if (core.products.isNotEmpty()) {
+                core.products.filter { it.isActive }
+            } else {
+                core.cachedProducts.filter { it.isActive }.map { cp ->
+                    Product(
+                        id = cp.id,
+                        businessId = cp.businessId,
+                        branchId = cp.branchId,
+                        name = cp.name,
+                        sku = cp.sku,
+                        barcode = cp.barcode,
+                        category = cp.category,
+                        brand = cp.brand,
+                        variantName = cp.variantName,
+                        unit = cp.unit,
+                        purchasePriceMinor = cp.purchasePriceMinor,
+                        sellingPriceMinor = cp.sellingPriceMinor,
+                        wholesalePriceMinor = cp.wholesalePriceMinor,
+                        taxRateBps = cp.taxRateBps,
+                        taxCalculationType = cp.taxCalculationType,
+                        fixedTaxMinorPerUnit = cp.fixedTaxMinorPerUnit,
+                        stockQty = cp.stockQty,
+                        minStockLevel = cp.minStockLevel,
+                        damagedQty = cp.damagedQty,
+                        expiredQty = cp.expiredQty,
+                        batchNumber = cp.batchNumber,
+                        expiryDateIso = cp.expiryDateIso,
+                        requiresPrescription = cp.requiresPrescription,
+                        manufacturer = cp.manufacturer,
+                        registrationRef = cp.registrationRef,
+                        isQuarantined = cp.isQuarantined,
+                        itemType = cp.itemType,
+                        description = cp.description,
+                        secondaryUnit = cp.secondaryUnit,
+                        unitConversionFactor = cp.unitConversionFactor,
+                        secondaryStockRemainder = cp.secondaryStockRemainder,
+                        size = cp.size,
+                        color = cp.color,
+                        weightOrMeasure = cp.weightOrMeasure,
+                        warrantyMonths = cp.warrantyMonths,
+                        imageUrl = cp.imageUrl,
+                        imageStoragePath = cp.imageStoragePath,
+                        imageStatus = cp.imageStatus,
+                        imageUpdatedEpochMs = cp.imageUpdatedEpochMs,
+                        isActive = cp.isActive
+                    )
+                }
             }
         }
+        val pendingImagePathsByProductId = buildMap<String, String> {
+            core.cachedProducts.forEach { cp ->
+                if (cp.localStagedImagePath.isNotBlank()) put(cp.id, cp.localStagedImagePath)
+            }
+            core.catalogImageJobs.forEach { job ->
+                if (job.jobType == CatalogImageJobTypes.UPLOAD && job.stagedFilePath.isNotBlank()) {
+                    put(job.productId, job.stagedFilePath)
+                }
+            }
         }
         val effectiveCartItems = if (local.taxEnabled) {
             local.cartItems
@@ -1038,10 +1111,16 @@ class PosViewModel @AssistedInject constructor(
             activeMember = activeMember,
             products = effectiveProducts,
             cachedProducts = core.cachedProducts,
-            stockMovements = ledger.stockMovements.sortedByDescending { it.createdAt?.seconds ?: 0L },
-            customers = ledger.customers,
+            catalogImageJobs = core.catalogImageJobs,
+            pendingImagePathsByProductId = pendingImagePathsByProductId,
+            stockMovements = ledger.stockMovements,
+            stockTransfers = mergeTransfers(ledger.stockTransfers, ledger.cachedStockTransfers, local.isOfflineMode),
+            pendingOfflineTransferCount = ledger.cachedStockTransfers.count {
+                it.syncStatus in listOf(OfflineSyncStates.QUEUED, OfflineSyncStates.FAILED, OfflineSyncStates.FAILED_RETRYABLE)
+            },
+            customers = mergeCustomers(ledger.customers, ledger.cachedCustomers, local.isOfflineMode),
             suppliers = ledger.suppliers,
-            purchases = ledger.purchases.sortedByDescending { it.createdAt?.seconds ?: 0L },
+            purchases = ledger.purchases,
             sales = ledger.sales,
             payments = ledger.payments,
             refunds = ledger.refunds,
@@ -2207,7 +2286,9 @@ class PosViewModel @AssistedInject constructor(
         managerPinOverrideAuthorized: Boolean = false,
         walkInCustomerName: String = "",
         walkInCustomerPhone: String = "",
-        marketingConsent: Boolean = false
+        marketingConsent: Boolean = false,
+        reminderAtEpochMs: Long = 0L,
+        allowSeparateProfileOnSharedPhone: Boolean = false
     ) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
@@ -2271,9 +2352,11 @@ class PosViewModel @AssistedInject constructor(
         viewModelScope.launch {
             try {
                 var saleCustomer = state.selectedCustomer
-                if (saleCustomer == null && normalizedWalkInPhone.isNotBlank()) {
-                    saleCustomer = state.customers.firstOrNull {
-                        PhoneNormalizer.toE164Tz(it.phone) == normalizedWalkInPhone
+                if (saleCustomer == null && (normalizedWalkInPhone.isNotBlank() || walkInCustomerName.isNotBlank())) {
+                    if (!allowSeparateProfileOnSharedPhone && normalizedWalkInPhone.isNotBlank()) {
+                        saleCustomer = state.customers.firstOrNull {
+                            (it.normalizedPhone.ifBlank { PhoneNormalizer.toE164Tz(it.phone).orEmpty() }) == normalizedWalkInPhone
+                        }
                     }
                     if (saleCustomer == null) {
                         val customerToCreate = Customer(
@@ -2282,13 +2365,19 @@ class PosViewModel @AssistedInject constructor(
                             memberUids = biz.memberUids,
                             name = walkInCustomerName.trim().ifBlank { "Walk-in Customer" }.take(120),
                             phone = normalizedWalkInPhone,
+                            normalizedPhone = normalizedWalkInPhone,
                             category = "Retail",
                             priceTier = "RETAIL",
                             visitCountInitialized = true,
-                            source = "POS_WALKIN",
+                            source = if (allowSeparateProfileOnSharedPhone) "CRM" else "POS_WALKIN",
                             marketingConsent = marketingConsent
                         )
-                        val customerId = repository.savePosWalkInCustomer(biz, customerToCreate).getOrElse { error ->
+                        val createResult = if (allowSeparateProfileOnSharedPhone || normalizedWalkInPhone.isBlank()) {
+                            repository.saveCustomer(biz, customerToCreate, forceCreate = true)
+                        } else {
+                            repository.savePosWalkInCustomer(biz, customerToCreate)
+                        }
+                        val customerId = createResult.getOrElse { error ->
                             notify(if (state.language == "sw") "Haikuwezekana kuhifadhi taarifa za mteja." else error.message ?: "Could not save customer profile")
                             return@launch
                         }
@@ -2323,12 +2412,13 @@ class PosViewModel @AssistedInject constructor(
                     sourceQuotationId = sourceQuoteId,
                     loyaltyPointsRedeemed = redeemPts,
                     sourceSaleDocId = sourceDocId,
-            sourceStoreOrderId = sourceStoreId,
-            promoCode = state.appliedPromoCode,
-            discountSource = state.discountSource,
-            taxEnabled = state.taxEnabled,
+                    sourceStoreOrderId = sourceStoreId,
+                    promoCode = state.appliedPromoCode,
+                    discountSource = state.discountSource,
+                    taxEnabled = state.taxEnabled,
                     invoicePrefixOverride = state.invoicePrefixOverride,
                     dueDateIso = state.selectedDueDateIso,
+                    reminderAtEpochMs = reminderAtEpochMs,
                     additionalChargeLabel = state.selectedAdditionalChargeLabel,
                     additionalChargeMinor = state.selectedAdditionalChargeMinor,
                     roundOffStepMinor = roundStep,
@@ -2353,17 +2443,56 @@ class PosViewModel @AssistedInject constructor(
 
                     val totals = state.cartTotals
                     val paymentResult = PosCalculator.calculatePayments(totals.totalMinor, payments)
+                    val actualPaid = paymentResult.settledCashAndNonCashMinor
+                    val creditDue = paymentResult.creditChargeMinor
+                    val resolvedPayStatus = CustomerDebtEngine.resolvePaymentStatus(
+                        totalMinor = totals.totalMinor,
+                        paidMinor = actualPaid,
+                        dueAmountMinor = creditDue
+                    )
+                    val receiptNum = when (sub) {
+                        is SaleSubmissionResult.Synchronized -> sub.receiptNumber
+                        is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
+                    }
+                    val saleDocId = when (sub) {
+                        is SaleSubmissionResult.Synchronized -> sub.saleId
+                        is SaleSubmissionResult.QueuedOffline -> sub.localId
+                    }
+                    if (reminderAtEpochMs > 0L && creditDue > 0L && saleCustomer != null && sub is SaleSubmissionResult.Synchronized) {
+                        val reminderMsg = CustomerDebtEngine.renderReminderMessage(
+                            business = biz,
+                            customer = saleCustomer,
+                            amountDueMinor = creditDue,
+                            dueDateIso = state.selectedDueDateIso,
+                            invoiceRef = receiptNum,
+                            isSwahili = state.language == "sw"
+                        )
+                        repository.suiteRepo.saveDebtReminder(
+                            business = biz,
+                            reminder = DebtReminder(
+                                businessId = biz.id,
+                                customerId = saleCustomer.id,
+                                customerName = saleCustomerName.ifBlank { saleCustomer.name },
+                                customerPhone = saleCustomerPhone.ifBlank { saleCustomer.phone },
+                                saleId = saleDocId,
+                                receiptNumber = receiptNum,
+                                title = "Payment Reminder: $receiptNum",
+                                message = reminderMsg,
+                                channel = saleCustomer.preferredContactMethod.takeIf { it in setOf("WHATSAPP", "SMS", "CALL") } ?: "PUSH",
+                                scheduledEpochMs = reminderAtEpochMs,
+                                dueDateIso = state.selectedDueDateIso,
+                                amountDueMinor = creditDue,
+                                status = "SCHEDULED"
+                            ),
+                            actorName = actorName
+                        )
+                    }
+
                     val receiptSale = Sale(
-                        id = when (sub) {
-                            is SaleSubmissionResult.Synchronized -> sub.saleId
-                            is SaleSubmissionResult.QueuedOffline -> sub.localId
-                        },
+                        id = saleDocId,
                         businessId = biz.id,
                         branchId = branch.id,
-                        receiptNumber = when (sub) {
-                            is SaleSubmissionResult.Synchronized -> sub.receiptNumber
-                            is SaleSubmissionResult.QueuedOffline -> sub.receiptNumber
-                        },
+                        receiptNumber = receiptNum,
                         invoicePrefix = state.invoicePrefixOverride.ifBlank { biz.prefixFor("SALE") },
                         idempotencyKey = idempotencyKey,
                         cashierUid = currentUserId,
@@ -2376,7 +2505,9 @@ class PosViewModel @AssistedInject constructor(
                             is SaleSubmissionResult.Synchronized -> "COMPLETED"
                             is SaleSubmissionResult.QueuedOffline -> "QUEUED_OFFLINE"
                         },
+                        paymentStatus = resolvedPayStatus,
                         dueDateIso = state.selectedDueDateIso,
+                        reminderAtEpochMs = reminderAtEpochMs,
                         taxEnabled = state.taxEnabled,
                         subtotalMinor = totals.subtotalMinor,
                         discountMinor = totals.totalDiscountMinor,
@@ -2388,9 +2519,10 @@ class PosViewModel @AssistedInject constructor(
                         additionalChargeMinor = totals.additionalChargeMinor,
                         roundOffMinor = totals.roundOffMinor,
                         totalMinor = totals.totalMinor,
-                        paidMinor = paymentResult.paidMinor,
-                        balanceMinor = paymentResult.balanceDueMinor,
-                        balanceDueMinor = paymentResult.balanceDueMinor,
+                        paidMinor = actualPaid,
+                        balanceMinor = creditDue,
+                        balanceDueMinor = creditDue,
+                        dueAmountMinor = creditDue,
                         changeDueMinor = paymentResult.changeDueMinor,
                         paymentSummary = payments.joinToString(" + ") { it.method.label },
                         syncStatus = when (sub) {
@@ -2792,23 +2924,50 @@ class PosViewModel @AssistedInject constructor(
                     actorName = actorName,
                     actorRole = actorRole
                 )
+                val imageSync = repository.catalogImageLifecycleRepository.syncPendingJobs(
+                    business = biz,
+                    forceImmediate = true
+                )
+                val transferSynced = repository.syncQueuedStockTransfers(
+                    business = biz,
+                    actorName = actorName,
+                    actorRole = actorRole
+                ).getOrDefault(0)
+                val debtPaymentsSynced = repository.suiteRepo.syncPendingDebtPayments(
+                    business = biz,
+                    actorName = actorName,
+                    actorRole = actorRole
+                ).getOrDefault(0)
                 val hasPartialIssues =
                     summary.failedCount > 0 ||
                         summary.reconciliationCount > 0 ||
-                        expenseSync.failedCount > 0
+                        expenseSync.failedCount > 0 ||
+                        imageSync.failedRetryableCount > 0 ||
+                        imageSync.failedPermanentCount > 0
                 localState.update {
                     it.copy(
                         isSyncingQueue = false,
                         lastSyncSuccessEpochMs = System.currentTimeMillis(),
                         syncErrorMessage = if (hasPartialIssues) {
-                            "${summary.failedCount} sales failed, ${summary.reconciliationCount} need review, " +
-                                "${expenseSync.failedCount} expenses failed"
+                            buildList {
+                                if (summary.failedCount > 0) add("${summary.failedCount} sales failed")
+                                if (summary.reconciliationCount > 0) add("${summary.reconciliationCount} need review")
+                                if (expenseSync.failedCount > 0) add("${expenseSync.failedCount} expenses failed")
+                                val imgFail = imageSync.failedRetryableCount + imageSync.failedPermanentCount
+                                if (imgFail > 0) add("$imgFail images failed")
+                            }.joinToString(", ")
                         } else null,
-                        snackbarMessage = "Sync complete: ${summary.syncedCount} sales, ${expenseSync.syncedCount} expenses synced" +
+                        snackbarMessage = buildString {
+                            append("Sync complete: ${summary.syncedCount} sales, ${expenseSync.syncedCount} expenses, ${imageSync.uploadedCount} images")
+                            if (transferSynced > 0) append(", $transferSynced transfers")
+                            if (debtPaymentsSynced > 0) append(", $debtPaymentsSynced debt payments")
+                            append(" synced")
                             if (hasPartialIssues) {
-                                " (${summary.failedCount} sales failed, ${summary.reconciliationCount} review, " +
-                                    "${expenseSync.failedCount} expenses failed)"
-                            } else ""
+                                append(" (${summary.failedCount} sales failed, ${summary.reconciliationCount} review, ")
+                                append("${expenseSync.failedCount} expenses failed, ")
+                                append("${imageSync.failedRetryableCount + imageSync.failedPermanentCount} images failed)")
+                            }
+                        }
                     )
                 }
             } catch (err: Exception) {
@@ -2897,6 +3056,185 @@ class PosViewModel @AssistedInject constructor(
                 repository.updateUserWorkspaceSelection(businessId, branchId, lang)
             }
         }
+    }
+
+    private fun isDeviceNetworkConnected(): Boolean {
+        if (uiState.value.isOfflineMode) return false
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    suspend fun stageCatalogImage(
+        uri: Uri,
+        previousStagedPath: String? = null
+    ): Result<StagedCatalogImage> = withContext(Dispatchers.IO) {
+        CatalogImageProcessor.stageSelectedUri(
+            context = appContext,
+            uri = uri,
+            previousStagedPath = previousStagedPath
+        )
+    }
+
+    fun discardStagedCatalogImage(stagedPath: String?) {
+        val path = stagedPath?.trim().orEmpty()
+        if (path.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            CatalogImageProcessor.deleteStagedFileSafely(
+                CatalogImageProcessor.stagingDirectory(appContext),
+                path
+            )
+        }
+    }
+
+    suspend fun verifyExistingCatalogImage(
+        imageUrl: String,
+        storagePath: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (!isDeviceNetworkConnected()) return@withContext Result.success(true)
+        val target = storagePath.trim().ifBlank { imageUrl.trim() }
+        if (target.isBlank() || target.startsWith("data:image/", ignoreCase = true)) {
+            return@withContext Result.success(true)
+        }
+        repository.catalogImageStorageGateway.verifyObjectExists(target)
+    }
+
+    suspend fun saveProductWithImageLifecycle(
+        product: Product,
+        imageState: ProductImageState,
+        previousImageUrl: String = "",
+        previousUpdatedEpochMs: Long = 0L,
+        queuePendingOnUploadFailure: Boolean = false,
+        useCompactInlineFallback: Boolean = false,
+        onUploadProgress: (Float) -> Unit = {}
+    ): Result<CatalogImageSaveOutcome> {
+        val state = uiState.value
+        val biz = state.activeBusiness
+            ?: return Result.failure(
+                CatalogImageDiagnosticException(
+                    CatalogImageDiagnostic(
+                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
+                        userMessage = "Select an active business before saving a product.",
+                        stage = "business_check",
+                        retryable = false
+                    )
+                )
+            )
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            return Result.failure(
+                CatalogImageDiagnosticException(
+                    CatalogImageDiagnostic(
+                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
+                        userMessage = "Permission denied: MANAGE_INVENTORY required",
+                        stage = "permission_check",
+                        retryable = false
+                    )
+                )
+            )
+        }
+        val sku = product.sku.trim()
+        val barcode = product.barcode.trim()
+        if (product.name.isBlank() || sku.isBlank()) {
+            return Result.failure(
+                CatalogImageDiagnosticException(
+                    CatalogImageDiagnostic(
+                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
+                        userMessage = if (product.isService) "Service name and service code are required" else "Product name and SKU are required",
+                        stage = "validation",
+                        retryable = false
+                    )
+                )
+            )
+        }
+        val identityConflict = state.products.firstOrNull { current ->
+            current.id != product.id && (
+                current.sku.trim().equals(sku, ignoreCase = true) ||
+                    (barcode.isNotBlank() && current.barcode.trim().equals(barcode, ignoreCase = true))
+                )
+        }
+        if (identityConflict != null) {
+            val conflictMsg = if (identityConflict.sku.trim().equals(sku, ignoreCase = true)) {
+                "SKU already belongs to ${identityConflict.name}"
+            } else {
+                "Barcode already belongs to ${identityConflict.name}"
+            }
+            return Result.failure(
+                CatalogImageDiagnosticException(
+                    CatalogImageDiagnostic(
+                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
+                        userMessage = conflictMsg,
+                        stage = "validation",
+                        retryable = false
+                    )
+                )
+            )
+        }
+
+        val normalizedProduct = product.copy(
+            name = product.name.trim(),
+            sku = sku,
+            barcode = barcode,
+            category = product.category.trim().ifBlank { "General" },
+            unit = product.unit.trim().ifBlank { "Pcs" }
+        )
+        val result = withContext(Dispatchers.IO) {
+            repository.catalogImageLifecycleRepository.saveProductWithImageLifecycle(
+                business = biz,
+                product = normalizedProduct,
+                imageState = imageState,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                isOnline = isDeviceNetworkConnected(),
+                queuePendingOnUploadFailure = queuePendingOnUploadFailure,
+                useCompactInlineFallback = useCompactInlineFallback,
+                autoCompactInlineWhenStorageUnavailable = !queuePendingOnUploadFailure,
+                onUploadProgress = onUploadProgress
+            )
+        }
+        result.onSuccess { outcome ->
+            val savedId = when (outcome) {
+                is CatalogImageSaveOutcome.SavedWithoutImage -> outcome.productId
+                is CatalogImageSaveOutcome.SavedSynced -> outcome.productId
+                is CatalogImageSaveOutcome.SavedPendingUpload -> outcome.productId
+            }
+            if (previousImageUrl.isNotBlank() &&
+                (imageState is ProductImageState.NewImageSelected || imageState is ProductImageState.ImageRemoved)
+            ) {
+                CatalogImageUtils.evictCatalogImageCache(
+                    context = appContext,
+                    productId = savedId,
+                    rawUrl = previousImageUrl,
+                    updatedEpochMs = previousUpdatedEpochMs
+                )
+            }
+            when (outcome) {
+                is CatalogImageSaveOutcome.SavedPendingUpload -> {
+                    notify(
+                        if (outcome.diagnostic != null) {
+                            "Product saved locally — image queued for retry when connection improves"
+                        } else {
+                            "Product saved offline — image will upload automatically when online"
+                        }
+                    )
+                }
+                is CatalogImageSaveOutcome.SavedSynced -> {
+                    val savedCompactInline = outcome.storagePath.isBlank() &&
+                        outcome.imageUrl.startsWith("data:image/", ignoreCase = true)
+                    notify(
+                        when {
+                            product.isService && savedCompactInline -> "Service saved with compact cloud photo"
+                            savedCompactInline -> "Product saved with compact cloud photo"
+                            product.isService -> "Service saved"
+                            else -> "Product saved"
+                        }
+                    )
+                }
+                else -> notify(if (product.isService) "Service saved" else "Product saved")
+            }
+        }
+        return result
     }
 
     fun saveProduct(product: Product) {
@@ -3188,7 +3526,282 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun saveCustomer(customer: Customer) {
+    fun createStockTransferRequest(
+        sourceBranchId: String,
+        targetBranchId: String,
+        lines: List<StockTransferLine>,
+        reason: String,
+        notes: String = "",
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            onComplete(false)
+            return
+        }
+        val sourceBranch = state.branches.firstOrNull { it.id == sourceBranchId }
+        val targetBranch = state.branches.firstOrNull { it.id == targetBranchId }
+        if (sourceBranch == null || targetBranch == null) {
+            notify("Select valid source and destination branches")
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.createStockTransferRequest(
+                business = biz,
+                sourceBranch = sourceBranch,
+                targetBranch = targetBranch,
+                lines = lines,
+                reason = reason,
+                notes = notes,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
+                isOfflineMode = state.isOfflineMode,
+                existingTransferCount = state.stockTransfers.size
+            ).onSuccess {
+                notify(
+                    if (state.isOfflineMode) "Transfer request queued offline for branch sync"
+                    else "Transfer request submitted to ${sourceBranch.name}"
+                )
+                onComplete(true)
+            }.onFailure {
+                notify(it.message ?: "Failed to create transfer request")
+                onComplete(false)
+            }
+        }
+    }
+
+    fun approveStockTransferRequest(transfer: StockTransferRequest, notes: String = transfer.notes) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.approveStockTransferRequest(
+                business = biz,
+                transfer = transfer,
+                notes = notes,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("Transfer ${transfer.transferNumber} approved") }
+                .onFailure { notify(it.message ?: "Approval failed") }
+        }
+    }
+
+    fun dispatchStockTransfer(
+        transfer: StockTransferRequest,
+        dispatchedByProductId: Map<String, Long> = emptyMap(),
+        notes: String = transfer.notes
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.dispatchStockTransferAtomic(
+                business = biz,
+                transfer = transfer,
+                dispatchedQuantitiesBySourceProductId = dispatchedByProductId,
+                notes = notes,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("${transfer.transferNumber} dispatched — stock now in transit") }
+                .onFailure { notify(it.message ?: "Dispatch failed") }
+        }
+    }
+
+    fun receiveStockTransfer(
+        transfer: StockTransferRequest,
+        receivedByProductId: Map<String, Long> = emptyMap(),
+        discrepancyNote: String = ""
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.receiveStockTransferAtomic(
+                business = biz,
+                transfer = transfer,
+                receivedQuantitiesBySourceProductId = receivedByProductId,
+                discrepancyNote = discrepancyNote,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { notify("${transfer.transferNumber} received at ${transfer.targetBranchName}") }
+                .onFailure { notify(it.message ?: "Receiving transfer failed") }
+        }
+    }
+
+    fun rejectOrCancelStockTransfer(
+        transfer: StockTransferRequest,
+        targetStatus: String,
+        reasonNote: String
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.rejectOrCancelStockTransferAtomic(
+                business = biz,
+                transfer = transfer,
+                targetStatus = targetStatus,
+                reasonNote = reasonNote,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess {
+                val returnedMsg = if (transfer.status == StockTransferStatus.IN_TRANSIT) " and source stock restored" else ""
+                notify("${transfer.transferNumber} marked $targetStatus$returnedMsg")
+            }.onFailure { notify(it.message ?: "Action failed") }
+        }
+    }
+
+    fun syncProductCatalogToBranches(
+        sourceProduct: Product,
+        targetBranchIds: List<String>
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
+            notify("Permission denied")
+            return
+        }
+        viewModelScope.launch {
+            repository.syncProductCatalogToBranches(
+                business = biz,
+                sourceProduct = sourceProduct,
+                targetBranchIds = targetBranchIds,
+                existingProducts = state.products,
+                actorName = state.activeMember?.displayName ?: userDisplayName,
+                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+            ).onSuccess { count ->
+                notify("Synced ${sourceProduct.sku} across $count remote branch(es)")
+            }.onFailure {
+                notify(it.message ?: "Branch catalog sync failed")
+            }
+        }
+    }
+
+    private fun mergeTransfers(
+        remote: List<StockTransferRequest>?,
+        cached: List<CachedStockTransferEntity>,
+        isOfflineMode: Boolean
+    ): List<StockTransferRequest> {
+        val queuedLocal = cached
+            .filter { it.syncStatus in listOf(OfflineSyncStates.QUEUED, OfflineSyncStates.FAILED, OfflineSyncStates.FAILED_RETRYABLE) }
+            .map { cachedEntityToTransfer(it) }
+        val base = when {
+            remote != null && (!isOfflineMode || remote.isNotEmpty()) -> remote
+            remote != null && remote.isNotEmpty() -> remote
+            else -> cached.filter { it.syncStatus == OfflineSyncStates.SYNCHRONIZED }.map { cachedEntityToTransfer(it) }
+        }
+        val remoteIds = base.mapTo(HashSet()) { it.id }
+        val merged = queuedLocal.filter { it.id !in remoteIds } + base
+        return merged.sortedByDescending {
+            it.requestedEpochMs.takeIf { ts -> ts > 0L } ?: (it.createdAt?.seconds?.times(1000L) ?: 0L)
+        }
+    }
+
+    private fun cachedEntityToTransfer(entity: CachedStockTransferEntity): StockTransferRequest {
+        val parsedItems = runCatching {
+            val arr = org.json.JSONArray(entity.itemsJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        StockTransferLine(
+                            sourceProductId = obj.optString("sourceProductId"),
+                            targetProductId = obj.optString("targetProductId"),
+                            sku = obj.optString("sku"),
+                            productName = obj.optString("productName"),
+                            unit = obj.optString("unit", "Pcs"),
+                            requestedQty = obj.optLong("requestedQty", 0L),
+                            dispatchedQty = obj.optLong("dispatchedQty", 0L),
+                            receivedQty = obj.optLong("receivedQty", 0L),
+                            unitCostMinor = obj.optLong("unitCostMinor", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        return StockTransferRequest(
+            id = entity.id,
+            businessId = entity.businessId,
+            ownerId = entity.ownerId,
+            transferNumber = entity.transferNumber,
+            sourceBranchId = entity.sourceBranchId,
+            sourceBranchName = entity.sourceBranchName,
+            sourceWarehouseId = entity.sourceWarehouseId,
+            targetBranchId = entity.targetBranchId,
+            targetBranchName = entity.targetBranchName,
+            targetWarehouseId = entity.targetWarehouseId,
+            status = entity.status,
+            items = parsedItems,
+            totalRequestedQty = entity.totalRequestedQty,
+            totalDispatchedQty = entity.totalDispatchedQty,
+            totalReceivedQty = entity.totalReceivedQty,
+            reason = entity.reason,
+            notes = entity.notes,
+            discrepancyNote = entity.discrepancyNote,
+            requestedByUid = entity.requestedByUid,
+            requestedByName = entity.requestedByName,
+            approvedByUid = entity.approvedByUid,
+            approvedByName = entity.approvedByName,
+            dispatchedByUid = entity.dispatchedByUid,
+            dispatchedByName = entity.dispatchedByName,
+            receivedByUid = entity.receivedByUid,
+            receivedByName = entity.receivedByName,
+            cancelledOrRejectedByUid = entity.cancelledOrRejectedByUid,
+            cancelledOrRejectedByName = entity.cancelledOrRejectedByName,
+            requestedEpochMs = entity.requestedEpochMs,
+            dispatchedEpochMs = entity.dispatchedEpochMs,
+            receivedEpochMs = entity.receivedEpochMs
+        )
+    }
+
+    private fun mergeCustomers(
+        remote: List<Customer>,
+        cached: List<CachedCustomerEntity>,
+        isOfflineMode: Boolean
+    ): List<Customer> {
+        if (remote.isNotEmpty() && !isOfflineMode) return remote
+        if (remote.isNotEmpty()) return remote
+        return cached.map { c ->
+            Customer(
+                id = c.id,
+                businessId = c.businessId,
+                name = c.name,
+                phone = c.phone,
+                normalizedPhone = c.normalizedPhone,
+                secondaryPhone = c.secondaryPhone,
+                category = c.category,
+                customerType = c.customerType,
+                priceTier = c.priceTier,
+                creditEligible = c.creditEligible,
+                creditLimitMinor = c.creditLimitMinor,
+                outstandingBalanceMinor = c.outstandingBalanceMinor,
+                loyaltyPoints = c.loyaltyPoints,
+                totalPaymentsMinor = c.totalPaymentsMinor,
+                lastPaymentEpochMs = c.lastPaymentEpochMs,
+                lastPurchaseEpochMs = c.lastPurchaseEpochMs,
+                preferredContactMethod = c.preferredContactMethod,
+                status = c.status,
+                recoveryStage = c.recoveryStage
+            )
+        }
+    }
+
+    fun saveCustomer(customer: Customer, forceCreate: Boolean = false) {
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         if (!state.hasPermission(PosPermission.CREATE_SALES) && !state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
@@ -3196,9 +3809,42 @@ class PosViewModel @AssistedInject constructor(
             return
         }
         viewModelScope.launch {
-            repository.saveCustomer(biz, customer)
+            repository.saveCustomer(biz, customer, forceCreate = forceCreate)
                 .onSuccess { notify("Customer saved") }
                 .onFailure { notify(it.message ?: "Failed to save customer") }
+        }
+    }
+
+    fun updateCustomerRecoveryState(
+        customerId: String,
+        recoveryStage: String,
+        status: String? = null,
+        isDisputed: Boolean? = null,
+        notes: String? = null
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val canManage = state.hasPermission(PosPermission.MANAGE_DEBT_RECOVERY) ||
+            state.hasPermission(PosPermission.MANAGE_CREDIT_LIMITS) ||
+            state.hasPermission(PosPermission.MANAGE_SETTINGS)
+        if (!canManage) {
+            notify("Permission denied: MANAGE_DEBT_RECOVERY required")
+            return
+        }
+        val actorName = state.activeMember?.displayName ?: userDisplayName
+        val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
+        viewModelScope.launch {
+            repository.updateCustomerRecoveryState(
+                business = biz,
+                customerId = customerId,
+                recoveryStage = recoveryStage,
+                status = status,
+                isDisputed = isDisputed,
+                notes = notes,
+                actorName = actorName,
+                actorRole = actorRole
+            ).onSuccess { notify("Customer recovery stage updated") }
+                .onFailure { notify(it.message ?: "Failed to update recovery stage") }
         }
     }
 

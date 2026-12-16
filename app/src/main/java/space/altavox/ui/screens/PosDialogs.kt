@@ -82,7 +82,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import space.altavox.domain.engines.CommerceIdentityEngine
+import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.domain.finance.PaymentMethod
@@ -168,6 +172,9 @@ fun CheckoutDialog(
     requireMobileMoneyRef: Boolean = false,
     hasApplyCreditPermission: Boolean = true,
     defaultDueDateIso: String = "",
+    defaultCreditTermsDays: Int = 14,
+    onDueDateChanged: (String) -> Unit = {},
+    onConfirmSaleWithCreditMeta: ((List<SplitPaymentEntry>, String, String, String, String, String, Boolean, Long, Boolean, Boolean) -> Unit)? = null,
     customerSales: List<Sale> = emptyList(),
     onVerifyManagerPin: ((String, (Boolean) -> Unit) -> Unit)? = null
 ) {
@@ -183,6 +190,9 @@ fun CheckoutDialog(
     var noteInput by remember { mutableStateOf("") }
     var walkInCustomerNameInput by remember { mutableStateOf("") }
     var walkInCustomerPhoneInput by remember { mutableStateOf("") }
+    var allowSeparateSharedPhone by remember { mutableStateOf(false) }
+    var showCustomerQuickSearch by remember { mutableStateOf(false) }
+    var customerSearchQuery by remember { mutableStateOf("") }
     var marketingConsent by remember { mutableStateOf(false) }
     var promoInput by remember { mutableStateOf("") }
     var promoStatus by remember { mutableStateOf<String?>(null) }
@@ -196,6 +206,14 @@ fun CheckoutDialog(
     var selectedTable by remember { mutableStateOf("") }
     val splitEntries = remember { mutableStateListOf<SplitPaymentEntry>() }
     var markRemainingAsCredit by remember { mutableStateOf(false) }
+    var dueDateInput by remember(defaultDueDateIso, defaultCreditTermsDays) {
+        mutableStateOf(
+            defaultDueDateIso.ifBlank {
+                LocalDate.now().plusDays(defaultCreditTermsDays.coerceIn(1, 365).toLong()).toString()
+            }
+        )
+    }
+    var reminderOption by remember { mutableStateOf("DUE_MORNING") } // NONE, DUE_MORNING, TOMORROW_9AM, PLUS_3D_9AM
     var creditOverrideApproved by remember { mutableStateOf(false) }
     var showCreditPinDialog by remember { mutableStateOf(false) }
     var discountPinRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
@@ -206,6 +224,18 @@ fun CheckoutDialog(
             amountInput = MoneyFormatter.minorToPlainInput(totalMinor, currency)
         }
     }
+
+    val normalizedWalkInPhone = remember(walkInCustomerPhoneInput) {
+        PhoneNormalizer.toE164Tz(walkInCustomerPhoneInput)
+    }
+    val walkInPhoneInvalid = walkInCustomerPhoneInput.isNotBlank() && normalizedWalkInPhone == null
+    val phoneMatches = remember(walkInCustomerPhoneInput, customers, selectedCustomer?.id) {
+        CustomerDebtEngine.findPhoneConflicts(walkInCustomerPhoneInput, customers, selectedCustomer?.id)
+    }
+    val effectiveHasCustomer = hasCustomer ||
+        selectedCustomer != null ||
+        walkInCustomerNameInput.trim().isNotEmpty() ||
+        normalizedWalkInPhone != null
 
     val enteredMinor = MoneyFormatter.parseInputToMinor(amountInput, currency)
     val currentSplitRefValid = CheckoutValidationHelper.isMobileMoneyRefValid(selectedMethod, refInput, requireMobileMoneyRef) &&
@@ -218,7 +248,7 @@ fun CheckoutDialog(
         currentSplitRefValid,
         markRemainingAsCredit,
         totalMinor,
-        hasCustomer
+        effectiveHasCustomer
     ) {
         val baseList = if (splitEntries.isEmpty()) {
             if (enteredMinor > 0L) listOf(SplitPaymentEntry(selectedMethod, enteredMinor, refInput.trim()))
@@ -236,7 +266,7 @@ fun CheckoutDialog(
                 committed
             }
         }
-        if (markRemainingAsCredit && hasCustomer) {
+        if (markRemainingAsCredit && effectiveHasCustomer) {
             val covered = baseList.sumOf { it.amountMinor }
             val rem = (totalMinor - covered).coerceAtLeast(0L)
             if (rem > 0L) {
@@ -292,20 +322,32 @@ fun CheckoutDialog(
         )
     }
     val remainingCreditLimit = CheckoutValidationHelper.remainingCreditLimitMinor(selectedCustomer)
-    val creditLimitExceeded = selectedCustomer != null && creditAllocatedMinor > remainingCreditLimit
+    val accountIneligible = selectedCustomer != null && (!selectedCustomer.creditEligible || selectedCustomer.status in setOf("ON_HOLD", "SUSPENDED"))
+    val creditLimitExceeded = selectedCustomer != null && selectedCustomer.creditLimitMinor > 0L && creditAllocatedMinor > remainingCreditLimit
     val hasOverdueInvoices = creditAssessment.overdueInvoiceCount > 0
     val creditPermissionMissing = creditAllocatedMinor > 0L && !hasApplyCreditPermission
-    val creditNeedsOverride = (creditLimitExceeded || hasOverdueInvoices || creditPermissionMissing) && !creditOverrideApproved
-    val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (hasCustomer && !creditNeedsOverride)
-    val normalizedWalkInPhone = remember(walkInCustomerPhoneInput) {
-        PhoneNormalizer.toE164Tz(walkInCustomerPhoneInput)
-    }
-    val walkInPhoneInvalid = walkInCustomerPhoneInput.isNotBlank() && normalizedWalkInPhone == null
-    val matchedWalkInCustomer = if (selectedCustomer == null && normalizedWalkInPhone != null) {
-        customers.firstOrNull { PhoneNormalizer.toE164Tz(it.phone) == normalizedWalkInPhone }
-    } else null
+    val creditNeedsOverride = creditAllocatedMinor > 0L && (accountIneligible || creditLimitExceeded || hasOverdueInvoices || creditPermissionMissing) && !creditOverrideApproved
+    val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (effectiveHasCustomer && !creditNeedsOverride)
+    val paymentStatusLabel = CustomerDebtEngine.resolvePaymentStatus(
+        totalMinor = totalMinor,
+        paidMinor = calcResult.settledCashAndNonCashMinor,
+        dueAmountMinor = calcResult.creditChargeMinor
+    ).replace("_", " ")
 
-    val canCompletePay = (calcResult.isFullyCovered || (markRemainingAsCredit && hasCustomer)) &&
+    val resolvedReminderEpochMs = remember(usesCredit, calcResult.creditChargeMinor, dueDateInput, reminderOption) {
+        if (calcResult.creditChargeMinor <= 0L || reminderOption == "NONE") 0L
+        else {
+            val zone = ZoneId.systemDefault()
+            val targetDate = when (reminderOption) {
+                "TOMORROW_9AM" -> LocalDate.now().plusDays(1)
+                "PLUS_3D_9AM" -> LocalDate.now().plusDays(3)
+                else -> runCatching { LocalDate.parse(dueDateInput.take(10)) }.getOrElse { LocalDate.now().plusDays(1) }
+            }
+            targetDate.atTime(LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
+        }
+    }
+
+    val canCompletePay = (calcResult.isFullyCovered || (markRemainingAsCredit && effectiveHasCustomer)) &&
         !calcResult.isOverpaymentBlocked &&
         rxSatisfied &&
         !momoMissingRef &&
@@ -323,15 +365,41 @@ fun CheckoutDialog(
             tonalElevation = AlertDialogDefaults.TonalElevation,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .widthIn(max = 520.dp)
-                .heightIn(max = 620.dp)
+                .widthIn(max = 540.dp)
+                .heightIn(max = 650.dp)
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Complete Payment", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                // Always visible sticky KPI bar: Amount due | Paid so far | Balance
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isSwahili) "Kamilisha Malipo" else "Complete Payment",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        color = when {
+                            calcResult.creditChargeMinor <= 0L && calcResult.settledCashAndNonCashMinor >= totalMinor -> posColors.successContainer
+                            calcResult.settledCashAndNonCashMinor > 0L -> posColors.warningContainer
+                            else -> MaterialTheme.colorScheme.errorContainer
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.testTag("checkout_payment_status_badge")
+                    ) {
+                        Text(
+                            text = paymentStatusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                // Always visible sticky KPI bar: Total Amount | Amount Paid | Remaining Balance
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
@@ -343,7 +411,7 @@ fun CheckoutDialog(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Amount due", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(if (isSwahili) "Jumla" else "Total Amount", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             Text(
                                 text = MoneyFormatter.format(totalMinor, currency),
                                 style = MaterialTheme.typography.titleSmall,
@@ -352,9 +420,9 @@ fun CheckoutDialog(
                             )
                         }
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Paid so far", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(if (isSwahili) "Imelipwa" else "Amount Paid", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             Text(
-                                text = MoneyFormatter.format(calcResult.paidMinor, currency),
+                                text = MoneyFormatter.format(calcResult.settledCashAndNonCashMinor, currency),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = posColors.success,
@@ -362,12 +430,12 @@ fun CheckoutDialog(
                             )
                         }
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                            Text("Balance", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text(if (isSwahili) "Salio" else "Remaining", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             Text(
-                                text = MoneyFormatter.format(calcResult.balanceDueMinor, currency),
+                                text = MoneyFormatter.format(calcResult.creditChargeMinor.takeIf { it > 0L } ?: calcResult.balanceDueMinor, currency),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (calcResult.balanceDueMinor > 0L) posColors.danger else posColors.success,
+                                color = if (calcResult.creditChargeMinor > 0L || calcResult.balanceDueMinor > 0L) posColors.danger else posColors.success,
                                 modifier = Modifier.testTag("checkout_balance_due")
                             )
                         }
@@ -432,18 +500,145 @@ fun CheckoutDialog(
                         }
                     }
 
+                    // Inline Customer & Credit Selector (always accessible without opening Extras)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, posColors.border),
+                        modifier = Modifier.fillMaxWidth().testTag("checkout_customer_selector_card")
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = selectedCustomer?.let { "${it.name} (${it.phone.ifBlank { "No phone" }})" }
+                                            ?: walkInCustomerNameInput.takeIf { it.isNotBlank() }?.let { "New: $it" }
+                                            ?: if (isSwahili) "Mteja: Rejareja (Walk-in)" else "Customer: Walk-in (Cash)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (selectedCustomer != null) {
+                                        Text(
+                                            text = "Balance: ${MoneyFormatter.format(selectedCustomer.outstandingBalanceMinor, currency)} • Limit: ${MoneyFormatter.format(selectedCustomer.creditLimitMinor, currency)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = posColors.mutedText
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { showCustomerQuickSearch = !showCustomerQuickSearch },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_toggle_customer_picker")
+                                ) {
+                                    Text(if (showCustomerQuickSearch) "Hide" else if (selectedCustomer != null) "Change" else "Select / Add")
+                                }
+                            }
+                            if (showCustomerQuickSearch) {
+                                OutlinedTextField(
+                                    value = customerSearchQuery,
+                                    onValueChange = { customerSearchQuery = it },
+                                    label = { Text(if (isSwahili) "Tafuta mteja (jina / +255 / 07...)" else "Search customer (name / phone)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_customer_search_input")
+                                )
+                                val normQ = PhoneNormalizer.normalizeForSearch(customerSearchQuery)
+                                val hits = remember(customers, customerSearchQuery, normQ) {
+                                    customers.filter { c ->
+                                        customerSearchQuery.isBlank() ||
+                                            c.name.contains(customerSearchQuery.trim(), ignoreCase = true) ||
+                                            c.phone.contains(customerSearchQuery.trim(), ignoreCase = true) ||
+                                            (normQ.isNotBlank() && PhoneNormalizer.normalizeForSearch(c.phone).contains(normQ))
+                                    }.take(4)
+                                }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    hits.forEach { hit ->
+                                        FilterChip(
+                                            selected = selectedCustomer?.id == hit.id,
+                                            onClick = {
+                                                onRecognizedCustomer(hit)
+                                                showCustomerQuickSearch = false
+                                            },
+                                            label = { Text("${hit.name} (${hit.phone.ifBlank { "No tel" }})", style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_customer_hit_${hit.id}")
+                                        )
+                                    }
+                                }
+                                if (selectedCustomer == null) {
+                                    OutlinedTextField(
+                                        value = walkInCustomerNameInput,
+                                        onValueChange = { walkInCustomerNameInput = it.take(120) },
+                                        label = { Text(if (isSwahili) "Au andika jina jipya la mteja" else "Or enter new customer name") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("checkout_quick_customer_name")
+                                    )
+                                    OutlinedTextField(
+                                        value = walkInCustomerPhoneInput,
+                                        onValueChange = { raw ->
+                                            walkInCustomerPhoneInput = raw.take(40)
+                                            allowSeparateSharedPhone = false
+                                        },
+                                        label = { Text(if (isSwahili) "Simu (hiari kwa taslimu, +255 / 07...)" else "Phone (optional for cash, +255 / 07...)") },
+                                        isError = walkInPhoneInvalid,
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        modifier = Modifier.fillMaxWidth().testTag("checkout_quick_customer_phone")
+                                    )
+                                    if (phoneMatches.isNotEmpty() && !allowSeparateSharedPhone) {
+                                        Surface(
+                                            color = posColors.warningContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth().testTag("checkout_shared_phone_warning")
+                                        ) {
+                                            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(
+                                                    text = "Phone matches existing customer: ${phoneMatches.first().customer.name}.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = posColors.warning
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            onRecognizedCustomer(phoneMatches.first().customer)
+                                                            walkInCustomerNameInput = ""
+                                                            walkInCustomerPhoneInput = ""
+                                                            showCustomerQuickSearch = false
+                                                        },
+                                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_use_matched_customer")
+                                                    ) { Text("Use Existing", style = MaterialTheme.typography.labelSmall) }
+                                                    TextButton(
+                                                        onClick = { allowSeparateSharedPhone = true },
+                                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_allow_shared_phone")
+                                                    ) { Text("Save Separate Profile", style = MaterialTheme.typography.labelSmall) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         PaymentMethod.entries.forEach { method ->
-                            val enabled = method != PaymentMethod.CUSTOMER_CREDIT || hasCustomer
+                            val enabled = method != PaymentMethod.CUSTOMER_CREDIT || effectiveHasCustomer
                             FilterChip(
                                 selected = selectedMethod == method,
                                 onClick = {
                                     if (enabled) {
                                         selectedMethod = method
-                                        if (method != PaymentMethod.CUSTOMER_CREDIT) {
+                                        if (method == PaymentMethod.CUSTOMER_CREDIT) {
+                                            markRemainingAsCredit = true
+                                            if (!amountEditedManually && splitEntries.isEmpty()) {
+                                                amountInput = "0"
+                                            }
+                                        } else {
                                             markRemainingAsCredit = false
                                         }
                                     }
@@ -453,6 +648,49 @@ fun CheckoutDialog(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("pay_method_${method.name.lowercase()}")
+                            )
+                        }
+                    }
+                    if (effectiveHasCustomer) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            FilterChip(
+                                selected = !markRemainingAsCredit && calcResult.creditChargeMinor == 0L,
+                                onClick = {
+                                    markRemainingAsCredit = false
+                                    if (selectedMethod == PaymentMethod.CUSTOMER_CREDIT) selectedMethod = PaymentMethod.CASH
+                                    amountEditedManually = false
+                                    amountInput = MoneyFormatter.minorToPlainInput((totalMinor - splitEntries.sumOf { it.amountMinor }).coerceAtLeast(0L), currency)
+                                },
+                                label = { Text(if (isSwahili) "Malipo Kamili" else "Full Payment", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_mode_full_pay")
+                            )
+                            FilterChip(
+                                selected = markRemainingAsCredit && calcResult.settledCashAndNonCashMinor > 0L,
+                                onClick = {
+                                    if (selectedMethod == PaymentMethod.CUSTOMER_CREDIT) selectedMethod = PaymentMethod.CASH
+                                    markRemainingAsCredit = true
+                                    if (enteredMinor >= totalMinor) {
+                                        amountEditedManually = true
+                                        amountInput = "0"
+                                    }
+                                },
+                                label = { Text(if (isSwahili) "Sehemu + Mkopo" else "Partial + Credit", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_mode_partial_credit")
+                            )
+                            FilterChip(
+                                selected = markRemainingAsCredit && calcResult.settledCashAndNonCashMinor == 0L && calcResult.creditChargeMinor > 0L,
+                                onClick = {
+                                    splitEntries.clear()
+                                    selectedMethod = PaymentMethod.CUSTOMER_CREDIT
+                                    markRemainingAsCredit = true
+                                    amountEditedManually = true
+                                    amountInput = "0"
+                                },
+                                label = { Text(if (isSwahili) "Mkopo Wote (0)" else "Full Credit (0 Paid)", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_mode_full_credit")
                             )
                         }
                     }
@@ -554,27 +792,71 @@ fun CheckoutDialog(
                         }
                     }
 
-                    if (usesCredit && selectedCustomer != null) {
+                    if (usesCredit && effectiveHasCustomer) {
+                        val custDisplayName = selectedCustomer?.name ?: walkInCustomerNameInput.ifBlank { "New Credit Customer" }
+                        val custPhoneDisplay = selectedCustomer?.phone?.ifBlank { "No phone" } ?: walkInCustomerPhoneInput.ifBlank { "No phone" }
                         Surface(
                             color = if (creditNeedsOverride) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth().testTag("checkout_credit_panel")
                         ) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Credit: ${selectedCustomer.name} (${selectedCustomer.phone.ifBlank { "No phone" }})",
+                                    text = "Credit: $custDisplayName ($custPhoneDisplay)",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
+                                if (selectedCustomer != null) {
+                                    Text(
+                                        text = "Credit Limit: ${MoneyFormatter.format(selectedCustomer.creditLimitMinor, currency)} • Remaining: ${MoneyFormatter.format(remainingCreditLimit, currency)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.testTag("checkout_credit_remaining")
+                                    )
+                                }
                                 Text(
-                                    text = "Credit Limit: ${MoneyFormatter.format(selectedCustomer.creditLimitMinor, currency)} • Remaining: ${MoneyFormatter.format(remainingCreditLimit, currency)}",
+                                    text = if (isSwahili) "Tarehe ya Mwisho & Ukumbusho" else "Due Date & Smart Reminder",
                                     style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.testTag("checkout_credit_remaining")
+                                    fontWeight = FontWeight.SemiBold
                                 )
-                                Text(
-                                    text = "Due Date: ${defaultDueDateIso.ifBlank { "Net 30 / Set in Invoice Options" }}",
-                                    style = MaterialTheme.typography.labelSmall
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(0 to "Today", 3 to "+3d", 7 to "+7d", 14 to "+14d", 30 to "+30d").forEach { (days, lbl) ->
+                                        val iso = LocalDate.now().plusDays(days.toLong()).toString()
+                                        FilterChip(
+                                            selected = dueDateInput == iso,
+                                            onClick = {
+                                                dueDateInput = iso
+                                                onDueDateChanged(iso)
+                                            },
+                                            label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_due_preset_$days")
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = dueDateInput,
+                                    onValueChange = {
+                                        dueDateInput = it.take(10)
+                                        onDueDateChanged(dueDateInput)
+                                    },
+                                    label = { Text(if (isSwahili) "Tarehe ya malipo (YYYY-MM-DD)" else "Due Date (YYYY-MM-DD)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("checkout_due_date_input")
                                 )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    listOf(
+                                        "DUE_MORNING" to "Due 9AM",
+                                        "TOMORROW_9AM" to "Tomorrow 9AM",
+                                        "PLUS_3D_9AM" to "+3d 9AM",
+                                        "NONE" to "No Auto Reminder"
+                                    ).forEach { (opt, lbl) ->
+                                        FilterChip(
+                                            selected = reminderOption == opt,
+                                            onClick = { reminderOption = opt },
+                                            label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_reminder_opt_${opt.lowercase()}")
+                                        )
+                                    }
+                                }
                                 if (hasOverdueInvoices) {
                                     Text(
                                         text = if (isSwahili) {
@@ -590,6 +872,7 @@ fun CheckoutDialog(
                                 }
                                 if (creditNeedsOverride) {
                                     val reasonText = buildString {
+                                        if (accountIneligible) append("Account credit disabled or ${selectedCustomer?.status}. ")
                                         if (creditPermissionMissing) append("Role lacks APPLY_CREDIT. ")
                                         if (creditLimitExceeded) {
                                             val over = creditAllocatedMinor - remainingCreditLimit
@@ -729,7 +1012,7 @@ fun CheckoutDialog(
                         ) {
                             Text("+ Add Split")
                         }
-                        if (hasCustomer && calcResult.balanceDueMinor > 0L) {
+                        if (effectiveHasCustomer && (calcResult.balanceDueMinor > 0L || calcResult.creditChargeMinor > 0L)) {
                             FilterChip(
                                 selected = markRemainingAsCredit,
                                 onClick = { markRemainingAsCredit = !markRemainingAsCredit },
@@ -981,11 +1264,18 @@ fun CheckoutDialog(
                         enabled = canCompletePay,
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_save_new_sale_button"),
                         onClick = {
+                            if (calcResult.creditChargeMinor > 0L) onDueDateChanged(dueDateInput)
                             val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
                             val phone = selectedCustomer?.phone?.let(PhoneNormalizer::toE164Tz).orEmpty()
                                 .ifBlank { normalizedWalkInPhone.orEmpty() }
                             val payments = buildFinalPayments()
-                            if (onConfirmSaleSaveOnlyWithCustomer != null) {
+                            if (onConfirmSaleWithCreditMeta != null) {
+                                onConfirmSaleWithCreditMeta(
+                                    payments, noteInput.trim(), prescriptionRef.trim(), selectedTable,
+                                    name, phone, marketingConsent, resolvedReminderEpochMs,
+                                    allowSeparateSharedPhone, false
+                                )
+                            } else if (onConfirmSaleSaveOnlyWithCustomer != null) {
                                 onConfirmSaleSaveOnlyWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
                             } else {
                                 onConfirmSaleSaveOnly(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
@@ -999,11 +1289,18 @@ fun CheckoutDialog(
                     enabled = canCompletePay,
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_complete_sale_button"),
                     onClick = {
+                        if (calcResult.creditChargeMinor > 0L) onDueDateChanged(dueDateInput)
                         val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
                         val phone = selectedCustomer?.phone?.let(PhoneNormalizer::toE164Tz).orEmpty()
                             .ifBlank { normalizedWalkInPhone.orEmpty() }
                         val payments = buildFinalPayments()
-                        if (onConfirmSaleWithCustomer != null) {
+                        if (onConfirmSaleWithCreditMeta != null) {
+                            onConfirmSaleWithCreditMeta(
+                                payments, noteInput.trim(), prescriptionRef.trim(), selectedTable,
+                                name, phone, marketingConsent, resolvedReminderEpochMs,
+                                allowSeparateSharedPhone, true
+                            )
+                        } else if (onConfirmSaleWithCustomer != null) {
                             onConfirmSaleWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
                         } else {
                             onConfirmSale(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
@@ -1197,6 +1494,22 @@ fun ReceiptPreviewDialog(
                                 color = if (balanceDueMinor > 0L) posColors.danger else posColors.mutedText
                             )
                         }
+                        val payStatusText = CustomerDebtEngine.resolvePaymentStatus(
+                            totalMinor = sale.totalMinor,
+                            paidMinor = sale.paidMinor,
+                            dueAmountMinor = balanceDueMinor,
+                            saleStatus = sale.status
+                        ).replace("_", " ")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (isSwahili) "Hali ya Malipo" else "Payment Status", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Text(
+                                text = payStatusText + if (sale.dueDateIso.isNotBlank() && balanceDueMinor > 0L) " • Due ${sale.dueDateIso.take(10)}" else "",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (balanceDueMinor > 0L) posColors.warning else posColors.success,
+                                modifier = Modifier.testTag("receipt_payment_status")
+                            )
+                        }
                         if (sale.customerName.isNotBlank()) {
                             Text("${if (isSwahili) "Mteja" else "Customer"}: ${sale.customerName}", style = MaterialTheme.typography.bodySmall)
                         }
@@ -1219,6 +1532,31 @@ fun ReceiptPreviewDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (balanceDueMinor > 0L) {
+                        OutlinedButton(
+                            onClick = {
+                                val reminderText = CustomerDebtEngine.renderReminderMessage(
+                                    business = biz,
+                                    customer = Customer(name = sale.customerName, phone = sale.customerPhone),
+                                    amountDueMinor = balanceDueMinor,
+                                    dueDateIso = sale.dueDateIso,
+                                    invoiceRef = sale.receiptNumber,
+                                    isSwahili = isSwahili
+                                )
+                                ReceiptAndExportHelper.shareWhatsAppOrReminder(
+                                    context = context,
+                                    phone = sale.customerPhone,
+                                    subject = "Payment Reminder ${sale.receiptNumber}",
+                                    message = reminderText
+                                )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_send_reminder_button")
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Send balance reminder", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isSwahili) "Tuma Ukumbusho" else "Remind Balance")
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
                             ReceiptAndExportHelper.shareWhatsAppOrReminder(

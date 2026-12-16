@@ -355,9 +355,16 @@ fun PosAppScaffold(
     val inventoryMonitorScheduler = remember(context) {
         space.altavox.nativebridge.services.InventoryMonitorScheduler(context.applicationContext)
     }
+    val debtReminderScheduler = remember(context) {
+        space.altavox.nativebridge.services.DebtReminderScheduler(context.applicationContext)
+    }
     LaunchedEffect(
         state.activeBusiness?.id,
         state.activeBusiness?.name,
+        state.activeBusiness?.currency,
+        state.activeBusiness?.debtReminderLockScreenMasked,
+        state.activeBusiness?.debtReminderQuietStartHour,
+        state.activeBusiness?.debtReminderQuietEndHour,
         prefs.lowStockNotificationsEnabled,
         prefs.lowStockThresholdOverride
     ) {
@@ -380,6 +387,25 @@ fun PosAppScaffold(
         } else {
             withContext(Dispatchers.IO) {
                 runCatching { inventoryMonitorScheduler.cancelMonitor(biz.id) }
+            }
+        }
+        if (canPostNotifications) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    debtReminderScheduler.schedulePeriodicReminders(
+                        businessId = biz.id,
+                        businessName = biz.name,
+                        currency = biz.currency,
+                        notificationsEnabled = true,
+                        lockScreenMasked = biz.debtReminderLockScreenMasked,
+                        quietStartHour = biz.debtReminderQuietStartHour,
+                        quietEndHour = biz.debtReminderQuietEndHour
+                    )
+                }
+            }
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { debtReminderScheduler.cancel(biz.id) }
             }
         }
     }
@@ -474,7 +500,7 @@ fun PosAppScaffold(
             "PAPER_MANAGEMENT", "PAPER", "REAMS", "PAPER_USAGE" -> PosNavDestination.PAPER_MANAGEMENT
             "OPERATIONS_HUB" -> PosNavDestination.OPERATIONS_HUB
             "QHSE_CENTER", "FIELD_SAFETY" -> PosNavDestination.QHSE_CENTER
-            "CRM_SUPPLY" -> PosNavDestination.CRM_SUPPLY
+            "CRM_SUPPLY", "CRM_DEBTS" -> PosNavDestination.CRM_SUPPLY
             "HR_PAYROLL" -> PosNavDestination.HR_PAYROLL
             "FIXED_ASSETS" -> PosNavDestination.FIXED_ASSETS
             "FLEET_PROJECTS" -> PosNavDestination.FLEET_PROJECTS
@@ -506,7 +532,7 @@ fun PosAppScaffold(
         it.syncStatus != "SYNCHRONIZED" && it.syncStatus != "VERIFIED"
     }
     val pendingOutboxCount = engineState.outboxEvents.count { it.status != "ACKED" }
-    val totalPendingSync = pendingSyncCount + pendingOfflineExpenses + pendingOutboxCount
+    val totalPendingSync = pendingSyncCount + pendingOfflineExpenses + pendingOutboxCount + state.pendingOfflineTransferCount
 
     var didInitConnectivityNotice by remember { mutableStateOf(false) }
     LaunchedEffect(hasInternet, state.isOfflineMode) {

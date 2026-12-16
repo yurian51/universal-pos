@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.PosPermission
@@ -94,6 +95,7 @@ fun CrmSupplyScreen(
     var deleteCustomerTarget by remember { mutableStateOf<Customer?>(null) }
     var creditPayTarget by remember { mutableStateOf<Customer?>(null) }
     var statementTarget by remember { mutableStateOf<Customer?>(null) }
+    var ledgerTarget by remember { mutableStateOf<Customer?>(null) }
 
     var showSupplierDialog by remember { mutableStateOf(false) }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
@@ -283,10 +285,14 @@ fun CrmSupplyScreen(
                     }
                 }
             }
+            val debtorCount = remember(state.customers) {
+                state.customers.count { it.outstandingBalanceMinor > 0L || it.isDisputed || it.status == "ON_HOLD" }
+            }
             TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") })
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.suppliers} (${state.suppliers.size})") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("${state.strings.purchases} (${state.purchases.size})") })
+                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") }, modifier = Modifier.testTag("crm_tab_customers"))
+                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.suppliers} (${state.suppliers.size})") }, modifier = Modifier.testTag("crm_tab_suppliers"))
+                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("${state.strings.purchases} (${state.purchases.size})") }, modifier = Modifier.testTag("crm_tab_purchases"))
+                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(if (isSwahili) "Madeni ($debtorCount)" else "Debts ($debtorCount)") }, modifier = Modifier.testTag("crm_tab_debts"))
             }
 
             Row(
@@ -375,7 +381,7 @@ fun CrmSupplyScreen(
                                             color = if (ageing.days61To90Minor + ageing.days90PlusMinor > 0L) posColors.danger else posColors.warning
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         IconButton(onClick = { editingCustomer = cust; showCustomerDialog = true }) {
                                             Icon(Icons.Filled.Edit, contentDescription = "Edit customer")
                                         }
@@ -386,6 +392,12 @@ fun CrmSupplyScreen(
                                             Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
                                             Text(if (isSwahili) "Taarifa" else "Statement")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { ledgerTarget = cust },
+                                            modifier = Modifier.testTag("open_customer_ledger_${cust.id}")
+                                        ) {
+                                            Text(if (isSwahili) "Daftari" else "Ledger")
                                         }
                                         if (cust.outstandingBalanceMinor > 0L) {
                                             Button(onClick = { creditPayTarget = cust }) {
@@ -500,7 +512,7 @@ fun CrmSupplyScreen(
                         }
                     }
                 }
-                else -> {
+                2 -> {
                     val filtered = state.purchases.filter {
                         search.isBlank() || it.poNumber.contains(search, true) || it.supplierName.contains(search, true)
                     }
@@ -603,6 +615,27 @@ fun CrmSupplyScreen(
                         }
                     }
                 }
+                else -> {
+                    CustomerDebtCommandPanel(
+                        business = state.activeBusiness,
+                        customers = state.customers,
+                        sales = state.sales,
+                        partyPayments = suiteState.partyPayments,
+                        promisesToPay = suiteState.promisesToPay,
+                        offlineDebtPayments = suiteState.offlineDebtPayments,
+                        searchQuery = search,
+                        currency = currency,
+                        tz = tz,
+                        isSwahili = isSwahili,
+                        canRecordPayment = state.hasPermission(PosPermission.RECORD_DEBT_PAYMENTS) ||
+                            state.hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                            state.hasPermission(PosPermission.CREATE_SALES),
+                        onCollectPayment = { cust -> creditPayTarget = cust },
+                        onOpenLedger = { cust -> ledgerTarget = cust },
+                        onLogFollowUp = { followUp -> viewModel.suite.logDebtFollowUp(followUp) },
+                        onSyncOfflineQueue = { viewModel.syncOfflineQueueNow() }
+                    )
+                }
             }
         }
     }
@@ -610,10 +643,16 @@ fun CrmSupplyScreen(
     if (showCustomerDialog) {
         CustomerEditorDialog(
             existing = editingCustomer,
+            existingCustomers = state.customers,
             currency = currency,
             isSwahili = isSwahili,
+            canManageCreditLimits = state.hasPermission(PosPermission.MANAGE_CREDIT_LIMITS) ||
+                state.hasPermission(PosPermission.MANAGE_SETTINGS),
             onDismiss = { showCustomerDialog = false },
-            onSave = { viewModel.saveCustomer(it); showCustomerDialog = false }
+            onSave = { cust, forceCreate ->
+                viewModel.saveCustomer(cust, forceCreate = forceCreate)
+                showCustomerDialog = false
+            }
         )
     }
 
@@ -640,7 +679,9 @@ fun CrmSupplyScreen(
             currency = currency,
             bankAccounts = suiteState.bankAccounts,
             isSwahili = isSwahili,
-            openSales = state.sales.filter { it.customerId == cust.id && it.dueAmountMinor > 0L },
+            openSales = state.sales.filter {
+                it.customerId == cust.id && CustomerDebtEngine.saleUnpaidMinor(it) > 0L
+            },
             onDismiss = { creditPayTarget = null },
             onConfirmWithAllocations = { amt, method, bankId, ref, notes, allocations ->
                 viewModel.suite.recordPartyPayment(
@@ -703,6 +744,50 @@ fun CrmSupplyScreen(
             onSaveRate = { viewModel.suite.savePartyItemRate(it) },
             onDeleteRate = { viewModel.suite.deletePartyItemRate(it) },
             onDismiss = { statementTarget = null }
+        )
+    }
+
+    ledgerTarget?.let { targetCust ->
+        val freshCust = state.customers.firstOrNull { it.id == targetCust.id } ?: targetCust
+        CustomerDebtLedgerDialog(
+            business = state.activeBusiness,
+            customer = freshCust,
+            sales = state.sales,
+            partyPayments = suiteState.partyPayments,
+            promisesToPay = suiteState.promisesToPay,
+            debtFollowUps = suiteState.debtFollowUps,
+            debtReminders = suiteState.debtReminders,
+            currency = currency,
+            tz = tz,
+            isSwahili = isSwahili,
+            canRecordPayment = state.hasPermission(PosPermission.RECORD_DEBT_PAYMENTS) ||
+                state.hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                state.hasPermission(PosPermission.CREATE_SALES),
+            canReversePayment = state.hasPermission(PosPermission.REVERSE_PAYMENTS) ||
+                state.hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                state.hasPermission(PosPermission.MANAGE_ACCOUNTING),
+            canManageRecovery = state.hasPermission(PosPermission.MANAGE_DEBT_RECOVERY) ||
+                state.hasPermission(PosPermission.MANAGE_CREDIT_LIMITS) ||
+                state.hasPermission(PosPermission.MANAGE_SETTINGS),
+            canExport = state.hasPermission(PosPermission.EXPORT_DEBT_STATEMENTS) ||
+                state.hasPermission(PosPermission.VIEW_REPORTS) ||
+                state.hasPermission(PosPermission.ACCESS_FINANCIALS),
+            onCollectPayment = { creditPayTarget = freshCust },
+            onReversePayment = { payment, reason -> viewModel.suite.reversePartyPayment(payment, reason) },
+            onSavePromise = { promise -> viewModel.suite.savePromiseToPay(promise) },
+            onSaveReminder = { reminder -> viewModel.suite.saveDebtReminder(reminder) },
+            onUpdateRecovery = { stage, status, disputed, notes ->
+                viewModel.updateCustomerRecoveryState(
+                    customerId = freshCust.id,
+                    recoveryStage = stage,
+                    status = status,
+                    isDisputed = disputed,
+                    notes = notes
+                )
+            },
+            onLogFollowUp = { followUp -> viewModel.suite.logDebtFollowUp(followUp) },
+            onNotify = { viewModel.notify(it) },
+            onDismiss = { ledgerTarget = null }
         )
     }
 
@@ -848,8 +933,17 @@ fun CrmSupplyScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CustomerEditorDialog(existing: Customer?, currency: String, isSwahili: Boolean, onDismiss: () -> Unit, onSave: (Customer) -> Unit) {
+private fun CustomerEditorDialog(
+    existing: Customer?,
+    existingCustomers: List<Customer>,
+    currency: String,
+    isSwahili: Boolean,
+    canManageCreditLimits: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Customer, forceCreate: Boolean) -> Unit
+) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
     var secondaryPhone by remember { mutableStateOf(existing?.secondaryPhone ?: "") }
@@ -857,27 +951,98 @@ private fun CustomerEditorDialog(existing: Customer?, currency: String, isSwahil
     var address by remember { mutableStateOf(existing?.address ?: "") }
     var gstinOrTin by remember { mutableStateOf(existing?.gstinOrTin ?: "") }
     var category by remember { mutableStateOf(existing?.category ?: "Retail") }
+    var customerType by remember { mutableStateOf(existing?.customerType?.ifBlank { "RETAIL" } ?: "RETAIL") }
     var priceTier by remember { mutableStateOf(existing?.priceTier ?: "RETAIL") }
+    var creditEligible by remember { mutableStateOf(existing?.creditEligible ?: true) }
+    var status by remember { mutableStateOf(existing?.status?.ifBlank { "ACTIVE" } ?: "ACTIVE") }
+    var preferredContact by remember { mutableStateOf(existing?.preferredContactMethod?.ifBlank { "WHATSAPP" } ?: "WHATSAPP") }
+    var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var openingBalance by remember { mutableStateOf(existing?.openingBalanceMinor?.takeIf { it != 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
     var creditLimit by remember { mutableStateOf(existing?.creditLimitMinor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
+    var allowSharedPhone by remember { mutableStateOf(false) }
+
+    val phoneMatches = remember(phone, existingCustomers, existing?.id) {
+        CustomerDebtEngine.findPhoneConflicts(phone, existingCustomers, excludeCustomerId = existing?.id)
+    }
+    val (normPhone, displayPhone) = remember(phone) { CustomerDebtEngine.normalizeAndFormatPhone(phone) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (existing == null) "Add Customer" else "Edit Customer") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Customer Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Customer Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("customer_name_input"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone 1") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = secondaryPhone, onValueChange = { secondaryPhone = it }, label = { Text("Phone 2") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it; allowSharedPhone = false },
+                        label = { Text("Phone 1 (+255 / 07...)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("customer_phone_input")
+                    )
+                    OutlinedTextField(
+                        value = secondaryPhone,
+                        onValueChange = { secondaryPhone = it },
+                        label = { Text("Phone 2") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (normPhone.isNotBlank() && displayPhone != phone.trim()) {
+                    Text(
+                        "Normalized TZ: $displayPhone",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                if (phoneMatches.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Shared phone found: ${phoneMatches.joinToString(", ") { it.customer.name }}.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (isSwahili) "Ruhusu namba ya pamoja" else "Allow shared family/business phone",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                androidx.compose.material3.Switch(
+                                    checked = allowSharedPhone,
+                                    onCheckedChange = { allowSharedPhone = it },
+                                    modifier = Modifier.testTag("customer_allow_shared_phone")
+                                )
+                            }
+                        }
+                    }
                 }
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Billing Address") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = gstinOrTin, onValueChange = { gstinOrTin = it }, label = { Text("TIN / VAT Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category (Retail/VIP/Corporate)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Customer Type", style = MaterialTheme.typography.labelSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("RETAIL", "WHOLESALE", "CORPORATE", "VIP", "REGULAR").forEach { t ->
+                        FilterChip(selected = customerType == t, onClick = { customerType = t }, label = { Text(t, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = priceTier == "RETAIL", onClick = { priceTier = "RETAIL" }, label = { Text("Retail Tier") })
                     FilterChip(selected = priceTier == "WHOLESALE", onClick = { priceTier = "WHOLESALE" }, label = { Text("Wholesale Tier") })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (isSwahili) "Anastahili Mkopo" else "Credit Eligible", style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.Switch(
+                        enabled = canManageCreditLimits,
+                        checked = creditEligible,
+                        onCheckedChange = { creditEligible = it },
+                        modifier = Modifier.testTag("customer_credit_eligible_switch")
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -892,12 +1057,30 @@ private fun CustomerEditorDialog(existing: Customer?, currency: String, isSwahil
                     OutlinedTextField(
                         value = creditLimit,
                         onValueChange = { creditLimit = it },
+                        enabled = canManageCreditLimits,
                         label = { Text("Credit Limit ($currency)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("customer_credit_limit_input")
                     )
                 }
+                Text("Account Status & Preferred Contact", style = MaterialTheme.typography.labelSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("ACTIVE", "ON_HOLD", "SUSPENDED").forEach { st ->
+                        FilterChip(selected = status == st, onClick = { status = st }, label = { Text(st, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("WHATSAPP", "SMS", "CALL", "IN_PERSON").forEach { ch ->
+                        FilterChip(selected = preferredContact == ch, onClick = { preferredContact = ch }, label = { Text(ch, style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text(if (isSwahili) "Maelezo ya Mteja" else "Notes") },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text(
                     if (isSwahili) {
                         "Deni la mwanzo ni kiasi ambacho mteja alikua anadaiwa kabla ya kutumia mfumo. Linahesabiwa ndani ya kikomo cha mkopo."
@@ -910,22 +1093,39 @@ private fun CustomerEditorDialog(existing: Customer?, currency: String, isSwahil
             }
         },
         confirmButton = {
-            Button(enabled = name.isNotBlank(), onClick = {
-                val openingMinor = MoneyFormatter.parseInputToMinor(openingBalance, currency)
-                onSave((existing ?: Customer()).copy(
-                    name = name.trim(),
-                    phone = phone.trim(),
-                    secondaryPhone = secondaryPhone.trim(),
-                    email = email.trim(),
-                    address = address.trim(),
-                    gstinOrTin = gstinOrTin.trim(),
-                    category = category.trim().ifBlank { "Retail" },
-                    priceTier = priceTier,
-                    openingBalanceMinor = existing?.openingBalanceMinor ?: openingMinor,
-                    outstandingBalanceMinor = existing?.outstandingBalanceMinor ?: openingMinor,
-                    creditLimitMinor = MoneyFormatter.parseInputToMinor(creditLimit, currency)
-                ))
-            }) { Text("Save") }
+            val blockedByUnconfirmedSharedPhone = phoneMatches.isNotEmpty() && !allowSharedPhone
+            Button(
+                enabled = name.isNotBlank() && !blockedByUnconfirmedSharedPhone,
+                onClick = {
+                    val openingMinor = MoneyFormatter.parseInputToMinor(openingBalance, currency)
+                    val formattedPhone = if (normPhone.isNotBlank()) "+$normPhone" else phone.trim()
+                    val (secNorm, _) = CustomerDebtEngine.normalizeAndFormatPhone(secondaryPhone)
+                    val formattedSec = if (secNorm.isNotBlank()) "+$secNorm" else secondaryPhone.trim()
+                    onSave(
+                        (existing ?: Customer()).copy(
+                            name = name.trim(),
+                            phone = formattedPhone,
+                            normalizedPhone = normPhone,
+                            secondaryPhone = formattedSec,
+                            email = email.trim(),
+                            address = address.trim(),
+                            gstinOrTin = gstinOrTin.trim(),
+                            category = category.trim().ifBlank { "Retail" },
+                            customerType = customerType,
+                            priceTier = priceTier,
+                            creditEligible = creditEligible,
+                            status = status,
+                            preferredContactMethod = preferredContact,
+                            notes = notes.trim(),
+                            openingBalanceMinor = existing?.openingBalanceMinor ?: openingMinor,
+                            outstandingBalanceMinor = existing?.outstandingBalanceMinor ?: openingMinor,
+                            creditLimitMinor = MoneyFormatter.parseInputToMinor(creditLimit, currency)
+                        ),
+                        allowSharedPhone
+                    )
+                },
+                modifier = Modifier.testTag("save_customer_button")
+            ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

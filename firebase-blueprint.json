@@ -77,6 +77,13 @@
         "reminderSmsEnabled": { "type": "boolean" },
         "reminderWhatsappEnabled": { "type": "boolean" },
         "reminderPushEnabled": { "type": "boolean" },
+        "debtReminderLockScreenMasked": { "type": "boolean" },
+        "debtReminderQuietStartHour": { "type": "integer" },
+        "debtReminderQuietEndHour": { "type": "integer" },
+        "debtOverdueGraceDays": { "type": "integer" },
+        "defaultCreditTermsDays": { "type": "integer" },
+        "debtReminderTemplateEn": { "type": "string" },
+        "debtReminderTemplateSw": { "type": "string" },
         "roundOffStepMinor": { "type": "integer" },
         "receiptFooter": { "type": "string" },
         "printerWidthMm": { "type": "integer", "enum": [58, 80] },
@@ -208,6 +215,10 @@
         "manufacturer": { "type": "string" },
         "registrationRef": { "type": "string" },
         "isQuarantined": { "type": "boolean" },
+        "imageUrl": { "type": "string" },
+        "imageStoragePath": { "type": "string" },
+        "imageStatus": { "type": "string" },
+        "imageUpdatedEpochMs": { "type": "integer" },
         "isActive": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -240,6 +251,47 @@
       },
       "required": ["businessId", "ownerId", "memberUids", "productId", "productName", "branchId", "type", "quantityDelta", "previousQty", "newQty", "reason", "referenceId", "performedByUid", "createdAt"]
     },
+    "StockTransferRequest": {
+      "title": "StockTransferRequest",
+      "description": "Multi-branch stock transfer request and dispatch/in-transit/receipt lifecycle record.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "transferNumber": { "type": "string" },
+        "sourceBranchId": { "type": "string" },
+        "sourceBranchName": { "type": "string" },
+        "sourceWarehouseId": { "type": "string" },
+        "targetBranchId": { "type": "string" },
+        "targetBranchName": { "type": "string" },
+        "targetWarehouseId": { "type": "string" },
+        "status": { "type": "string", "enum": ["REQUESTED", "APPROVED", "IN_TRANSIT", "RECEIVED", "REJECTED", "CANCELLED"] },
+        "items": { "type": "array" },
+        "totalRequestedQty": { "type": "integer" },
+        "totalDispatchedQty": { "type": "integer" },
+        "totalReceivedQty": { "type": "integer" },
+        "reason": { "type": "string" },
+        "notes": { "type": "string" },
+        "discrepancyNote": { "type": "string" },
+        "requestedByUid": { "type": "string" },
+        "requestedByName": { "type": "string" },
+        "approvedByUid": { "type": "string" },
+        "approvedByName": { "type": "string" },
+        "dispatchedByUid": { "type": "string" },
+        "dispatchedByName": { "type": "string" },
+        "receivedByUid": { "type": "string" },
+        "receivedByName": { "type": "string" },
+        "cancelledOrRejectedByUid": { "type": "string" },
+        "cancelledOrRejectedByName": { "type": "string" },
+        "requestedEpochMs": { "type": "integer" },
+        "dispatchedEpochMs": { "type": "integer" },
+        "receivedEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "transferNumber", "sourceBranchId", "targetBranchId", "status", "items", "totalRequestedQty", "totalDispatchedQty", "totalReceivedQty", "requestedByUid", "createdAt", "updatedAt"]
+    },
     "Customer": {
       "title": "Customer",
       "description": "CRM customer profile, credit account, and loyalty balance.",
@@ -250,19 +302,30 @@
         "memberUids": { "type": "array" },
         "name": { "type": "string" },
         "phone": { "type": "string" },
+        "normalizedPhone": { "type": "string" },
         "secondaryPhone": { "type": "string" },
         "email": { "type": "string" },
         "address": { "type": "string" },
         "gstinOrTin": { "type": "string" },
         "inviteToken": { "type": "string" },
         "openingBalanceMinor": { "type": "integer" },
-        "openingBalanceType": { "type": "string", "enum": ["TO_RECEIVE", "TO_PAY"] },
+        "openingBalanceType": { "type": "string", "enum": ["RECEIVABLE", "TO_RECEIVE", "TO_PAY"] },
         "category": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["RETAIL", "WHOLESALE", "CORPORATE", "VIP", "REGULAR"] },
         "priceTier": { "type": "string", "enum": ["RETAIL", "WHOLESALE"] },
+        "creditEligible": { "type": "boolean" },
         "creditLimitMinor": { "type": "integer" },
         "outstandingBalanceMinor": { "type": "integer" },
         "loyaltyPoints": { "type": "integer" },
         "totalSpentMinor": { "type": "integer" },
+        "totalPaymentsMinor": { "type": "integer" },
+        "lastPaymentEpochMs": { "type": "integer" },
+        "lastPurchaseEpochMs": { "type": "integer" },
+        "preferredContactMethod": { "type": "string", "enum": ["WHATSAPP", "SMS", "CALL", "IN_PERSON"] },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "ON_HOLD", "SUSPENDED", "DISPUTED"] },
+        "recoveryStage": { "type": "string", "enum": ["ON_TIME", "GENTLE_REMINDER", "FOLLOW_UP_CALL", "PROMISE_MONITORING", "CREDIT_HOLD", "ESCALATED_NOTICE"] },
+        "isDisputed": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -338,6 +401,9 @@
         "taxMinor": { "type": "integer" },
         "totalMinor": { "type": "integer" },
         "paidMinor": { "type": "integer" },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PARTIALLY_PAID", "UNPAID", "OVERPAID", "REFUNDED", "PARTIALLY_REFUNDED", "VOIDED"] },
+        "dueDateIso": { "type": "string" },
+        "reminderAtEpochMs": { "type": "integer" },
         "balanceMinor": { "type": "integer", "deprecated": true, "description": "Backward compatibility; mirrors balanceDueMinor. Older documents may contain changeDueMinor." },
         "balanceDueMinor": { "type": "integer", "description": "New field; missing legacy values are derived as max(totalMinor - paidMinor, 0)." },
         "changeDueMinor": { "type": "integer", "description": "New field; missing legacy values are derived as max(paidMinor - totalMinor, 0)." },
@@ -658,6 +724,82 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessId", "ownerId", "memberUids", "tabType", "title", "isRead", "createdAt", "updatedAt"]
+    },
+    "DebtReminder": {
+      "title": "DebtReminder",
+      "description": "Scheduled or triggered smart customer debt reminder.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "saleId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "channel": { "type": "string", "enum": ["PUSH", "WHATSAPP", "SMS", "CALL"] },
+        "scheduledEpochMs": { "type": "integer" },
+        "dueDateIso": { "type": "string" },
+        "amountDueMinor": { "type": "integer" },
+        "status": { "type": "string", "enum": ["SCHEDULED", "SNOOZED", "SENT", "DISMISSED", "CANCELLED"] },
+        "snoozedUntilEpochMs": { "type": "integer" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "customerId", "customerName", "title", "message", "channel", "scheduledEpochMs", "amountDueMinor", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PromiseToPay": {
+      "title": "PromiseToPay",
+      "description": "Recorded customer promise-to-pay commitment and resolution status.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "saleId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "promisedAmountMinor": { "type": "integer" },
+        "fulfilledAmountMinor": { "type": "integer" },
+        "promisedDateIso": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "KEPT", "PARTIAL", "MISSED", "CANCELLED"] },
+        "note": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "resolvedAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "customerId", "customerName", "promisedAmountMinor", "promisedDateIso", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "DebtFollowUpAction": {
+      "title": "DebtFollowUpAction",
+      "description": "Immutable follow-up, escalation, and communication audit log for customer debt recovery.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "saleId": { "type": "string" },
+        "channel": { "type": "string", "enum": ["CALL", "SMS", "WHATSAPP", "IN_PERSON", "NOTE", "STAGE_CHANGE"] },
+        "outcome": { "type": "string", "enum": ["REMINDER_SENT", "SPOKE_WITH_CUSTOMER", "PROMISE_RECORDED", "NO_ANSWER", "DISPUTED", "ESCALATED"] },
+        "recoveryStage": { "type": "string" },
+        "messagePreview": { "type": "string" },
+        "note": { "type": "string" },
+        "performedByUid": { "type": "string" },
+        "performedByName": { "type": "string" },
+        "actionEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "customerId", "customerName", "channel", "outcome", "performedByUid", "actionEpochMs", "createdAt"]
     }
   },
   "firestore": {
@@ -692,6 +834,10 @@
     "/businesses/{businessId}/stock_movements/{movementId}": {
       "schema": { "$ref": "#/entities/StockMovement" },
       "description": "Immutable inventory movement history"
+    },
+    "/businesses/{businessId}/stock_transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/StockTransferRequest" },
+      "description": "Multi-branch stock transfer requests, in-transit dispatch records, and branch receipts"
     },
     "/businesses/{businessId}/customers/{customerId}": {
       "schema": { "$ref": "#/entities/Customer" },
@@ -772,7 +918,19 @@
       "description": "Sales Documents: Sale Orders, Pro-forma Invoices, Delivery Challans, and Recurring Invoices"
     },
     "/businesses/{businessId}/party_payments/{paymentId}": {
-      "description": "Party Payment-In (customer receipts) and Payment-Out (supplier payouts)"
+      "description": "Party Payment-In (customer receipts) and Payment-Out (supplier payouts) with immutable audit reversals"
+    },
+    "/businesses/{businessId}/debt_reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/DebtReminder" },
+      "description": "Scheduled and triggered smart customer debt reminders"
+    },
+    "/businesses/{businessId}/promises_to_pay/{promiseId}": {
+      "schema": { "$ref": "#/entities/PromiseToPay" },
+      "description": "Customer promise-to-pay tracking records"
+    },
+    "/businesses/{businessId}/debt_follow_ups/{followUpId}": {
+      "schema": { "$ref": "#/entities/DebtFollowUpAction" },
+      "description": "Immutable debt collection follow-up and escalation audit logs"
     },
     "/businesses/{businessId}/purchase_returns/{returnId}": {
       "description": "Purchase Returns and supplier Debit Notes"

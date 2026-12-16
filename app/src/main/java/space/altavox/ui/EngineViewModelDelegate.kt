@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
@@ -159,6 +160,10 @@ class EngineViewModelDelegate(
     private val engineRepo = repository.engineRepo
     private val localEngineState = MutableStateFlow(EngineLocalState())
     private val pendingConversationById = mutableMapOf<String, ConversationChannel>()
+    private val biSnapshotMemo = InputMemo<BiSnapshot>()
+    private val risksMemo = InputMemo<List<RiskAlert>>()
+    private val replenishMemo = InputMemo<Pair<List<ReplenishmentRecommendation>, List<BranchTransferSuggestion>>>()
+    private val healthEvalMemo = InputMemo<BusinessHealthEvaluation>()
 
     private fun <T> safe(default: T, block: () -> Flow<T>): Flow<T> =
         block().catch { emit(default) }
@@ -223,44 +228,63 @@ class EngineViewModelDelegate(
     ) { pos, remote, loc ->
         val currency = pos.activeBusiness?.currency ?: "TZS"
         val profiles = BusinessDnaEngine.activeProfiles(pos.activeBusiness)
-        val biSnapshot = BusinessIntelligenceEngine.computeSnapshot(
-            products = pos.products,
-            sales = pos.sales,
-            expenses = pos.expenses,
-            customers = pos.customers,
-            suppliers = pos.suppliers,
-            branches = pos.branches,
-            currency = currency
-        )
-        val evaluatedRisks = ProfitProtectionEngine.evaluateRisks(
-            business = pos.activeBusiness,
-            sales = pos.sales,
-            refunds = pos.refunds,
-            payments = pos.payments,
-            cashSessions = pos.cashSessions,
-            products = pos.products,
-            stockMovements = pos.stockMovements,
-            purchases = pos.purchases
-        )
-        val (replenish, transfers) = ReplenishmentEngine.generateRecommendations(
-            products = pos.products,
-            sales = pos.sales,
-            purchases = pos.purchases,
-            suppliers = pos.suppliers,
-            branches = pos.branches,
-            refunds = pos.refunds
-        )
-        val healthEval = BusinessHealthEngine.evaluate(
-            business = pos.activeBusiness,
-            snapshot = biSnapshot,
-            products = pos.products,
-            sales = pos.sales,
-            payments = pos.payments,
-            purchases = pos.purchases,
-            cashSessions = pos.cashSessions,
-            journals = pos.journalEntries,
-            offlinePendingCount = pos.offlineQueue.count { it.syncStatus != "SYNCHRONIZED" && it.syncStatus != "VERIFIED" }
-        )
+        val biSnapshot = biSnapshotMemo.get(
+            pos.products, pos.sales, pos.expenses, pos.customers, pos.suppliers, pos.branches, currency
+        ) {
+            BusinessIntelligenceEngine.computeSnapshot(
+                products = pos.products,
+                sales = pos.sales,
+                expenses = pos.expenses,
+                customers = pos.customers,
+                suppliers = pos.suppliers,
+                branches = pos.branches,
+                currency = currency
+            )
+        }
+        val evaluatedRisks = risksMemo.get(
+            pos.activeBusiness, pos.sales, pos.refunds, pos.payments, pos.cashSessions,
+            pos.products, pos.stockMovements, pos.purchases
+        ) {
+            ProfitProtectionEngine.evaluateRisks(
+                business = pos.activeBusiness,
+                sales = pos.sales,
+                refunds = pos.refunds,
+                payments = pos.payments,
+                cashSessions = pos.cashSessions,
+                products = pos.products,
+                stockMovements = pos.stockMovements,
+                purchases = pos.purchases
+            )
+        }
+        val (replenish, transfers) = replenishMemo.get(
+            pos.products, pos.sales, pos.purchases, pos.suppliers, pos.branches, pos.refunds
+        ) {
+            ReplenishmentEngine.generateRecommendations(
+                products = pos.products,
+                sales = pos.sales,
+                purchases = pos.purchases,
+                suppliers = pos.suppliers,
+                branches = pos.branches,
+                refunds = pos.refunds
+            )
+        }
+        val offlinePendingCount = pos.offlineQueue.count { it.syncStatus != "SYNCHRONIZED" && it.syncStatus != "VERIFIED" }
+        val healthEval = healthEvalMemo.get(
+            pos.activeBusiness, biSnapshot, pos.products, pos.sales, pos.payments,
+            pos.purchases, pos.cashSessions, pos.journalEntries, offlinePendingCount
+        ) {
+            BusinessHealthEngine.evaluate(
+                business = pos.activeBusiness,
+                snapshot = biSnapshot,
+                products = pos.products,
+                sales = pos.sales,
+                payments = pos.payments,
+                purchases = pos.purchases,
+                cashSessions = pos.cashSessions,
+                journals = pos.journalEntries,
+                offlinePendingCount = offlinePendingCount
+            )
+        }
 
         val effectiveSimResult = loc.latestSimulationResult
             ?: loc.activeSimulationInput?.let { DigitalTwinEngine.runSimulation(it, biSnapshot) }
@@ -303,7 +327,7 @@ class EngineViewModelDelegate(
             analystRemoteEnvironmentId = loc.analystRemoteEnvironmentId,
             analystActivityLog = loc.analystActivityLog
         )
-    }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
+    }.conflate().flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
     fun reportQhseEvent(draft: QhseEvent) {
         val pos = baseStateFlow.value

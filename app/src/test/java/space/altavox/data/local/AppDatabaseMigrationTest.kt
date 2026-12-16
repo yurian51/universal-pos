@@ -189,6 +189,162 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration19To20PreservesCachedProductsAndCreatesCatalogImageJobs() {
+        withRawDatabase { db ->
+            db.execSQL(
+                "CREATE TABLE cached_products (" +
+                    "id TEXT PRIMARY KEY NOT NULL, " +
+                    "businessId TEXT NOT NULL, " +
+                    "name TEXT NOT NULL, " +
+                    "isActive INTEGER NOT NULL DEFAULT 1)"
+            )
+            db.execSQL("INSERT INTO cached_products (id, businessId, name, isActive) VALUES ('p1', 'biz1', 'A4 Ream', 1)")
+
+            AppDatabase.MIGRATION_19_20.migrate(db)
+            AppDatabase.MIGRATION_19_20.migrate(db)
+
+            val cols = db.query("PRAGMA table_info(cached_products)").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            assertTrue("imageUrl" in cols)
+            assertTrue("imageStoragePath" in cols)
+            assertTrue("imageStatus" in cols)
+            assertTrue("imageUpdatedEpochMs" in cols)
+            assertTrue("localStagedImagePath" in cols)
+
+            val rowPreserved = db.query("SELECT name, imageStatus, imageUpdatedEpochMs FROM cached_products WHERE id='p1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("A4 Ream", c.getString(0))
+                assertEquals("", c.getString(1))
+                assertEquals(0L, c.getLong(2))
+                true
+            }
+            assertTrue(rowPreserved)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue("catalog_image_jobs" in tables)
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue("index_catalog_image_jobs_businessId_status_nextAttemptEpochMs" in indices)
+            assertTrue("index_catalog_image_jobs_businessId_productId_jobType" in indices)
+        }
+    }
+
+    @Test
+    fun migration20To21CreatesCachedStockTransfersTableAndIndex() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_20_21.migrate(db)
+            AppDatabase.MIGRATION_20_21.migrate(db)
+
+            val cols = db.query("PRAGMA table_info(cached_stock_transfers)").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            listOf(
+                "id",
+                "businessId",
+                "ownerId",
+                "transferNumber",
+                "sourceBranchId",
+                "targetBranchId",
+                "status",
+                "itemsJson",
+                "totalRequestedQty",
+                "totalDispatchedQty",
+                "totalReceivedQty",
+                "syncStatus",
+                "updatedEpochMs"
+            ).forEach { expectedCol ->
+                assertTrue("Missing column $expectedCol in cached_stock_transfers", expectedCol in cols)
+            }
+
+            db.execSQL(
+                """
+                INSERT INTO cached_stock_transfers VALUES (
+                    'tr_1','biz1','owner1','TRF-2026-0001-123','br1','Main Branch','',
+                    'br2','West Branch','','REQUESTED','[]',10,0,0,'Restock','','',
+                    'u1','Alice','','','','','','','','',1000,0,0,'QUEUED',1000
+                )
+                """.trimIndent()
+            )
+
+            val duplicatePkRejected = runCatching {
+                db.execSQL(
+                    """
+                    INSERT INTO cached_stock_transfers VALUES (
+                        'tr_1','biz1','owner1','TRF-2026-0002-123','br1','Main Branch','',
+                        'br2','West Branch','','REQUESTED','[]',5,0,0,'Dup','','',
+                        'u1','Alice','','','','','','','','',2000,0,0,'QUEUED',2000
+                    )
+                    """.trimIndent()
+                )
+            }.isFailure
+            assertTrue("Primary key must reject duplicate transfer ID", duplicatePkRejected)
+
+            val indexExists = db.query(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name='index_cached_stock_transfers_businessId_status_requestedEpochMs'"
+            ).use { it.moveToFirst() }
+            assertTrue("Missing index_cached_stock_transfers_businessId_status_requestedEpochMs", indexExists)
+        }
+    }
+
+    @Test
+    fun migration21To22AddsCustomerCreditColumnsAndDebtTables() {
+        withRawDatabase { db ->
+            db.execSQL(
+                "CREATE TABLE cached_customers (" +
+                    "id TEXT PRIMARY KEY NOT NULL, " +
+                    "businessId TEXT NOT NULL, " +
+                    "name TEXT NOT NULL, " +
+                    "phone TEXT NOT NULL)"
+            )
+            db.execSQL("INSERT INTO cached_customers VALUES ('c1', 'biz1', 'John Mwangi', '0712345678')")
+
+            AppDatabase.MIGRATION_21_22.migrate(db)
+            AppDatabase.MIGRATION_21_22.migrate(db)
+
+            val cols = db.query("PRAGMA table_info(cached_customers)").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            listOf(
+                "normalizedPhone", "secondaryPhone", "customerType", "creditEligible",
+                "totalPaymentsMinor", "lastPaymentEpochMs", "lastPurchaseEpochMs",
+                "preferredContactMethod", "status", "recoveryStage"
+            ).forEach { expected ->
+                assertTrue("Missing column $expected in cached_customers", expected in cols)
+            }
+
+            val rowCheck = db.query(
+                "SELECT name, customerType, creditEligible, status, recoveryStage FROM cached_customers WHERE id='c1'"
+            ).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("John Mwangi", c.getString(0))
+                assertEquals("RETAIL", c.getString(1))
+                assertEquals(1, c.getInt(2))
+                assertEquals("ACTIVE", c.getString(3))
+                assertEquals("ON_TIME", c.getString(4))
+                true
+            }
+            assertTrue(rowCheck)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "debt_reminders",
+                "promises_to_pay",
+                "debt_follow_ups",
+                "offline_debt_payment_queue"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+        }
+    }
+
     private fun withRawDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-test-${System.nanoTime()}.db"

@@ -10,9 +10,6 @@ import android.net.NetworkRequest
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,7 +34,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -68,7 +64,7 @@ import space.altavox.ui.auth.AuthViewModel
 import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
-import space.altavox.ui.components.StartupIntroVideoOverlay
+import space.altavox.ui.components.UniversalPosLaunchSplash
 import space.altavox.ui.components.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.theme.UniversalPosTheme
@@ -102,7 +98,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
+        AppCheckCoordinator.configureAppCheckAsync(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -112,36 +108,24 @@ class MainActivity : ComponentActivity() {
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = prefs.darkTheme ?: systemDark
-            var showStartupIntro by rememberSaveable { mutableStateOf(true) }
 
             UniversalPosTheme(darkTheme = isDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        AppNavigation(
-                            isDarkTheme = isDarkTheme,
-                            prefs = prefs,
-                            prefsStore = prefsStore,
-                            onWarmWorkspaceServices = {
-                                lazyPosRepository.get()
-                                lazyFirestoreExportService.get()
-                            },
-                            onToggleDarkTheme = {
-                                scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
-                            }
-                        )
-                        AnimatedVisibility(
-                            visible = showStartupIntro,
-                            exit = fadeOut(animationSpec = tween(durationMillis = 380))
-                        ) {
-                            StartupIntroVideoOverlay(
-                                isSwahili = prefs.preferredLanguage == "sw",
-                                onFinished = { showStartupIntro = false }
-                            )
+                    AppNavigation(
+                        isDarkTheme = isDarkTheme,
+                        prefs = prefs,
+                        prefsStore = prefsStore,
+                        onWarmWorkspaceServices = {
+                            lazyPosRepository.get()
+                            lazyFirestoreExportService.get()
+                        },
+                        onToggleDarkTheme = {
+                            scope.launch { prefsStore.setDarkTheme(!isDarkTheme) }
                         }
-                    }
+                    )
                 }
             }
         }
@@ -150,7 +134,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
+        AppCheckCoordinator.configureAppCheckAsync(this, intent)
     }
 }
 
@@ -188,7 +172,7 @@ fun AppNavigation(
     }
     when (firebaseReady) {
         null -> {
-            SessionCheckPlaceholder()
+            SessionCheckPlaceholder(isSwahili = prefs.preferredLanguage == "sw")
             return
         }
         false -> {
@@ -202,7 +186,7 @@ fun AppNavigation(
 
     val signedInUser = authState.currentUser
     if (authState.status is AuthUiStatus.CheckingSession) {
-        SessionCheckPlaceholder()
+        SessionCheckPlaceholder(isSwahili = prefs.preferredLanguage == "sw")
     } else if (signedInUser == null) {
         AuthScreen(authViewModel = authViewModel)
     } else {
@@ -213,9 +197,6 @@ fun AppNavigation(
             var workspaceWarm by remember(signedInUser.uid) { mutableStateOf(false) }
             LaunchedEffect(signedInUser.uid) {
                 if (!workspaceWarm) {
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    kotlinx.coroutines.withTimeoutOrNull(4_000L) { AppCheckCoordinator.awaitAppCheckReady() }
                     withContext(Dispatchers.IO) {
                         val appCtx = context.applicationContext
                         runCatching { AppDatabase.getInstance(appCtx) }
@@ -299,47 +280,11 @@ fun AppNavigation(
 }
 
 @Composable
-private fun SessionCheckPlaceholder() {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .testTag("session_check_placeholder"),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 32.dp)
-                .testTag("launch_loading_content"),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = AppBrand.APP_NAME,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = colors.primary
-            )
-            Text(
-                text = "Preparing your secure session",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "Checking app configuration and restoring your sign-in state.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant
-            )
-            androidx.compose.material3.LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .testTag("launch_loading_indicator")
-            )
-        }
-    }
+private fun SessionCheckPlaceholder(isSwahili: Boolean = false) {
+    UniversalPosLaunchSplash(
+        isSwahili = isSwahili,
+        modifier = Modifier.testTag("session_check_placeholder")
+    )
 }
 
 @Composable

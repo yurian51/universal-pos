@@ -2,9 +2,13 @@ package space.altavox.di
 
 import android.content.Context
 import space.altavox.data.local.AppDatabase
+import space.altavox.data.local.CatalogImageJobDao
 import space.altavox.data.local.CustomerCacheDao
+import space.altavox.data.local.DebtFollowUpDao
+import space.altavox.data.local.DebtReminderDao
 import space.altavox.data.local.EventDao
 import space.altavox.data.local.LocalProductRepository
+import space.altavox.data.local.OfflineDebtPaymentQueueDao
 import space.altavox.data.local.OfflineExpenseQueueDao
 import space.altavox.data.local.OfflineSaleQueueDao
 import space.altavox.data.local.OutboxEventDao
@@ -14,8 +18,10 @@ import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.local.ProductCacheDao
 import space.altavox.data.local.ProductDao
 import space.altavox.data.local.ProductRepository
+import space.altavox.data.local.PromiseToPayDao
 import space.altavox.data.local.SimulationScenarioDao
 import space.altavox.data.local.ServiceOrderDao
+import space.altavox.data.local.StockTransferCacheDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -68,6 +74,27 @@ object DatabaseModule {
     @Provides
     fun provideProcessedPaymentCallbackDao(database: AppDatabase): ProcessedPaymentCallbackDao =
         database.processedPaymentCallbackDao()
+
+    @Provides
+    fun provideCatalogImageJobDao(database: AppDatabase): CatalogImageJobDao =
+        database.catalogImageJobDao()
+
+    @Provides
+    fun provideStockTransferCacheDao(database: AppDatabase): StockTransferCacheDao =
+        database.stockTransferCacheDao()
+
+    @Provides
+    fun provideDebtReminderDao(database: AppDatabase): DebtReminderDao = database.debtReminderDao()
+
+    @Provides
+    fun providePromiseToPayDao(database: AppDatabase): PromiseToPayDao = database.promiseToPayDao()
+
+    @Provides
+    fun provideDebtFollowUpDao(database: AppDatabase): DebtFollowUpDao = database.debtFollowUpDao()
+
+    @Provides
+    fun provideOfflineDebtPaymentQueueDao(database: AppDatabase): OfflineDebtPaymentQueueDao =
+        database.offlineDebtPaymentQueueDao()
 
     @Provides
     fun providePaperDao(database: AppDatabase): PaperDao = database.paperDao()

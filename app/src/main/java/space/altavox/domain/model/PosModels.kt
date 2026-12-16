@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
@@ -125,6 +126,13 @@ data class Business(
     val reminderSmsEnabled: Boolean = false,
     val reminderWhatsappEnabled: Boolean = true,
     val reminderPushEnabled: Boolean = true,
+    val debtReminderLockScreenMasked: Boolean = true,
+    val debtReminderQuietStartHour: Int = 21,
+    val debtReminderQuietEndHour: Int = 7,
+    val debtOverdueGraceDays: Long = 0L,
+    val defaultCreditTermsDays: Long = 14L,
+    val debtReminderTemplateEn: String = "Hello {customerName}, friendly reminder from {businessName}: balance of {amount} for {invoiceRef} is due on {dueDate}. Thank you!",
+    val debtReminderTemplateSw: String = "Habari {customerName}, ukumbusho kutoka {businessName}: salio la {amount} kwa {invoiceRef} linatakiwa tarehe {dueDate}. Asante!",
     val roundOffStepMinor: Long = 0L,
     val receiptHeaderNote: String = "",
     val receiptFooter: String = "Thank you for your business! Karibu tena.",
@@ -308,6 +316,12 @@ data class Product(
     val isQuarantined: Boolean = false,
     /** Public or Firebase Storage download URL used for product/service catalog artwork. */
     val imageUrl: String = "",
+    /** Canonical Firebase Storage relative object path (without leading slash). */
+    val imageStoragePath: String = "",
+    /** Sync state label (NONE, SYNCED, PENDING_UPLOAD, FAILED, MISSING_REMOTE). */
+    val imageStatus: String = "",
+    /** Epoch ms of last confirmed catalog image update (used for Coil cache busting). */
+    val imageUpdatedEpochMs: Long = 0L,
     val isActive: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -396,6 +410,7 @@ data class Customer(
     val memberUids: List<String> = emptyList(),
     val name: String = "",
     val phone: String = "",
+    val normalizedPhone: String = "",
     val secondaryPhone: String = "",
     val email: String = "",
     val address: String = "",
@@ -404,11 +419,21 @@ data class Customer(
     val openingBalanceMinor: Long = 0L,
     val openingBalanceType: String = "RECEIVABLE",
     val category: String = "Retail",
+    val customerType: String = "RETAIL", // RETAIL, WHOLESALE, CORPORATE, VIP, REGULAR
     val priceTier: String = "RETAIL",
+    val creditEligible: Boolean = true,
     val creditLimitMinor: Long = 0L,
     val outstandingBalanceMinor: Long = 0L,
     val loyaltyPoints: Long = 0L,
     val totalSpentMinor: Long = 0L,
+    val totalPaymentsMinor: Long = 0L,
+    val lastPaymentEpochMs: Long = 0L,
+    val lastPurchaseEpochMs: Long = 0L,
+    val preferredContactMethod: String = "WHATSAPP", // WHATSAPP, SMS, CALL, IN_PERSON
+    val notes: String = "",
+    val status: String = "ACTIVE", // ACTIVE, ON_HOLD, SUSPENDED, DISPUTED
+    val recoveryStage: String = "ON_TIME", // ON_TIME, GENTLE_REMINDER, FOLLOW_UP_CALL, PROMISE_MONITORING, CREDIT_HOLD, ESCALATED_NOTICE
+    @get:PropertyName("isDisputed") @PropertyName("isDisputed") val isDisputed: Boolean = false,
     val visitCount: Long = 0L,
     val visitCountInitialized: Boolean = false,
     val source: String = "CRM",
@@ -519,7 +544,9 @@ data class Sale(
     val customerPhone: String = "",
     val repeatVisitCouponCode: String = "",
     val status: String = "COMPLETED",
+    val paymentStatus: String = "PAID", // PAID, PARTIALLY_PAID, UNPAID, REFUNDED, CANCELLED
     val dueDateIso: String = "",
+    val reminderAtEpochMs: Long = 0L,
     val transactionTimeLabel: String = "",
     val taxEnabled: Boolean = true,
     val subtotalMinor: Long = 0L,

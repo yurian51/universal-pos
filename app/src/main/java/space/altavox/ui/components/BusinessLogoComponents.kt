@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,65 +47,28 @@ object BusinessLogoUtils {
     const val MAX_SIGNATURE_BASE64_LENGTH = 260_000
 
     /**
-     * Reads a picked gallery/photo URI (via Android Photo Picker - zero storage permissions),
-     * scales cleanly within [MAX_LOGO_DIMENSION_PX] x [MAX_LOGO_DIMENSION_PX], and encodes up to
-     * ~960 KB Base64 (safe within Firestore's 1 MiB document ceiling) for sharp circular display.
+     * Reads a picked gallery/photo URI (via Android Photo Picker - zero storage permissions)
+     * in a single stream pass, applies EXIF orientation, scales cleanly within
+     * [MAX_LOGO_DIMENSION_PX] x [MAX_LOGO_DIMENSION_PX], and encodes up to ~960 KB Base64.
      */
     fun processPickedLogoBase64(context: Context, uri: Uri): Result<String> = runCatching {
-        val resolver = context.contentResolver
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsStream = resolver.openInputStream(uri) ?: error("Unable to read selected image")
-        boundsStream.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        }
-
-        val rawW = boundsOpts.outWidth
-        val rawH = boundsOpts.outHeight
-
-        val decoded: Bitmap = if (rawW > 0 && rawH > 0) {
-            var sampleSize = 1
-            while ((rawW / sampleSize) > MAX_LOGO_DIMENSION_PX * 2 || (rawH / sampleSize) > MAX_LOGO_DIMENSION_PX * 2) {
-                sampleSize *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val decodeStream = resolver.openInputStream(uri) ?: error("Unable to read selected image")
-            decodeStream.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: decodeWithImageDecoderFallback(resolver, uri)
-                ?: error("Failed to decode selected image")
-        } else {
-            decodeWithImageDecoderFallback(resolver, uri)
-                ?: error("Selected file is not a valid image")
-        }
-
+        val tempDir = java.io.File(context.applicationContext.cacheDir, "logo_tmp").apply { mkdirs() }
+        val tempFile = java.io.File(tempDir, "logo_${java.util.UUID.randomUUID()}.tmp")
+        var decoded: Bitmap? = null
+        var upright: Bitmap? = null
         try {
-            encodeScaledBitmap(decoded)
+            space.altavox.data.catalog.CatalogImageProcessor.copyUriToTempFile(context.applicationContext, uri, tempFile)
+            space.altavox.data.catalog.CatalogImageProcessor.inspectImageBytes(tempFile)
+            val exif = space.altavox.data.catalog.CatalogImageProcessor.readExifOrientation(tempFile)
+            decoded = space.altavox.data.catalog.CatalogImageProcessor.decodeSampledBitmap(tempFile, MAX_LOGO_DIMENSION_PX)
+                ?: error("Failed to decode selected image")
+            upright = space.altavox.data.catalog.CatalogImageProcessor.applyExifOrientation(decoded, exif)
+            encodeScaledBitmap(upright)
         } finally {
-            decoded.recycle()
+            tempFile.delete()
+            if (upright != null && upright !== decoded && !upright.isRecycled) upright.recycle()
+            if (decoded != null && !decoded.isRecycled) decoded.recycle()
         }
-    }
-
-    private fun decodeWithImageDecoderFallback(
-        resolver: android.content.ContentResolver,
-        uri: Uri
-    ): Bitmap? {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return null
-        return runCatching {
-            val source = android.graphics.ImageDecoder.createSource(resolver, uri)
-            android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-                val w = info.size.width.coerceAtLeast(1)
-                val h = info.size.height.coerceAtLeast(1)
-                val longest = max(w, h)
-                if (longest > MAX_LOGO_DIMENSION_PX * 2) {
-                    val ratio = (MAX_LOGO_DIMENSION_PX * 2).toFloat() / longest.toFloat()
-                    decoder.setTargetSize(
-                        (w * ratio).roundToInt().coerceAtLeast(1),
-                        (h * ratio).roundToInt().coerceAtLeast(1)
-                    )
-                }
-            }
-        }.getOrNull()
     }
 
     internal fun encodeScaledBitmap(source: Bitmap): String {
@@ -155,46 +119,43 @@ object BusinessLogoUtils {
         error("Logo image is too large to fit within the 1 MB storage limit")
     }
 
+    private val logoBitmapCache = object : LruCache<String, ImageBitmap>(12) {}
+
+    fun cachedImageBitmap(logoBase64: String): ImageBitmap? {
+        if (logoBase64.isBlank()) return null
+        return logoBitmapCache.get(stableContentHash64Hex(logoBase64))
+    }
+
     fun decodeImageBitmap(logoBase64: String): ImageBitmap? {
         if (logoBase64.isBlank()) return null
+        val cacheKey = stableContentHash64Hex(logoBase64)
+        logoBitmapCache.get(cacheKey)?.let { return it }
         return runCatching {
             val bytes = Base64.decode(logoBase64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()?.also { decoded ->
+                logoBitmapCache.put(cacheKey, decoded)
+            }
         }.getOrNull()
     }
 
     fun processPickedSignatureBase64(context: Context, uri: Uri): Result<String> = runCatching {
-        val resolver = context.contentResolver
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsStream = resolver.openInputStream(uri) ?: error("Unable to read selected signature image")
-        boundsStream.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        }
-
-        val rawW = boundsOpts.outWidth
-        val rawH = boundsOpts.outHeight
-        val maxDecodeSide = max(MAX_SIGNATURE_WIDTH_PX, MAX_SIGNATURE_HEIGHT_PX) * 2
-
-        val decoded: Bitmap = if (rawW > 0 && rawH > 0) {
-            var sampleSize = 1
-            while ((rawW / sampleSize) > maxDecodeSide || (rawH / sampleSize) > maxDecodeSide) {
-                sampleSize *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val decodeStream = resolver.openInputStream(uri) ?: error("Unable to read selected signature image")
-            decodeStream.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: decodeWithImageDecoderFallback(resolver, uri)
-                ?: error("Failed to decode selected signature image")
-        } else {
-            decodeWithImageDecoderFallback(resolver, uri)
-                ?: error("Selected file is not a valid image")
-        }
-
+        val tempDir = java.io.File(context.applicationContext.cacheDir, "sig_tmp").apply { mkdirs() }
+        val tempFile = java.io.File(tempDir, "sig_${java.util.UUID.randomUUID()}.tmp")
+        var decoded: Bitmap? = null
+        var upright: Bitmap? = null
         try {
-            encodeSignatureBitmap(decoded)
+            space.altavox.data.catalog.CatalogImageProcessor.copyUriToTempFile(context.applicationContext, uri, tempFile)
+            space.altavox.data.catalog.CatalogImageProcessor.inspectImageBytes(tempFile)
+            val exif = space.altavox.data.catalog.CatalogImageProcessor.readExifOrientation(tempFile)
+            val maxDecodeSide = max(MAX_SIGNATURE_WIDTH_PX, MAX_SIGNATURE_HEIGHT_PX)
+            decoded = space.altavox.data.catalog.CatalogImageProcessor.decodeSampledBitmap(tempFile, maxDecodeSide)
+                ?: error("Failed to decode selected signature image")
+            upright = space.altavox.data.catalog.CatalogImageProcessor.applyExifOrientation(decoded, exif)
+            encodeSignatureBitmap(upright)
         } finally {
-            decoded.recycle()
+            tempFile.delete()
+            if (upright != null && upright !== decoded && !upright.isRecycled) upright.recycle()
+            if (decoded != null && !decoded.isRecycled) decoded.recycle()
         }
     }
 
@@ -382,14 +343,15 @@ fun BusinessLogoBadge(
     modifier: Modifier = Modifier,
     logoUrl: String = ""
 ) {
+    val initialCachedLogo = remember(logoBase64) { BusinessLogoUtils.cachedImageBitmap(logoBase64) }
     val imageBitmap by androidx.compose.runtime.produceState<ImageBitmap?>(
-        initialValue = null,
+        initialValue = initialCachedLogo,
         logoBase64
     ) {
         value = if (logoBase64.isBlank()) {
             null
         } else {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            BusinessLogoUtils.cachedImageBitmap(logoBase64) ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 BusinessLogoUtils.decodeImageBitmap(logoBase64)
             }
         }

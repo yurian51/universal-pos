@@ -2,6 +2,7 @@ package space.altavox.domain.engines
 
 import com.google.firebase.Timestamp
 import space.altavox.domain.finance.PaymentMethod
+import space.altavox.domain.model.BiSnapshot
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.CashSession

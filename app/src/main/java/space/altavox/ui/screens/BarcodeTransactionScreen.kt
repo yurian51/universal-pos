@@ -271,6 +271,25 @@ fun BarcodeTransactionScreen(
                 )
                 showCheckoutDialog = false
                 lastAddedBanner = null
+            },
+            defaultDueDateIso = state.selectedDueDateIso,
+            defaultCreditTermsDays = (state.activeBusiness?.defaultCreditTermsDays ?: 14L).toInt(),
+            onDueDateChanged = viewModel::setDueDateIso,
+            onConfirmSaleWithCreditMeta = { payments, note, rxRef, tableName, customerName, customerPhone, consent, reminderEpochMs, allowSharedPhone, openReceipt ->
+                viewModel.submitSale(
+                    payments = payments,
+                    notes = note,
+                    prescriptionRef = rxRef,
+                    tableName = tableName,
+                    openReceipt = openReceipt,
+                    walkInCustomerName = customerName,
+                    walkInCustomerPhone = customerPhone,
+                    marketingConsent = consent,
+                    reminderAtEpochMs = reminderEpochMs,
+                    allowSeparateProfileOnSharedPhone = allowSharedPhone
+                )
+                showCheckoutDialog = false
+                lastAddedBanner = null
             }
         )
     }

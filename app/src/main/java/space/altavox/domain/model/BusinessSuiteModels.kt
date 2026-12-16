@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
@@ -59,8 +60,87 @@ data class PartyPayment(
     val invoiceAllocations: List<Map<String, Any>> = emptyList(),
     val amountMinor: Long = 0L,
     val notes: String = "",
+    val idempotencyKey: String = "",
+    val status: String = "CONFIRMED", // CONFIRMED, REVERSED
+    @get:PropertyName("isReversalEntry") @PropertyName("isReversalEntry") val isReversalEntry: Boolean = false,
+    val reversalDocId: String = "",
+    val reversedByUid: String = "",
+    val reversedByName: String = "",
+    val reversedAtEpochMs: Long = 0L,
+    val reversalReason: String = "",
     val recordedByUid: String = "",
     val recordedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DebtReminder(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val customerId: String = "",
+    val customerName: String = "",
+    val customerPhone: String = "",
+    val saleId: String = "",
+    val receiptNumber: String = "",
+    val title: String = "",
+    val message: String = "",
+    val channel: String = "PUSH", // PUSH, WHATSAPP, SMS, CALL
+    val scheduledEpochMs: Long = 0L,
+    val dueDateIso: String = "",
+    val amountDueMinor: Long = 0L,
+    val status: String = "SCHEDULED", // SCHEDULED, SNOOZED, SENT, DISMISSED, CANCELLED
+    val snoozedUntilEpochMs: Long = 0L,
+    val createdByUid: String = "",
+    val createdByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PromiseToPay(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val customerId: String = "",
+    val customerName: String = "",
+    val saleId: String = "",
+    val receiptNumber: String = "",
+    val promisedAmountMinor: Long = 0L,
+    val fulfilledAmountMinor: Long = 0L,
+    val promisedDateIso: String = "",
+    val status: String = "OPEN", // OPEN, KEPT, PARTIAL, MISSED, CANCELLED
+    val note: String = "",
+    val createdByUid: String = "",
+    val createdByName: String = "",
+    val resolvedAtEpochMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DebtFollowUpAction(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val customerId: String = "",
+    val customerName: String = "",
+    val saleId: String = "",
+    val channel: String = "WHATSAPP", // CALL, SMS, WHATSAPP, IN_PERSON, NOTE, STAGE_CHANGE
+    val outcome: String = "REMINDER_SENT", // REMINDER_SENT, SPOKE_WITH_CUSTOMER, PROMISE_RECORDED, NO_ANSWER, DISPUTED, ESCALATED
+    val recoveryStage: String = "",
+    val messagePreview: String = "",
+    val note: String = "",
+    val performedByUid: String = "",
+    val performedByName: String = "",
+    val actionEpochMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

@@ -36,6 +36,12 @@ android {
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
+    create("debugConfig") {
+      storeFile = file("${rootDir}/debug.keystore")
+      storePassword = System.getenv("DEBUG_STORE_PASSWORD") ?: "android"
+      keyAlias = "androiddebugkey"
+      keyPassword = System.getenv("DEBUG_KEY_PASSWORD") ?: "android"
+    }
   }
 
   buildTypes {
@@ -48,9 +54,13 @@ android {
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
-    // Use Android Gradle Plugin's generated local debug signing config.
-    // Never commit debug keystore passwords or signing credentials.
-    debug { }
+    debug {
+      if (file("${rootDir}/debug.keystore").exists()) {
+        // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+        // AI Studio.
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11

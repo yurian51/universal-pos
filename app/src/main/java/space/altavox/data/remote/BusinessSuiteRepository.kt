@@ -1,12 +1,22 @@
 package space.altavox.data.remote
 
+import androidx.room.withTransaction
+import space.altavox.data.local.DebtFollowUpEntity
+import space.altavox.data.local.DebtReminderEntity
+import space.altavox.data.local.OfflineDebtPaymentQueueEntity
+import space.altavox.data.local.OfflineSyncStates
+import space.altavox.data.local.PosDatabase
+import space.altavox.data.local.PromiseToPayEntity
 import space.altavox.domain.finance.AccountingEngine
+import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.LoanEmiEngine
 import space.altavox.domain.model.AppNotificationRecord
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.BankTransaction
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.BusinessVaultGoal
+import space.altavox.domain.model.DebtFollowUpAction
+import space.altavox.domain.model.DebtReminder
 import space.altavox.domain.model.GrnReceiveLineInput
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.InventoryStocktakeLine
@@ -16,9 +26,11 @@ import space.altavox.domain.model.OtherIncome
 import space.altavox.domain.model.PartyItemRate
 import space.altavox.domain.model.PartyPayment
 import space.altavox.domain.model.PartyTransfer
+import space.altavox.domain.model.PromiseToPay
 import space.altavox.domain.model.PurchaseLineInput
 import space.altavox.domain.model.PurchaseOrder
 import space.altavox.domain.model.PurchaseReturn
+import space.altavox.domain.model.Sale
 import space.altavox.domain.model.SaleDocument
 import space.altavox.domain.model.StockCountLineInput
 import space.altavox.domain.model.StoreOrder
@@ -38,6 +50,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
@@ -51,6 +65,7 @@ import java.util.UUID
 class BusinessSuiteRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth,
+    private val localDb: PosDatabase? = null,
     private val onAdminRulesFallback: () -> Unit = {}
 ) {
     private fun requireUid(): String =
@@ -255,6 +270,104 @@ class BusinessSuiteRepository(
                 }
         }
     }
+
+    fun observeDebtReminders(businessId: String): Flow<List<DebtReminder>> {
+        return safeFlow("businesses/$businessId/debt_reminders") { uid ->
+            db.collection("businesses").document(businessId).collection("debt_reminders")
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) { snap ->
+                    val list = snap.toObjects(DebtReminder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    runCatching {
+                        localDb?.debtReminderDao()?.upsertAll(
+                            list.map { r ->
+                                DebtReminderEntity(
+                                    id = r.id,
+                                    businessId = r.businessId,
+                                    customerId = r.customerId,
+                                    customerName = r.customerName,
+                                    customerPhone = r.customerPhone,
+                                    saleId = r.saleId,
+                                    receiptNumber = r.receiptNumber,
+                                    title = r.title,
+                                    message = r.message,
+                                    channel = r.channel,
+                                    scheduledEpochMs = r.scheduledEpochMs,
+                                    dueDateIso = r.dueDateIso,
+                                    amountDueMinor = r.amountDueMinor,
+                                    status = r.status,
+                                    snoozedUntilEpochMs = r.snoozedUntilEpochMs,
+                                    updatedEpochMs = r.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                                )
+                            }
+                        )
+                    }
+                    list
+                }
+        }
+    }
+
+    fun observePromisesToPay(businessId: String): Flow<List<PromiseToPay>> {
+        return safeFlow("businesses/$businessId/promises_to_pay") { uid ->
+            db.collection("businesses").document(businessId).collection("promises_to_pay")
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) { snap ->
+                    val list = snap.toObjects(PromiseToPay::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    runCatching {
+                        localDb?.promiseToPayDao()?.upsertAll(
+                            list.map { p ->
+                                PromiseToPayEntity(
+                                    id = p.id,
+                                    businessId = p.businessId,
+                                    customerId = p.customerId,
+                                    customerName = p.customerName,
+                                    saleId = p.saleId,
+                                    receiptNumber = p.receiptNumber,
+                                    promisedAmountMinor = p.promisedAmountMinor,
+                                    fulfilledAmountMinor = p.fulfilledAmountMinor,
+                                    promisedDateIso = p.promisedDateIso,
+                                    status = p.status,
+                                    note = p.note,
+                                    updatedEpochMs = p.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                                )
+                            }
+                        )
+                    }
+                    list
+                }
+        }
+    }
+
+    fun observeDebtFollowUps(businessId: String): Flow<List<DebtFollowUpAction>> {
+        return safeFlow("businesses/$businessId/debt_follow_ups") { uid ->
+            db.collection("businesses").document(businessId).collection("debt_follow_ups")
+                .resilientAdminSnapshotsFlow(uid, platformAdminAllowed, onPermissionFallback = onAdminRulesFallback) { snap ->
+                    val list = snap.toObjects(DebtFollowUpAction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    runCatching {
+                        localDb?.debtFollowUpDao()?.upsertAll(
+                            list.map { f ->
+                                DebtFollowUpEntity(
+                                    id = f.id,
+                                    businessId = f.businessId,
+                                    customerId = f.customerId,
+                                    customerName = f.customerName,
+                                    saleId = f.saleId,
+                                    channel = f.channel,
+                                    outcome = f.outcome,
+                                    recoveryStage = f.recoveryStage,
+                                    messagePreview = f.messagePreview,
+                                    note = f.note,
+                                    performedByUid = f.performedByUid,
+                                    performedByName = f.performedByName,
+                                    actionEpochMs = f.actionEpochMs
+                                )
+                            }
+                        )
+                    }
+                    list
+                }
+        }
+    }
+
+    fun observeOfflineDebtPayments(businessId: String): Flow<List<OfflineDebtPaymentQueueEntity>> =
+        localDb?.offlineDebtPaymentQueueDao()?.observePending(businessId) ?: flow { emit(emptyList()) }
 
     // -------------------------------------------------------------------------
     // Sales Documents (Sale Orders, Pro-forma, Delivery Challans, Recurring)
@@ -938,8 +1051,27 @@ class BusinessSuiteRepository(
         activeCashSessionId: String?,
         actorName: String,
         actorRole: String,
-        invoiceAllocations: List<Map<String, Any>> = emptyList()
+        invoiceAllocations: List<Map<String, Any>> = emptyList(),
+        idempotencyKey: String = "",
+        isOfflineMode: Boolean = false
     ): Result<String> {
+        val cleanIdem = idempotencyKey.trim().ifBlank { "ppidem_${UUID.randomUUID().toString().replace("-", "").take(16)}" }
+        if (isOfflineMode && direction == "IN" && partyType == "CUSTOMER") {
+            return queueOfflineDebtPayment(
+                business = business,
+                branchId = branchId,
+                partyId = partyId,
+                partyName = partyName,
+                amountMinor = amountMinor,
+                method = method,
+                bankAccountId = bankAccountId,
+                referenceNo = referenceNo,
+                notes = notes,
+                invoiceAllocations = invoiceAllocations,
+                idempotencyKey = cleanIdem,
+                actorName = actorName
+            )
+        }
         return try {
             val uid = requireUserId()
             require(amountMinor > 0L) { "Payment amount must be greater than zero." }
@@ -959,6 +1091,41 @@ class BusinessSuiteRepository(
                 bizRef.collection("purchases").document(it)
             }
 
+            // Compute normalized or FIFO invoice allocations before entering transaction
+            val parsedExplicitAllocs = invoiceAllocations.mapNotNull { alloc ->
+                val sid = ((alloc["docId"] ?: alloc["invoiceId"] ?: alloc["saleId"]) as? String)?.trim()
+                val amt = (alloc["allocatedMinor"] as? Number)?.toLong()
+                    ?: (alloc["amountMinor"] as? Number)?.toLong()
+                    ?: 0L
+                val rec = (alloc["receiptNumber"] as? String).orEmpty()
+                if (!sid.isNullOrBlank() && amt > 0L) Triple(sid, rec, amt) else null
+            }
+
+            val resolvedAllocations: List<Map<String, Any>> = if (direction == "IN" && partyType == "CUSTOMER" && parsedExplicitAllocs.isEmpty()) {
+                val openSales = runCatching {
+                    bizRef.collection("sales")
+                        .whereArrayContains("memberUids", uid)
+                        .whereEqualTo("customerId", partyId)
+                        .get().await()
+                        .toObjects(Sale::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }.getOrDefault(emptyList())
+                CustomerDebtEngine.planFifoAllocation(amountMinor, openSales).map { item ->
+                    mapOf(
+                        "docId" to item.saleId,
+                        "receiptNumber" to item.receiptNumber,
+                        "allocatedMinor" to item.allocatedMinor
+                    )
+                }
+            } else {
+                parsedExplicitAllocs.map { (sid, rec, amt) ->
+                    mapOf(
+                        "docId" to sid,
+                        "receiptNumber" to rec,
+                        "allocatedMinor" to amt
+                    )
+                }
+            }
+
             db.runTransaction { tx ->
                 val partySnap = tx.get(partyRef)
                 val bankSnap = bankRef?.let { tx.get(it) }
@@ -966,7 +1133,7 @@ class BusinessSuiteRepository(
                 val poSnap = poRef?.let { tx.get(it) }
 
                 val saleAllocSnaps = if (direction == "IN") {
-                    invoiceAllocations.mapNotNull { alloc ->
+                    resolvedAllocations.mapNotNull { alloc ->
                         val sid = alloc["docId"] as? String
                         val amt = (alloc["allocatedMinor"] as? Number)?.toLong() ?: 0L
                         if (!sid.isNullOrBlank() && amt > 0L) {
@@ -979,28 +1146,46 @@ class BusinessSuiteRepository(
                 if (partySnap.exists()) {
                     val curBal = partySnap.getLong("outstandingBalanceMinor") ?: 0L
                     val nextBal = (curBal - amountMinor).coerceAtLeast(0L)
-                    tx.update(
-                        partyRef,
-                        mapOf(
-                            "outstandingBalanceMinor" to nextBal,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                    val partyUpdates = mutableMapOf<String, Any>(
+                        "outstandingBalanceMinor" to nextBal,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (direction == "IN" && partyType == "CUSTOMER") {
+                        val curPayments = partySnap.getLong("totalPaymentsMinor") ?: 0L
+                        partyUpdates["totalPaymentsMinor"] = curPayments + amountMinor
+                        partyUpdates["lastPaymentEpochMs"] = System.currentTimeMillis()
+                    }
+                    tx.update(partyRef, partyUpdates)
                 }
 
                 for ((sRef, amt, sSnap) in saleAllocSnaps) {
                     if (sSnap.exists()) {
-                        val curDue = sSnap.getLong("dueAmountMinor") ?: 0L
+                        val sTotal = sSnap.getLong("totalMinor") ?: 0L
                         val curPaid = sSnap.getLong("paidMinor") ?: 0L
-                        val nextDue = (curDue - amt).coerceAtLeast(0L)
-                        tx.update(
-                            sRef,
-                            mapOf(
-                                "dueAmountMinor" to nextDue,
-                                "paidMinor" to (curPaid + amt),
-                                "updatedAt" to FieldValue.serverTimestamp()
+                        val curDue = sSnap.getLong("dueAmountMinor")
+                            ?: (sTotal - curPaid).coerceAtLeast(0L)
+                        val applied = amt.coerceAtMost(curDue).coerceAtLeast(0L)
+                        if (applied > 0L) {
+                            val nextDue = (curDue - applied).coerceAtLeast(0L)
+                            val nextPaid = (curPaid + applied).coerceAtMost(sTotal)
+                            val nextStatus = CustomerDebtEngine.resolvePaymentStatus(
+                                totalMinor = sTotal,
+                                paidMinor = nextPaid,
+                                dueAmountMinor = nextDue,
+                                saleStatus = sSnap.getString("status") ?: "COMPLETED"
                             )
-                        )
+                            tx.update(
+                                sRef,
+                                mapOf(
+                                    "dueAmountMinor" to nextDue,
+                                    "balanceDueMinor" to nextDue,
+                                    "balanceMinor" to nextDue,
+                                    "paidMinor" to nextPaid,
+                                    "paymentStatus" to nextStatus,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -1083,12 +1268,21 @@ class BusinessSuiteRepository(
                         "bankAccountId" to bankAccountId,
                         "referenceNo" to referenceNo.take(120),
                         "linkedDocId" to linkedPurchaseId,
-                        "invoiceAllocations" to invoiceAllocations.take(40),
+                        "invoiceAllocations" to resolvedAllocations.take(40),
                         "amountMinor" to amountMinor,
                         "notes" to notes.take(300),
+                        "idempotencyKey" to cleanIdem.take(128),
+                        "status" to "CONFIRMED",
+                        "isReversalEntry" to false,
+                        "reversalDocId" to "",
+                        "reversedByUid" to "",
+                        "reversedByName" to "",
+                        "reversedAtEpochMs" to 0L,
+                        "reversalReason" to "",
                         "recordedByUid" to uid,
                         "recordedByName" to actorName.take(100),
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
 
@@ -1131,8 +1325,615 @@ class BusinessSuiteRepository(
             Result.success(receiptNum)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (direction == "IN" && partyType == "CUSTOMER" &&
+                (e.code == FirebaseFirestoreException.Code.UNAVAILABLE || e.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED)
+            ) {
+                queueOfflineDebtPayment(
+                    business = business,
+                    branchId = branchId,
+                    partyId = partyId,
+                    partyName = partyName,
+                    amountMinor = amountMinor,
+                    method = method,
+                    bankAccountId = bankAccountId,
+                    referenceNo = referenceNo,
+                    notes = notes,
+                    invoiceAllocations = invoiceAllocations,
+                    idempotencyKey = cleanIdem,
+                    actorName = actorName
+                )
+            } else {
+                handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/party_payments")
+                Result.failure(e)
+            }
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/party_payments")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun queueOfflineDebtPayment(
+        business: Business,
+        branchId: String,
+        partyId: String,
+        partyName: String,
+        amountMinor: Long,
+        method: String,
+        bankAccountId: String,
+        referenceNo: String,
+        notes: String,
+        invoiceAllocations: List<Map<String, Any>>,
+        idempotencyKey: String,
+        actorName: String
+    ): Result<String> {
+        val dbLocal = localDb ?: return Result.failure(IllegalStateException("Offline database unavailable"))
+        return try {
+            val uid = requireUserId()
+            require(amountMinor > 0L) { "Payment amount must be greater than zero." }
+            val allocJson = JSONArray().apply {
+                invoiceAllocations.forEach { alloc ->
+                    val sid = (alloc["docId"] ?: alloc["invoiceId"] ?: alloc["saleId"]) as? String
+                    val amt = (alloc["allocatedMinor"] as? Number)?.toLong()
+                        ?: (alloc["amountMinor"] as? Number)?.toLong()
+                        ?: 0L
+                    if (!sid.isNullOrBlank() && amt > 0L) {
+                        put(JSONObject().apply {
+                            put("docId", sid)
+                            put("receiptNumber", (alloc["receiptNumber"] as? String).orEmpty())
+                            put("allocatedMinor", amt)
+                        })
+                    }
+                }
+            }.toString()
+            val localId = newDocId("offpay")
+            val offlineNum = "OFF-PAY-${System.currentTimeMillis().toString().takeLast(6)}"
+            dbLocal.withTransaction {
+                val existing = dbLocal.offlineDebtPaymentQueueDao().findByIdempotencyKey(business.id, idempotencyKey)
+                if (existing == null) {
+                    dbLocal.offlineDebtPaymentQueueDao().upsert(
+                        OfflineDebtPaymentQueueEntity(
+                            localId = localId,
+                            businessId = business.id,
+                            branchId = branchId,
+                            idempotencyKey = idempotencyKey,
+                            partyId = partyId,
+                            partyName = partyName.take(120),
+                            amountMinor = amountMinor,
+                            method = method,
+                            bankAccountId = bankAccountId,
+                            referenceNo = referenceNo.take(120),
+                            notes = notes.take(300),
+                            invoiceAllocationsJson = allocJson,
+                            recordedByUid = uid,
+                            recordedByName = actorName.take(100),
+                            syncStatus = OfflineSyncStates.QUEUED
+                        )
+                    )
+                    dbLocal.customerCacheDao().adjustLocalBalance(
+                        customerId = partyId,
+                        businessId = business.id,
+                        deltaMinor = -amountMinor
+                    )
+                }
+            }
+            Result.success(offlineNum)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncPendingDebtPayments(
+        business: Business,
+        actorName: String,
+        actorRole: String
+    ): Result<Int> {
+        val dao = localDb?.offlineDebtPaymentQueueDao() ?: return Result.success(0)
+        return try {
+            val pending = dao.getPending(business.id)
+            var synced = 0
+            for (item in pending) {
+                val allocs = runCatching {
+                    val arr = JSONArray(item.invoiceAllocationsJson)
+                    (0 until arr.length()).map { i ->
+                        val obj = arr.getJSONObject(i)
+                        mapOf<String, Any>(
+                            "docId" to obj.optString("docId"),
+                            "receiptNumber" to obj.optString("receiptNumber"),
+                            "allocatedMinor" to obj.optLong("allocatedMinor", 0L)
+                        )
+                    }
+                }.getOrDefault(emptyList())
+                val res = recordPartyPaymentAtomic(
+                    business = business,
+                    direction = "IN",
+                    partyType = "CUSTOMER",
+                    partyId = item.partyId,
+                    partyName = item.partyName,
+                    branchId = item.branchId,
+                    amountMinor = item.amountMinor,
+                    method = item.method,
+                    bankAccountId = item.bankAccountId,
+                    referenceNo = item.referenceNo,
+                    linkedPurchaseId = "",
+                    notes = item.notes,
+                    activeCashSessionId = null,
+                    actorName = item.recordedByName.ifBlank { actorName },
+                    actorRole = actorRole,
+                    invoiceAllocations = allocs,
+                    idempotencyKey = item.idempotencyKey,
+                    isOfflineMode = false
+                )
+                if (res.isSuccess) {
+                    dao.markSynchronized(item.localId)
+                    synced++
+                } else {
+                    dao.markFailed(
+                        item.localId,
+                        OfflineSyncStates.FAILED,
+                        item.retryCount + 1,
+                        res.exceptionOrNull()?.message ?: "Sync failed"
+                    )
+                }
+            }
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reversePartyPaymentAtomic(
+        business: Business,
+        payment: PartyPayment,
+        reason: String,
+        actorName: String,
+        actorRole: String,
+        activeCashSessionId: String? = null
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val cleanReason = reason.trim().take(240)
+            require(cleanReason.length >= 3) { "Reversal reason must be at least 3 characters." }
+            require(payment.id.isNotBlank()) { "Payment document ID is required." }
+            require(!payment.isReversalEntry) { "A reversal entry cannot itself be reversed." }
+            require(!payment.status.equals("REVERSED", ignoreCase = true)) { "Payment is already reversed." }
+
+            val bizRef = db.collection("businesses").document(business.id)
+            val origRef = bizRef.collection("party_payments").document(payment.id)
+            val reversalId = newDocId("pprev")
+            val reversalReceipt = "REV-${payment.receiptNumber}".take(64)
+            val partyCol = if (payment.partyType == "CUSTOMER") "customers" else "suppliers"
+            val partyRef = bizRef.collection(partyCol).document(payment.partyId)
+            val bankRef = payment.bankAccountId.takeIf { it.isNotBlank() && payment.method != "CASH" }?.let {
+                bizRef.collection("bank_accounts").document(it)
+            }
+            val sessionRef = activeCashSessionId?.takeIf { it.isNotBlank() && payment.method == "CASH" }?.let {
+                bizRef.collection("cash_sessions").document(it)
+            }
+
+            db.runTransaction { tx ->
+                val origSnap = tx.get(origRef)
+                if (!origSnap.exists()) throw IllegalStateException("Payment record not found.")
+                if (origSnap.getString("status").equals("REVERSED", ignoreCase = true)) {
+                    throw IllegalStateException("Payment was already reversed.")
+                }
+                val partySnap = tx.get(partyRef)
+                val bankSnap = bankRef?.let { tx.get(it) }
+                val sessionSnap = sessionRef?.let { tx.get(it) }
+
+                val saleAllocSnaps = if (payment.direction == "IN") {
+                    payment.invoiceAllocations.mapNotNull { alloc ->
+                        val sid = ((alloc["docId"] ?: alloc["invoiceId"] ?: alloc["saleId"]) as? String)?.trim()
+                        val amt = (alloc["allocatedMinor"] as? Number)?.toLong()
+                            ?: (alloc["amountMinor"] as? Number)?.toLong()
+                            ?: 0L
+                        if (!sid.isNullOrBlank() && amt > 0L) {
+                            val sRef = bizRef.collection("sales").document(sid)
+                            Triple(sRef, amt, tx.get(sRef))
+                        } else null
+                    }
+                } else emptyList()
+
+                tx.update(
+                    origRef,
+                    mapOf(
+                        "status" to "REVERSED",
+                        "reversalDocId" to reversalId,
+                        "reversedByUid" to uid,
+                        "reversedByName" to actorName.take(100),
+                        "reversedAtEpochMs" to System.currentTimeMillis(),
+                        "reversalReason" to cleanReason,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                if (partySnap.exists()) {
+                    val curBal = partySnap.getLong("outstandingBalanceMinor") ?: 0L
+                    val nextBal = curBal + payment.amountMinor
+                    val updates = mutableMapOf<String, Any>(
+                        "outstandingBalanceMinor" to nextBal,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (payment.direction == "IN" && payment.partyType == "CUSTOMER") {
+                        val curTotalPay = partySnap.getLong("totalPaymentsMinor") ?: 0L
+                        updates["totalPaymentsMinor"] = (curTotalPay - payment.amountMinor).coerceAtLeast(0L)
+                    }
+                    tx.update(partyRef, updates)
+                }
+
+                for ((sRef, amt, sSnap) in saleAllocSnaps) {
+                    if (sSnap.exists()) {
+                        val sTotal = sSnap.getLong("totalMinor") ?: 0L
+                        val curPaid = sSnap.getLong("paidMinor") ?: 0L
+                        val curDue = sSnap.getLong("dueAmountMinor") ?: 0L
+                        val nextDue = (curDue + amt).coerceAtMost(sTotal)
+                        val nextPaid = (curPaid - amt).coerceAtLeast(0L)
+                        val nextStatus = CustomerDebtEngine.resolvePaymentStatus(
+                            totalMinor = sTotal,
+                            paidMinor = nextPaid,
+                            dueAmountMinor = nextDue,
+                            saleStatus = sSnap.getString("status") ?: "COMPLETED"
+                        )
+                        tx.update(
+                            sRef,
+                            mapOf(
+                                "dueAmountMinor" to nextDue,
+                                "balanceDueMinor" to nextDue,
+                                "balanceMinor" to nextDue,
+                                "paidMinor" to nextPaid,
+                                "paymentStatus" to nextStatus,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                if (bankRef != null && bankSnap != null && bankSnap.exists()) {
+                    val curBankBal = bankSnap.getLong("balanceMinor") ?: 0L
+                    val nextBankBal = if (payment.direction == "IN") curBankBal - payment.amountMinor else curBankBal + payment.amountMinor
+                    tx.update(
+                        bankRef,
+                        mapOf(
+                            "balanceMinor" to nextBankBal,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                if (sessionRef != null && sessionSnap != null && sessionSnap.exists() && sessionSnap.getString("status") == "OPEN") {
+                    val openBal = sessionSnap.getLong("openingBalanceMinor") ?: 0L
+                    val cashSales = sessionSnap.getLong("cashSalesMinor") ?: 0L
+                    val curIn = sessionSnap.getLong("cashInMinor") ?: 0L
+                    val curOut = sessionSnap.getLong("cashOutMinor") ?: 0L
+                    val nextIn = if (payment.direction == "IN") (curIn - payment.amountMinor).coerceAtLeast(0L) else curIn
+                    val nextOut = if (payment.direction == "OUT") (curOut - payment.amountMinor).coerceAtLeast(0L) else curOut
+                    tx.update(
+                        sessionRef,
+                        mapOf(
+                            "cashInMinor" to nextIn,
+                            "cashOutMinor" to nextOut,
+                            "expectedClosingMinor" to (openBal + cashSales + nextIn - nextOut),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                tx.set(
+                    bizRef.collection("party_payments").document(reversalId),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "direction" to payment.direction,
+                        "partyType" to payment.partyType,
+                        "partyId" to payment.partyId,
+                        "partyName" to payment.partyName.take(120),
+                        "branchId" to payment.branchId,
+                        "receiptNumber" to reversalReceipt,
+                        "method" to payment.method,
+                        "bankAccountId" to payment.bankAccountId,
+                        "referenceNo" to payment.receiptNumber.take(120),
+                        "linkedDocId" to payment.id,
+                        "invoiceAllocations" to payment.invoiceAllocations.take(40),
+                        "amountMinor" to payment.amountMinor,
+                        "notes" to "Reversal: $cleanReason".take(300),
+                        "idempotencyKey" to "rev_${payment.id}".take(128),
+                        "status" to "CONFIRMED",
+                        "isReversalEntry" to true,
+                        "reversalDocId" to payment.id,
+                        "reversedByUid" to uid,
+                        "reversedByName" to actorName.take(100),
+                        "reversedAtEpochMs" to System.currentTimeMillis(),
+                        "reversalReason" to cleanReason,
+                        "recordedByUid" to uid,
+                        "recordedByName" to actorName.take(100),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                val jrn = AccountingEngine.buildPartyPaymentReversalJournal(
+                    reversalId = reversalId,
+                    originalReceiptNumber = payment.receiptNumber,
+                    partyName = payment.partyName,
+                    amountMinor = payment.amountMinor,
+                    method = payment.method,
+                    reason = cleanReason
+                )
+                tx.set(
+                    bizRef.collection("journal_entries").document(newDocId("jrn")),
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "branchId" to payment.branchId,
+                        "entryNumber" to jrn.entryNumber,
+                        "sourceType" to jrn.sourceType,
+                        "sourceId" to jrn.sourceId,
+                        "description" to jrn.description,
+                        "totalDebitMinor" to jrn.totalDebitMinor,
+                        "totalCreditMinor" to jrn.totalCreditMinor,
+                        "lines" to jrn.lines,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+
+                tx.set(
+                    bizRef.collection("audit_logs").document(newDocId("aud")),
+                    auditMap(
+                        business, uid, actorName, actorRole,
+                        "PARTY_PAYMENT_REVERSAL", payment.partyType, payment.partyId,
+                        "Reversed ${payment.receiptNumber} (${payment.amountMinor}): $cleanReason",
+                        payment.branchId
+                    )
+                )
+            }.await()
+            Result.success(reversalReceipt)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/party_payments")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveDebtReminder(
+        business: Business,
+        reminder: DebtReminder,
+        actorName: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val docId = if (reminder.id.isBlank()) newDocId("drem") else sanitizeId(reminder.id)
+            val ref = db.collection("businesses").document(business.id)
+                .collection("debt_reminders").document(docId)
+            val cleanChannel = reminder.channel.trim().uppercase()
+                .takeIf { it in setOf("PUSH", "WHATSAPP", "SMS", "CALL") } ?: "PUSH"
+            val cleanStatus = reminder.status.trim().uppercase()
+                .takeIf { it in setOf("SCHEDULED", "SNOOZED", "SENT", "DISMISSED", "CANCELLED") } ?: "SCHEDULED"
+            val payload = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to business.memberUids,
+                "customerId" to sanitizeId(reminder.customerId),
+                "customerName" to reminder.customerName.trim().ifBlank { "Customer" }.take(120),
+                "customerPhone" to reminder.customerPhone.take(40),
+                "saleId" to reminder.saleId.take(128),
+                "receiptNumber" to reminder.receiptNumber.take(64),
+                "title" to reminder.title.take(120),
+                "message" to reminder.message.take(500),
+                "channel" to cleanChannel,
+                "scheduledEpochMs" to reminder.scheduledEpochMs.coerceAtLeast(0L),
+                "dueDateIso" to reminder.dueDateIso.take(32),
+                "amountDueMinor" to reminder.amountDueMinor.coerceAtLeast(0L),
+                "status" to cleanStatus,
+                "snoozedUntilEpochMs" to reminder.snoozedUntilEpochMs.coerceAtLeast(0L),
+                "createdByUid" to uid,
+                "createdByName" to actorName.take(100),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (reminder.id.isBlank()) {
+                ref.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                ref.update(payload).await()
+            }
+            localDb?.debtReminderDao()?.upsert(
+                DebtReminderEntity(
+                    id = docId,
+                    businessId = business.id,
+                    customerId = reminder.customerId,
+                    customerName = reminder.customerName,
+                    customerPhone = reminder.customerPhone,
+                    saleId = reminder.saleId,
+                    receiptNumber = reminder.receiptNumber,
+                    title = reminder.title,
+                    message = reminder.message,
+                    channel = cleanChannel,
+                    scheduledEpochMs = reminder.scheduledEpochMs,
+                    dueDateIso = reminder.dueDateIso,
+                    amountDueMinor = reminder.amountDueMinor,
+                    status = cleanStatus,
+                    snoozedUntilEpochMs = reminder.snoozedUntilEpochMs
+                )
+            )
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/debt_reminders")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDebtReminderStatus(
+        businessId: String,
+        reminderId: String,
+        status: String,
+        snoozedUntilEpochMs: Long = 0L
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            val cleanStatus = status.trim().uppercase()
+                .takeIf { it in setOf("SCHEDULED", "SNOOZED", "SENT", "DISMISSED", "CANCELLED") }
+                ?: "DISMISSED"
+            val cleanId = sanitizeId(reminderId)
+            db.collection("businesses").document(businessId)
+                .collection("debt_reminders").document(cleanId)
+                .update(
+                    mapOf(
+                        "status" to cleanStatus,
+                        "snoozedUntilEpochMs" to snoozedUntilEpochMs.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            localDb?.debtReminderDao()?.updateStatus(cleanId, businessId, cleanStatus, snoozedUntilEpochMs.coerceAtLeast(0L), System.currentTimeMillis())
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun savePromiseToPay(
+        business: Business,
+        promise: PromiseToPay,
+        actorName: String,
+        actorRole: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            require(promise.promisedAmountMinor > 0L) { "Promised amount must be positive." }
+            require(promise.promisedDateIso.isNotBlank()) { "Promised date is required." }
+            val docId = if (promise.id.isBlank()) newDocId("ptp") else sanitizeId(promise.id)
+            val bizRef = db.collection("businesses").document(business.id)
+            val ref = bizRef.collection("promises_to_pay").document(docId)
+            val cleanStatus = promise.status.trim().uppercase()
+                .takeIf { it in setOf("OPEN", "KEPT", "PARTIAL", "MISSED", "CANCELLED") } ?: "OPEN"
+            val payload = mapOf(
+                "businessId" to business.id,
+                "ownerId" to business.ownerId,
+                "memberUids" to business.memberUids,
+                "customerId" to sanitizeId(promise.customerId),
+                "customerName" to promise.customerName.trim().ifBlank { "Customer" }.take(120),
+                "saleId" to promise.saleId.take(128),
+                "receiptNumber" to promise.receiptNumber.take(64),
+                "promisedAmountMinor" to promise.promisedAmountMinor.coerceAtLeast(1L),
+                "fulfilledAmountMinor" to promise.fulfilledAmountMinor.coerceAtLeast(0L),
+                "promisedDateIso" to promise.promisedDateIso.take(32),
+                "status" to cleanStatus,
+                "note" to promise.note.take(300),
+                "createdByUid" to uid,
+                "createdByName" to actorName.take(100),
+                "resolvedAtEpochMs" to promise.resolvedAtEpochMs.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val batch = db.batch()
+            if (promise.id.isBlank()) {
+                batch.set(ref, payload + ("createdAt" to FieldValue.serverTimestamp()))
+            } else {
+                batch.update(ref, payload)
+            }
+            batch.set(
+                bizRef.collection("audit_logs").document(newDocId("aud")),
+                auditMap(
+                    business, uid, actorName, actorRole,
+                    "PROMISE_TO_PAY", "CUSTOMER", promise.customerId,
+                    "PTP ${promise.promisedDateIso} amount=${promise.promisedAmountMinor} status=$cleanStatus",
+                    ""
+                )
+            )
+            batch.commit().await()
+            localDb?.promiseToPayDao()?.upsert(
+                PromiseToPayEntity(
+                    id = docId,
+                    businessId = business.id,
+                    customerId = promise.customerId,
+                    customerName = promise.customerName,
+                    saleId = promise.saleId,
+                    receiptNumber = promise.receiptNumber,
+                    promisedAmountMinor = promise.promisedAmountMinor,
+                    fulfilledAmountMinor = promise.fulfilledAmountMinor,
+                    promisedDateIso = promise.promisedDateIso,
+                    status = cleanStatus,
+                    note = promise.note
+                )
+            )
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/promises_to_pay")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logDebtFollowUp(
+        business: Business,
+        followUp: DebtFollowUpAction,
+        actorName: String
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val docId = if (followUp.id.isBlank()) newDocId("dfu") else sanitizeId(followUp.id)
+            val cleanChannel = followUp.channel.trim().uppercase()
+                .takeIf { it in setOf("CALL", "SMS", "WHATSAPP", "IN_PERSON", "NOTE", "STAGE_CHANGE") } ?: "WHATSAPP"
+            val cleanOutcome = followUp.outcome.trim().uppercase()
+                .takeIf {
+                    it in setOf(
+                        "REMINDER_SENT", "SPOKE_WITH_CUSTOMER", "PROMISE_RECORDED",
+                        "NO_ANSWER", "DISPUTED", "ESCALATED"
+                    )
+                } ?: "REMINDER_SENT"
+            val epochMs = followUp.actionEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            db.collection("businesses").document(business.id)
+                .collection("debt_follow_ups").document(docId)
+                .set(
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids,
+                        "customerId" to sanitizeId(followUp.customerId),
+                        "customerName" to followUp.customerName.trim().ifBlank { "Customer" }.take(120),
+                        "saleId" to followUp.saleId.take(128),
+                        "channel" to cleanChannel,
+                        "outcome" to cleanOutcome,
+                        "recoveryStage" to followUp.recoveryStage.take(40),
+                        "messagePreview" to followUp.messagePreview.take(400),
+                        "note" to followUp.note.take(400),
+                        "performedByUid" to uid,
+                        "performedByName" to actorName.take(100),
+                        "actionEpochMs" to epochMs,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            localDb?.debtFollowUpDao()?.upsert(
+                DebtFollowUpEntity(
+                    id = docId,
+                    businessId = business.id,
+                    customerId = followUp.customerId,
+                    customerName = followUp.customerName,
+                    saleId = followUp.saleId,
+                    channel = cleanChannel,
+                    outcome = cleanOutcome,
+                    recoveryStage = followUp.recoveryStage,
+                    messagePreview = followUp.messagePreview,
+                    note = followUp.note,
+                    performedByUid = uid,
+                    performedByName = actorName,
+                    actionEpochMs = epochMs
+                )
+            )
+            Result.success(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/debt_follow_ups")
             Result.failure(e)
         }
     }

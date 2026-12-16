@@ -1,5 +1,14 @@
 <resources>
     <string name="app_name">Universal POS</string>
+    <string name="universal_pos_logo_desc">Universal POS logo</string>
+    <string name="universal_pos_wordmark_universal">Universal</string>
+    <string name="universal_pos_wordmark_pos">POS</string>
+    <string name="universal_pos_tagline">SALES  |  INVENTORY  |  PAYMENTS  |  ACCOUNTING</string>
+    <string name="universal_pos_tagline_sw">MAUZO  |  STOO  |  MALIPO  |  UHASIBU</string>
+    <string name="universal_pos_preparing_session">Preparing your secure session</string>
+    <string name="universal_pos_checking_config">Checking app configuration and restoring your sign-in state.</string>
+    <string name="universal_pos_preparing_session_sw">Tunaandaa kikao chako salama</string>
+    <string name="universal_pos_checking_config_sw">Tunakagua mipangilio ya programu na kurejesha hali yako ya kuingia.</string>
     <string name="local_products_title">Local Products</string>
     <string name="local_products_summary">%1$d product(s) • %2$d units in Room</string>
     <string name="local_products_room_badge">Room DB</string>
@@ -36,6 +45,4 @@
     <string name="scan_checkout_title">Scan &amp; Sell</string>
     <string name="scan_checkout_subtitle">Live ML Kit Barcode Scanning • Auto-adds to transaction</string>
     <string name="scan_checkout_empty_cart">Point the camera at any product barcode to add it straight to this transaction.</string>
-    <string name="startup_intro_skip">Skip</string>
-    <string name="startup_intro_video_desc">Universal POS startup animation</string>
 </resources>

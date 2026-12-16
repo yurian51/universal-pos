@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Explicit 288dp Android 12+ splash icon canvas so the feathered 184dp emblem stays inside the 160dp circular safe zone -->
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="288dp" android:height="288dp" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+    <item
+        android:width="184dp"
+        android:height="184dp"
+        android:drawable="@drawable/img_universal_pos_emblem_3d"
+        android:gravity="center" />
+</layer-list>

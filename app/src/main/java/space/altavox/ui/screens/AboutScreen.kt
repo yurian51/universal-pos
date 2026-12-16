@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +60,9 @@ import space.altavox.domain.model.AppReleaseInfo
 import space.altavox.domain.telemetry.AnalyticsEventType
 import space.altavox.domain.telemetry.DiagnosticRedactor
 import space.altavox.domain.telemetry.PrivacySafeAnalyticsTracker
+import space.altavox.ui.components.BrandMarkStyle
+import space.altavox.ui.components.UniversalPosLogoMark
+import space.altavox.ui.theme.BrandDeepGreen
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
@@ -108,15 +112,15 @@ fun AboutScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(60.dp)
+                    color = BrandDeepGreen,
+                    modifier = Modifier.size(64.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Icon(
-                            Icons.Filled.PointOfSale,
+                    Box(contentAlignment = Alignment.Center) {
+                        UniversalPosLogoMark(
+                            style = BrandMarkStyle.THREE_D,
+                            size = 60.dp,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.testTag("about_brand_logo")
                         )
                     }
                 }
