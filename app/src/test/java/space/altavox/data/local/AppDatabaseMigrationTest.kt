@@ -345,6 +345,33 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration22To23AddsCashSessionIdAndIsIdempotent() {
+        withRawDatabase { db ->
+            db.execSQL(
+                "CREATE TABLE offline_sale_queue (" +
+                    "localId TEXT PRIMARY KEY NOT NULL, " +
+                    "businessId TEXT NOT NULL, " +
+                    "receiptNumber TEXT NOT NULL)"
+            )
+            db.execSQL("INSERT INTO offline_sale_queue VALUES ('loc_1', 'biz1', 'OFF-000001')")
+
+            AppDatabase.MIGRATION_22_23.migrate(db)
+            AppDatabase.MIGRATION_22_23.migrate(db)
+
+            val cols = db.query("PRAGMA table_info(offline_sale_queue)").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            assertTrue("Missing cashSessionId column in offline_sale_queue", "cashSessionId" in cols)
+
+            db.query("SELECT receiptNumber, cashSessionId FROM offline_sale_queue WHERE localId='loc_1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("OFF-000001", c.getString(0))
+                assertEquals("", c.getString(1))
+            }
+        }
+    }
+
     private fun withRawDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-test-${System.nanoTime()}.db"

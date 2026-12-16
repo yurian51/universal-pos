@@ -1,7 +1,9 @@
 package space.altavox.di
 
 import android.content.Context
+import space.altavox.data.automation.RoomPaymentCallbackIdempotencyStore
 import space.altavox.data.local.AppDatabase
+import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.data.local.CatalogImageJobDao
 import space.altavox.data.local.CustomerCacheDao
 import space.altavox.data.local.DebtFollowUpDao
@@ -38,7 +40,11 @@ object DatabaseModule {
     fun provideAppDatabase(
         @ApplicationContext context: Context
     ): AppDatabase {
-        return AppDatabase.getInstance(context)
+        return AppDatabase.getInstance(context).also { db ->
+            PaymentGatewayRegistry.bindPersistentStore(
+                RoomPaymentCallbackIdempotencyStore(db.processedPaymentCallbackDao())
+            )
+        }
     }
 
     @Provides

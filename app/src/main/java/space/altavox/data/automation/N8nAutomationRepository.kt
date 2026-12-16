@@ -96,6 +96,8 @@ class N8nAutomationRepository(
     private val localizationPolicyByTenant = ConcurrentHashMap<String, LocalizationGovernancePolicy>()
     private val paymentConfigsByTenant = ConcurrentHashMap<String, MutableMap<PaymentProviderType, PaymentProviderConfig>>()
     private val countryProfilesByTenant = ConcurrentHashMap<String, CountryComplianceProfile>()
+    private val configStore = AutomationConfigStore(context.applicationContext ?: context)
+    private val loadedConfigTenants = ConcurrentHashMap.newKeySet<String>()
 
     private val _stateVersion = MutableStateFlow(0L)
     val stateVersion: StateFlow<Long> = _stateVersion.asStateFlow()
@@ -141,7 +143,46 @@ class N8nAutomationRepository(
     }
 
     private fun secretsFile(orgId: String): File =
-        File(context.filesDir, "n8n_vault_${orgId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.enc")
+        File(context.filesDir, "n8n_vault_${AutomationConfigStore.sanitizeOrgId(orgId)}.enc")
+
+    private fun ensureTenantConfigsLoaded(orgId: String) {
+        if (orgId.isBlank() || !loadedConfigTenants.add(orgId)) return
+        val persisted = configStore.load(orgId) ?: return
+        persisted.connectionConfig?.let { saved ->
+            val hasKey = loadSecret(orgId, "n8n_api_key").isNotBlank()
+            val hasSecret = loadSecret(orgId, "n8n_webhook_secret").isNotBlank()
+            connectionConfigs.putIfAbsent(
+                orgId,
+                saved.copy(
+                    organizationId = orgId,
+                    hasEncryptedApiKey = hasKey,
+                    hasEncryptedWebhookSecret = hasSecret
+                )
+            )
+        }
+        if (persisted.paymentConfigs.isNotEmpty()) {
+            val map = paymentConfigsByTenant.getOrPut(orgId) { ConcurrentHashMap() }
+            persisted.paymentConfigs.forEach { (provider, saved) ->
+                val hasCreds = saved.hasEncryptedCredentials ||
+                    loadSecret(orgId, "pay_secret_${provider.name}").isNotBlank()
+                map.putIfAbsent(
+                    provider,
+                    saved.copy(organizationId = orgId, hasEncryptedCredentials = hasCreds)
+                )
+            }
+        }
+        persisted.countryCode?.let { code ->
+            countryProfilesByTenant.putIfAbsent(orgId, MultiCountryAutomationEngine.profileFor(code))
+        }
+    }
+
+    private fun persistTenantConfig(orgId: String): Result<Unit> =
+        configStore.save(
+            orgId = orgId,
+            connectionConfig = connectionConfigs[orgId],
+            paymentConfigs = paymentConfigsByTenant[orgId]?.toMap().orEmpty(),
+            countryCode = countryProfilesByTenant[orgId]?.countryCode
+        )
 
     /**
      * Persist encrypted secrets before reporting success. A failed disk write must
@@ -184,6 +225,7 @@ class N8nAutomationRepository(
     }
 
     fun getConnectionConfig(orgId: String): N8nConnectionConfig {
+        ensureTenantConfigsLoaded(orgId)
         val existing = connectionConfigs[orgId]
         if (existing != null) return existing
         val hasKey = loadSecret(orgId, "n8n_api_key").isNotBlank()
@@ -231,7 +273,12 @@ class N8nAutomationRepository(
             hasEncryptedApiKey = hasKey,
             hasEncryptedWebhookSecret = hasSecret
         )
+        val previous = connectionConfigs[orgId]
         connectionConfigs[orgId] = updated
+        persistTenantConfig(orgId).onFailure { err ->
+            if (previous != null) connectionConfigs[orgId] = previous else connectionConfigs.remove(orgId)
+            return Result.failure(err)
+        }
         recordAudit(orgId, actor?.userId ?: "", "CONFIGURE_N8N", "CONNECTION", validatedUrl, "SAVED", "Mode=$mode, TLS=${validatedUrl.startsWith("https://")}")
         bump()
         return Result.success(updated)
@@ -249,6 +296,7 @@ class N8nAutomationRepository(
                 lastVerifiedEpochMs = System.currentTimeMillis(),
                 lastConnectionMessage = msg
             )
+            persistTenantConfig(orgId)
             apiClient.listWorkflows(config, apiKey).onSuccess { list ->
                 workflowsByTenant[orgId] = list.toMutableList()
             }
@@ -261,6 +309,7 @@ class N8nAutomationRepository(
                 isConnected = false,
                 lastConnectionMessage = err.message ?: "Connection failed"
             )
+            persistTenantConfig(orgId)
             recordAudit(orgId, actor?.userId ?: "", "TEST_N8N_CONNECTION", "CONNECTION", config.baseUrl, "FAILED", err.message ?: "Error")
         }
         bump()
@@ -279,6 +328,7 @@ class N8nAutomationRepository(
         exRes.onSuccess { executionsByTenant[orgId] = it.toMutableList() }
         if (wfRes.isSuccess) {
             connectionConfigs[orgId] = config.copy(isConnected = true, lastVerifiedEpochMs = System.currentTimeMillis())
+            persistTenantConfig(orgId)
         }
         bump()
         return wfRes.map { }.recoverCatching { throw it }
@@ -861,8 +911,14 @@ class N8nAutomationRepository(
     ): Result<CountryComplianceProfile> {
         requirePermission(actor, PosPermission.MANAGE_SETTINGS, orgId, "ONBOARD_COUNTRY")
             .onFailure { return Result.failure(it) }
+        ensureTenantConfigsLoaded(orgId)
         val profile = MultiCountryAutomationEngine.profileFor(countryCode)
+        val previous = countryProfilesByTenant[orgId]
         countryProfilesByTenant[orgId] = profile
+        persistTenantConfig(orgId).onFailure { err ->
+            if (previous != null) countryProfilesByTenant[orgId] = previous else countryProfilesByTenant.remove(orgId)
+            return Result.failure(err)
+        }
         enqueueDomainEvent(MultiCountryAutomationEngine.buildOnboardingEvent(orgId, branchId, profile))
         recordAudit(orgId, actor?.userId ?: "", "ONBOARD_COUNTRY", "COUNTRY_PROFILE", profile.countryCode, "ACTIVE", "${profile.currencyCode} / ${profile.fiscalAuthorityName}")
         bump()
@@ -877,13 +933,20 @@ class N8nAutomationRepository(
     ): Result<PaymentProviderConfig> {
         requirePermission(actor, PosPermission.MANAGE_MARKETPLACE, orgId, "CONFIGURE_PAYMENT_PROVIDER")
             .onFailure { return Result.failure(it) }
+        ensureTenantConfigsLoaded(orgId)
         if (webhookSecret.isNotBlank()) {
             saveSecret(orgId, "pay_secret_${config.provider.name}", webhookSecret)
                 .onFailure { return Result.failure(it) }
         }
         val hasCreds = config.hasEncryptedCredentials || loadSecret(orgId, "pay_secret_${config.provider.name}").isNotBlank()
         val stored = config.copy(organizationId = orgId, hasEncryptedCredentials = hasCreds)
-        paymentConfigsByTenant.getOrPut(orgId) { ConcurrentHashMap() }[config.provider] = stored
+        val map = paymentConfigsByTenant.getOrPut(orgId) { ConcurrentHashMap() }
+        val previous = map[config.provider]
+        map[config.provider] = stored
+        persistTenantConfig(orgId).onFailure { err ->
+            if (previous != null) map[config.provider] = previous else map.remove(config.provider)
+            return Result.failure(err)
+        }
         recordAudit(orgId, actor?.userId ?: "", "CONFIGURE_PAYMENT_PROVIDER", "PROVIDER", config.provider.name, "SAVED", "Env=${config.environment}")
         bump()
         return Result.success(stored)
@@ -891,6 +954,7 @@ class N8nAutomationRepository(
 
     fun verifyIncomingPaymentCallback(envelope: PaymentCallbackEnvelope): CallbackVerificationOutcome {
         val orgId = envelope.organizationId
+        ensureTenantConfigsLoaded(orgId)
         val cfg = paymentConfigsByTenant[orgId]?.get(envelope.provider)
             ?: PaymentProviderConfig(provider = envelope.provider, organizationId = orgId)
         val secret = loadSecret(orgId, "pay_secret_${envelope.provider.name}")
@@ -946,13 +1010,17 @@ class N8nAutomationRepository(
     fun getTranslationTasks(orgId: String): List<TranslationTask> = translationTasksByTenant[orgId].orEmpty()
     fun getTranslationAudits(orgId: String): List<TranslationAuditEntry> = translationAuditsByTenant[orgId].orEmpty()
     fun getLanguagePack(orgId: String, locale: String): LanguagePackManifest? = languagePacksByTenant[orgId]?.get(locale)
-    fun getCountryProfile(orgId: String): CountryComplianceProfile =
-        countryProfilesByTenant[orgId] ?: MultiCountryAutomationEngine.profiles.first()
+    fun getCountryProfile(orgId: String): CountryComplianceProfile {
+        ensureTenantConfigsLoaded(orgId)
+        return countryProfilesByTenant[orgId] ?: MultiCountryAutomationEngine.profiles.first()
+    }
 
-    fun getPaymentConfigs(orgId: String): List<PaymentProviderConfig> =
-        PaymentProviderType.entries.map { p ->
+    fun getPaymentConfigs(orgId: String): List<PaymentProviderConfig> {
+        ensureTenantConfigsLoaded(orgId)
+        return PaymentProviderType.entries.map { p ->
             paymentConfigsByTenant[orgId]?.get(p) ?: PaymentProviderConfig(provider = p, organizationId = orgId)
         }
+    }
 
     fun computeAnalytics(orgId: String, outboxEvents: List<OutboxEventEntity>): AutomationAnalyticsSummary {
         val wfs = getWorkflows(orgId)

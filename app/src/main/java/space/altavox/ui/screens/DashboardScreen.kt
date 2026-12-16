@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -58,6 +59,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -69,6 +71,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.domain.engines.BusinessPulseEngine
 import space.altavox.domain.engines.TreasuryAndRunwayEngine
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
@@ -107,17 +111,27 @@ import space.altavox.ui.EngineUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.components.SubscriptionTierPill
 import space.altavox.ui.screens.engines.RadialGoalArcGauge
+import space.altavox.ui.theme.BrandDeepGreen
+import space.altavox.ui.theme.BrandDeepGreenMid
+import space.altavox.ui.theme.BrandDeepNavy
+import space.altavox.ui.theme.BrandEmerald
+import space.altavox.ui.theme.BrandGold
+import space.altavox.ui.theme.BrandOnDark
+import space.altavox.ui.theme.BrandOnDarkVariant
+import space.altavox.ui.theme.BrandWhite
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
+import java.time.LocalTime
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     state: PosUiState,
@@ -140,6 +154,17 @@ fun DashboardScreen(
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
     var showAllKpis by remember { mutableStateOf(false) }
+    var hideAmounts by remember { mutableStateOf(false) }
+    val greetingHour = remember { LocalTime.now().hour }
+    val greetingText = remember(greetingHour, state.userProfile?.displayName, state.userProfile?.email, isSw) {
+        DashboardDisplayHelper.formatGreetingWithName(
+            hourOfDay = greetingHour,
+            rawDisplayName = state.userProfile?.displayName?.ifBlank { state.userProfile.email },
+            isSw = isSw
+        )
+    }
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), hideAmounts)
     val pulse = remember(
         state.sales,
         state.expenses,
@@ -162,38 +187,43 @@ fun DashboardScreen(
         )
     }
 
+    PullToRefreshBox(
+        isRefreshing = state.isDashboardRefreshing,
+        onRefresh = onRefreshDashboard,
+        modifier = Modifier.fillMaxSize()
+    ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("dashboard_lazy_list"),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            val heroStart = MaterialTheme.colorScheme.primaryContainer
-            val heroEnd = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-            val heroRingColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-            val heroAccentColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f)
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_hero_card"),
+                shape = RoundedCornerShape(24.dp),
                 color = Color.Transparent,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                tonalElevation = 2.dp
+                border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.28f)),
+                shadowElevation = 4.dp
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(listOf(heroStart, heroEnd)))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(BrandDeepGreen, BrandDeepGreenMid, BrandDeepNavy)
+                            )
+                        )
                         .drawBehind {
                             drawCircle(
-                                color = heroRingColor,
-                                radius = size.height * 0.65f,
-                                center = Offset(size.width * 0.92f, size.height * 0.18f)
+                                color = BrandEmerald.copy(alpha = 0.14f),
+                                radius = size.height * 0.68f,
+                                center = Offset(size.width * 0.94f, size.height * 0.10f)
                             )
                             drawCircle(
-                                color = heroAccentColor,
-                                radius = size.height * 0.42f,
-                                center = Offset(size.width * 0.78f, size.height * 0.92f)
+                                color = BrandGold.copy(alpha = 0.11f),
+                                radius = size.height * 0.44f,
+                                center = Offset(size.width * 0.80f, size.height * 0.98f)
                             )
                         }
                 ) {
@@ -218,14 +248,15 @@ fun DashboardScreen(
                             } else {
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    color = BrandWhite.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, BrandWhite.copy(alpha = 0.18f)),
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             Icons.Filled.Store,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = BrandGold,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
@@ -233,8 +264,16 @@ fun DashboardScreen(
                             }
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                Text(
+                                    text = greetingText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BrandGold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -242,7 +281,7 @@ fun DashboardScreen(
                                     Text(
                                         text = state.activeBusiness?.name ?: "Universal POS",
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = BrandWhite,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -257,85 +296,145 @@ fun DashboardScreen(
                                 Text(
                                     text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                    color = BrandOnDarkVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+
+                        // Prominent Today's Revenue spotlight with privacy toggle
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = BrandWhite.copy(alpha = 0.09f),
+                            border = BorderStroke(1.dp, BrandWhite.copy(alpha = 0.14f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isSw) "Mapato ya leo" else "Today's revenue",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = BrandOnDarkVariant
+                                    )
+                                    Text(
+                                        text = displayMoney(metrics.todaySalesMinor),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = BrandWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("dashboard_hero_today_revenue")
+                                    )
+                                    Text(
+                                        text = if (isSw) {
+                                            "${metrics.todayTransactionCount} mauzo leo · Vuta chini kusasisha"
+                                        } else {
+                                            "${metrics.todayTransactionCount} sales today · Pull down to refresh"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrandOnDarkVariant.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                PrivacyBalanceToggleButton(
+                                    hidden = hideAmounts,
+                                    isSw = isSw,
+                                    onToggle = { hideAmounts = !hideAmounts },
+                                    containerColor = BrandWhite.copy(alpha = 0.14f),
+                                    contentColor = BrandWhite
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp)) {
                                 SyncStatusPill(
                                     isOffline = state.isOfflineMode,
                                     hasInternet = hasInternet,
                                     isRefreshing = state.isDashboardRefreshing,
                                     lastSyncMs = state.lastDashboardSyncEpochMs,
-                                    isSw = isSw
+                                    isSw = isSw,
+                                    onDarkHero = true
                                 )
                             }
-                        }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalIconButton(
-                                onClick = onRefreshDashboard,
-                                enabled = !state.isDashboardRefreshing,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dashboard_refresh_firestore_button"),
-                                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                                    contentColor = MaterialTheme.colorScheme.primary,
-                                    disabledContentColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                                )
-                            ) {
-                                if (state.isDashboardRefreshing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                FilledTonalIconButton(
+                                    onClick = onRefreshDashboard,
+                                    enabled = !state.isDashboardRefreshing,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("dashboard_refresh_firestore_button"),
+                                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = BrandWhite.copy(alpha = 0.14f),
+                                        contentColor = BrandWhite,
+                                        disabledContentColor = BrandOnDark.copy(alpha = 0.6f)
                                     )
-                                } else {
+                                ) {
+                                    if (state.isDashboardRefreshing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = BrandWhite
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Filled.Sync,
+                                            contentDescription = "Refresh dashboard from Firestore",
+                                            tint = BrandWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                FilledTonalIconButton(
+                                    onClick = onOpenQrScanner,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("dashboard_scan_qr_button"),
+                                    colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = BrandWhite.copy(alpha = 0.14f),
+                                        contentColor = BrandWhite
+                                    )
+                                ) {
                                     Icon(
-                                        Icons.Filled.Sync,
-                                        contentDescription = "Refresh dashboard from Firestore",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        Icons.Filled.QrCodeScanner,
+                                        contentDescription = "Scan QR or barcode",
+                                        tint = BrandWhite,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
-                            }
-                            FilledTonalIconButton(
-                                onClick = onOpenQrScanner,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dashboard_scan_qr_button"),
-                                colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                                    contentColor = MaterialTheme.colorScheme.primary
-                                )
-                            ) {
-                                Icon(
-                                    Icons.Filled.QrCodeScanner,
-                                    contentDescription = "Scan QR or barcode",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Button(
-                                onClick = onNavigateToPos,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("dashboard_open_pos_button"),
-                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
-                            ) {
-                                Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.pos)
+                                Button(
+                                    onClick = onNavigateToPos,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("dashboard_open_pos_button"),
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                        containerColor = BrandEmerald,
+                                        contentColor = BrandDeepNavy
+                                    ),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.pos, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                    }
                         if (state.isPlatformAdmin) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -511,10 +610,11 @@ fun DashboardScreen(
                     ) {
                         KpiCard(
                             title = strings.todaySales,
-                            value = MoneyFormatter.format(metrics.todaySalesMinor, currency),
+                            value = displayMoney(metrics.todaySalesMinor),
                             icon = Icons.AutoMirrored.Filled.TrendingUp,
                             accent = posColors.success,
                             subtitle = if (isSw) "${metrics.todayTransactionCount} miamala leo" else "${metrics.todayTransactionCount} sales today",
+                            onClick = { onNavigateRoute("REPORTS:SALE_SUMMARY") },
                             modifier = Modifier.weight(1f).testTag("dashboard_kpi_daily_sales")
                         )
                         KpiCard(
@@ -523,6 +623,7 @@ fun DashboardScreen(
                             icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             accent = MaterialTheme.colorScheme.tertiary,
                             subtitle = if (isSw) "${metrics.todayTransactionCount} leo" else "${metrics.todayTransactionCount} today",
+                            onClick = { onNavigateRoute("HOME") },
                             modifier = Modifier.weight(1f).testTag("dashboard_kpi_total_transactions")
                         )
                         KpiCard(
@@ -535,11 +636,12 @@ fun DashboardScreen(
                             } else {
                                 "${metrics.lowStockProducts.size} low · ${metrics.outOfStockProducts.size} out"
                             },
+                            onClick = onNavigateToInventory,
                             modifier = Modifier.weight(1f).testTag("dashboard_kpi_low_stock_alerts")
                         )
                         KpiCard(
                             title = strings.netProfit,
-                            value = MoneyFormatter.format(metrics.netProfitMinor, currency),
+                            value = displayMoney(metrics.netProfitMinor),
                             icon = Icons.Filled.Storefront,
                             accent = if (metrics.netProfitMinor >= 0) posColors.success else posColors.danger,
                             subtitle = if (metrics.netProfitMinor >= 0) {
@@ -547,6 +649,7 @@ fun DashboardScreen(
                             } else {
                                 if (isSw) "Hasara" else "Running at a loss"
                             },
+                            onClick = { onNavigateRoute("REPORTS:PROFIT_AND_LOSS") },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -561,10 +664,10 @@ fun DashboardScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             maxItemsInEachRow = columns
                         ) {
-                            KpiCard(strings.monthSales, MoneyFormatter.format(metrics.monthSalesMinor, currency), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f))
-                            KpiCard(strings.grossProfit, MoneyFormatter.format(metrics.grossProfitMinor, currency), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f))
-                            KpiCard(strings.expenses, MoneyFormatter.format(metrics.totalExpensesMinor, currency), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f))
-                            KpiCard(strings.inventoryValuation, MoneyFormatter.format(metrics.inventoryValuationMinor, currency), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+                            KpiCard(strings.monthSales, displayMoney(metrics.monthSalesMinor), Icons.Filled.AttachMoney, posColors.accentBlue, Modifier.weight(1f), onClick = { onNavigateRoute("REPORTS:SALE_SUMMARY") })
+                            KpiCard(strings.grossProfit, displayMoney(metrics.grossProfitMinor), Icons.AutoMirrored.Filled.TrendingUp, posColors.success, Modifier.weight(1f), onClick = { onNavigateRoute("REPORTS:PROFIT_AND_LOSS") })
+                            KpiCard(strings.expenses, displayMoney(metrics.totalExpensesMinor), Icons.AutoMirrored.Filled.TrendingDown, posColors.warning, Modifier.weight(1f), onClick = { onNavigateRoute("FINANCE:EXPENSES") })
+                            KpiCard(strings.inventoryValuation, displayMoney(metrics.inventoryValuationMinor), Icons.Filled.Inventory2, MaterialTheme.colorScheme.secondary, Modifier.weight(1f), onClick = onNavigateToInventory)
                         }
                     }
                     }
@@ -603,7 +706,7 @@ fun DashboardScreen(
                                 Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = null, tint = posColors.success, modifier = Modifier.size(16.dp))
                             }
                             Text(
-                                MoneyFormatter.format(receivablesDue, currency),
+                                displayMoney(receivablesDue),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.ExtraBold,
@@ -631,7 +734,7 @@ fun DashboardScreen(
                                 Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null, tint = posColors.warning, modifier = Modifier.size(16.dp))
                             }
                             Text(
-                                MoneyFormatter.format(payablesDue, currency),
+                                displayMoney(payablesDue),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.ExtraBold,
@@ -658,9 +761,9 @@ fun DashboardScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(if (isSw) "Mauzo ya Mwezi Huu" else "Sales Overview (This Month)", style = MaterialTheme.typography.labelMedium, color = posColors.mutedText)
-                            Text(MoneyFormatter.format(metrics.monthSalesMinor, currency), style = MaterialTheme.typography.titleLarge, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
+                            Text(displayMoney(metrics.monthSalesMinor), style = MaterialTheme.typography.titleLarge, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                             Text(
-                                (if (isSw) "Mwezi uliopita: " else "Prev month: ") + MoneyFormatter.format(metrics.prevMonthSalesMinor, currency),
+                                (if (isSw) "Mwezi uliopita: " else "Prev month: ") + displayMoney(metrics.prevMonthSalesMinor),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = JetBrainsMonoFamily,
                                 color = posColors.mutedText
@@ -1218,6 +1321,7 @@ fun DashboardScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1235,15 +1339,14 @@ private fun KpiCard(
     icon: ImageVector,
     accent: Color,
     modifier: Modifier = Modifier,
-    subtitle: String? = null
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null
 ) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, LocalPosColors.current.border)
-    ) {
+    val cardColors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    val cardBorder = BorderStroke(1.dp, LocalPosColors.current.border)
+    val cardShape = RoundedCornerShape(18.dp)
+    val cardElevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1273,11 +1376,50 @@ private fun KpiCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null || onClick != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            subtitle.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onClick != null) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = LocalPosColors.current.mutedText.copy(alpha = 0.7f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+    if (onClick != null) {
+        Card(
+            onClick = onClick,
+            modifier = modifier.minimumInteractiveComponentSize(),
+            shape = cardShape,
+            colors = cardColors,
+            elevation = cardElevation,
+            border = cardBorder
+        ) { content() }
+    } else {
+        Card(
+            modifier = modifier,
+            shape = cardShape,
+            colors = cardColors,
+            elevation = cardElevation,
+            border = cardBorder
+        ) { content() }
     }
 }
 
@@ -1349,7 +1491,14 @@ private fun RankedRow(rank: Int, label: String, detail: String, value: String, f
 }
 
 @Composable
-private fun SyncStatusPill(isOffline: Boolean, hasInternet: Boolean, isRefreshing: Boolean, lastSyncMs: Long?, isSw: Boolean) {
+private fun SyncStatusPill(
+    isOffline: Boolean,
+    hasInternet: Boolean,
+    isRefreshing: Boolean,
+    lastSyncMs: Long?,
+    isSw: Boolean,
+    onDarkHero: Boolean = false
+) {
     val posColors = LocalPosColors.current
     val online = hasInternet && !isOffline
     val statusText = when {
@@ -1361,21 +1510,37 @@ private fun SyncStatusPill(isOffline: Boolean, hasInternet: Boolean, isRefreshin
         val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
         (if (isSw) " · Imesasishwa " else " · Synced ") + time
     }.orEmpty()
+    val containerColor = when {
+        onDarkHero -> BrandWhite.copy(alpha = 0.14f)
+        online -> posColors.successContainer
+        else -> posColors.warningContainer
+    }
+    val dotColor = when {
+        onDarkHero && online -> BrandEmerald
+        onDarkHero -> BrandGold
+        online -> posColors.success
+        else -> posColors.warning
+    }
+    val textColor = when {
+        onDarkHero -> BrandWhite
+        online -> posColors.success
+        else -> posColors.warning
+    }
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (online) posColors.successContainer else posColors.warningContainer
+        color = containerColor
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Surface(shape = RoundedCornerShape(50), color = if (online) posColors.success else posColors.warning, modifier = Modifier.size(7.dp)) {}
+            Surface(shape = RoundedCornerShape(50), color = dotColor, modifier = Modifier.size(7.dp)) {}
             Text(
                 statusText + lastText,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = if (online) posColors.success else posColors.warning,
+                color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -218,7 +218,8 @@ jobs:
             --title "$RELEASE_TITLE" \
             --target "$GITHUB_SHA" \
             --notes-file "$NOTES_FILE" \
-            --latest
+            --prerelease \
+            --latest=false
 
           rm -f "$NOTES_FILE"
 

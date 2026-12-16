@@ -18,6 +18,7 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okio.Buffer
+import space.altavox.domain.catalog.CatalogImageStoragePath
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -56,6 +57,7 @@ class InlineCatalogImageFetcher(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? {
+        if (data.dataUri.length > CatalogImageStoragePath.MAX_DATA_URI_CHARS) return null
         val markerIdx = data.dataUri.indexOf(";base64,", ignoreCase = true)
         if (markerIdx <= 0) return null
         val header = data.dataUri.substring(0, markerIdx)

@@ -1,5 +1,10 @@
 package space.altavox.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PointOfSale
@@ -45,6 +51,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,11 +60,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,8 +75,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
+import space.altavox.domain.finance.HomeTxDateRange
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.Expense
@@ -92,6 +105,7 @@ import space.altavox.ui.hardware.rememberSeamlessReceiptPrinter
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.text.SimpleDateFormat
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
@@ -135,7 +149,7 @@ private sealed class UnifiedTxRow(val sortSeconds: Long) {
         UnifiedTxRow(expense.createdAt?.seconds ?: 0L)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeTransactionsScreen(
     state: PosUiState,
@@ -160,8 +174,10 @@ fun HomeTransactionsScreen(
         prefsStore = prefsStore
     )
 
+    val haptic = LocalHapticFeedback.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
+    var dateRange by remember { mutableStateOf(HomeTxDateRange.ALL) }
     var typeFilter by remember { mutableStateOf(HomeTxFilter.ALL) }
     var paymentFilter by remember { mutableStateOf(HomeTxPaymentFilter.ALL) }
     var showAddTxMenu by remember { mutableStateOf(false) }
@@ -184,9 +200,25 @@ fun HomeTransactionsScreen(
         (saleRows + poRows + expRows).sortedByDescending { it.sortSeconds }
     }
 
-    val reportableSales = remember(state.sales) { state.sales.filterNot { it.status.equals("VOIDED", ignoreCase = true) } }
+    val zoneId = remember(tz) { runCatching { ZoneId.of(tz) }.getOrElse { ZoneId.systemDefault() } }
+    val dateScopedRows = remember(unifiedRows, dateRange, zoneId) {
+        if (dateRange == HomeTxDateRange.ALL) unifiedRows
+        else {
+            val nowMs = System.currentTimeMillis()
+            unifiedRows.filter { dateRange.matches(it.sortSeconds, nowMs, zoneId) }
+        }
+    }
+
+    val reportableSales = remember(dateScopedRows) {
+        dateScopedRows.mapNotNull { (it as? UnifiedTxRow.SaleRow)?.sale }
+            .filterNot { it.status.equals("VOIDED", ignoreCase = true) }
+    }
+    val scopedExpenses = remember(dateScopedRows) {
+        dateScopedRows.mapNotNull { (it as? UnifiedTxRow.ExpenseRow)?.expense }
+    }
     val grossSalesMinor = remember(reportableSales) { reportableSales.sumOf { it.totalMinor.coerceAtLeast(0L) } }
-    val expensesMinor = remember(state.expenses) { state.expenses.sumOf { it.amountMinor.coerceAtLeast(0L) } }
+    val expensesMinor = remember(scopedExpenses) { scopedExpenses.sumOf { it.amountMinor.coerceAtLeast(0L) } }
+    val netCashMinor = grossSalesMinor - expensesMinor
     val receivableMinor = remember(reportableSales) {
         reportableSales.sumOf { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor).coerceAtLeast(0L) }
     }
@@ -194,9 +226,9 @@ fun HomeTransactionsScreen(
         reportableSales.count { (it.totalMinor - it.paidMinor).coerceAtLeast(it.dueAmountMinor) > 0L }
     }
 
-    val filteredRows = remember(unifiedRows, searchQuery, typeFilter, paymentFilter, currency) {
+    val filteredRows = remember(dateScopedRows, searchQuery, typeFilter, paymentFilter, currency) {
         val q = searchQuery.trim()
-        unifiedRows.filter { row ->
+        dateScopedRows.filter { row ->
             val matchesType = when (typeFilter) {
                 HomeTxFilter.ALL -> true
                 HomeTxFilter.SALE -> row is UnifiedTxRow.SaleRow
@@ -247,16 +279,22 @@ fun HomeTransactionsScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            TabRow(selectedTabIndex = selectedTab) {
+            SecondaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 0
+                    },
                     text = { Text(if (sw) "Miamala" else "Transaction Details") },
                     modifier = Modifier.testTag("home_tab_transactions")
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 1
+                    },
                     text = { Text(if (sw) "Wateja & Wauzaji" else "Party Details") },
                     modifier = Modifier.testTag("home_tab_parties")
                 )
@@ -303,6 +341,7 @@ fun HomeTransactionsScreen(
                         tag = "home_quick_show_all"
                     ) {
                         selectedTab = 0
+                        dateRange = HomeTxDateRange.ALL
                         typeFilter = HomeTxFilter.ALL
                         paymentFilter = HomeTxPaymentFilter.ALL
                         searchQuery = ""
@@ -310,7 +349,14 @@ fun HomeTransactionsScreen(
                 }
             }
 
-            if (selectedTab == 0) {
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                label = "home_tab_content"
+            ) { currentTab ->
+            if (currentTab == 0) {
+                Column(modifier = Modifier.fillMaxSize()) {
                 // Live, data-derived financial pulse. No demo or synthetic figures.
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -318,38 +364,65 @@ fun HomeTransactionsScreen(
                 ) {
                     item {
                         TransactionMetricCard(
-                            label = "Gross sales",
+                            label = if (sw) "Mauzo ghafi" else "Gross sales",
                             value = MoneyFormatter.format(grossSalesMinor, currency),
-                            detail = "${reportableSales.size} invoices",
+                            detail = if (sw) "ankara ${reportableSales.size}" else "${reportableSales.size} invoices",
+                            accent = posColors.success,
                             modifier = Modifier.width(156.dp).testTag("home_metric_gross_sales")
                         )
                     }
                     item {
                         TransactionMetricCard(
-                            label = "Expenses",
+                            label = if (sw) "Matumizi" else "Expenses",
                             value = MoneyFormatter.format(expensesMinor, currency),
-                            detail = "${state.expenses.size} entries",
+                            detail = if (sw) "kumbukumbu ${scopedExpenses.size}" else "${scopedExpenses.size} entries",
+                            accent = posColors.warning,
                             modifier = Modifier.width(156.dp).testTag("home_metric_expenses")
                         )
                     }
                     item {
                         TransactionMetricCard(
-                            label = "Receivable",
+                            label = if (sw) "Salio halisi" else "Net cash",
+                            value = MoneyFormatter.format(netCashMinor, currency),
+                            detail = if (netCashMinor >= 0L) (if (sw) "Ziada" else "Surplus") else (if (sw) "Nakisi" else "Deficit"),
+                            accent = if (netCashMinor >= 0L) posColors.success else posColors.danger,
+                            modifier = Modifier.width(156.dp).testTag("home_metric_net_cash")
+                        )
+                    }
+                    item {
+                        TransactionMetricCard(
+                            label = if (sw) "Madeni (wateja)" else "Receivable",
                             value = MoneyFormatter.format(receivableMinor, currency),
-                            detail = "${receivableCount} open",
+                            detail = if (sw) "${receivableCount} wazi" else "$receivableCount open",
+                            accent = posColors.accentBlue,
                             modifier = Modifier.width(156.dp).testTag("home_metric_receivables")
                         )
                     }
                 }
 
+                Spacer(Modifier.height(8.dp))
+
                 Column(
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("home_tx_search_clear")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = if (sw) "Futa utafutaji" else "Clear search"
+                                    )
+                                }
+                            }
+                        } else null,
                         placeholder = {
                             Text(
                                 if (sw) "Tafuta namba ya risiti, mteja, muuzaji au kategoria"
@@ -364,12 +437,27 @@ fun HomeTransactionsScreen(
                             unfocusedBorderColor = posColors.border
                         )
                     )
-                    val filterCounts = remember(unifiedRows) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(HomeTxDateRange.entries) { range ->
+                            FilterChip(
+                                selected = dateRange == range,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    dateRange = range
+                                },
+                                label = { Text(range.label(sw)) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_date_filter_${range.name.lowercase()}")
+                            )
+                        }
+                    }
+                    val filterCounts = remember(dateScopedRows) {
                         var salesCount = 0
                         var purchaseCount = 0
                         var expenseCount = 0
                         var overdueCount = 0
-                        unifiedRows.forEach { row ->
+                        dateScopedRows.forEach { row ->
                             when (row) {
                                 is UnifiedTxRow.SaleRow -> {
                                     salesCount++
@@ -383,7 +471,7 @@ fun HomeTransactionsScreen(
                             }
                         }
                         mapOf(
-                            HomeTxFilter.ALL to unifiedRows.size,
+                            HomeTxFilter.ALL to dateScopedRows.size,
                             HomeTxFilter.SALE to salesCount,
                             HomeTxFilter.PURCHASE to purchaseCount,
                             HomeTxFilter.EXPENSE to expenseCount,
@@ -406,12 +494,12 @@ fun HomeTransactionsScreen(
                                 selected = typeFilter == f,
                                 onClick = { typeFilter = f },
                                 label = { Text("$chipLabel ($chipCount)") },
-                                modifier = Modifier.testTag("home_filter_${f.name.lowercase()}")
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("home_filter_${f.name.lowercase()}")
                             )
                         }
                     }
-                    val paymentCounts = remember(unifiedRows) {
-                        val payableRows = unifiedRows.filter {
+                    val paymentCounts = remember(dateScopedRows) {
+                        val payableRows = dateScopedRows.filter {
                             it !is UnifiedTxRow.ExpenseRow &&
                                 !(it is UnifiedTxRow.SaleRow && it.sale.status.equals("VOIDED", ignoreCase = true))
                         }
@@ -442,18 +530,31 @@ fun HomeTransactionsScreen(
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(HomeTxPaymentFilter.entries) { f ->
+                            val payLabel = if (sw) {
+                                when (f) {
+                                    HomeTxPaymentFilter.ALL -> "Malipo yote"
+                                    HomeTxPaymentFilter.PAID -> "Yamelipwa"
+                                    HomeTxPaymentFilter.PARTIAL -> "Sehemu"
+                                    HomeTxPaymentFilter.UNPAID -> "Hayajalipwa"
+                                }
+                            } else f.label
                             FilterChip(
                                 selected = paymentFilter == f,
                                 onClick = { paymentFilter = f },
-                                label = { Text("${f.label} (${paymentCounts[f] ?: 0})") },
-                                modifier = Modifier.testTag("home_payment_filter_${f.name.lowercase()}")
+                                label = { Text("$payLabel (${paymentCounts[f] ?: 0})") },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("home_payment_filter_${f.name.lowercase()}")
                             )
                         }
                     }
                 }
 
+                PullToRefreshBox(
+                    isRefreshing = state.isDashboardRefreshing,
+                    onRefresh = { viewModel.refreshDashboardFromFirestore() },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -632,6 +733,8 @@ fun HomeTransactionsScreen(
                         }
                     }
                 }
+                }
+                }
             } else {
                 HomePartyDetailsTab(
                     customers = state.customers,
@@ -652,6 +755,7 @@ fun HomeTransactionsScreen(
                         )
                     }
                 )
+            }
             }
         }
 
@@ -832,19 +936,28 @@ private fun TransactionMetricCard(
     label: String,
     value: String,
     detail: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accent: Color? = null
 ) {
+    val borderColor = accent?.copy(alpha = 0.28f) ?: LocalPosColors.current.border
+    val containerColor = accent?.copy(alpha = 0.08f) ?: MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)),
-        border = BorderStroke(1.dp, LocalPosColors.current.border)
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText, maxLines = 1)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = accent ?: LocalPosColors.current.mutedText,
+                fontWeight = if (accent != null) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
+            )
             Text(
                 value,
                 style = MaterialTheme.typography.bodyMedium,

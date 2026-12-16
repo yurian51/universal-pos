@@ -157,7 +157,7 @@ class AltavoxPlatformTests {
         composeRule.onNodeWithTag("about_developer_attribution").assertDoesNotExist()
         composeRule.onNodeWithTag("about_website_link").assertDoesNotExist()
         composeRule.onNodeWithText("space.altavox.universalpos").assertDoesNotExist()
-        composeRule.onNodeWithTag("about_technical_details_toggle").performClick()
+        composeRule.onNodeWithTag("about_technical_details_toggle").performScrollTo().performClick()
         composeRule.onNodeWithText("space.altavox.universalpos").assertDoesNotExist()
         composeRule.onNodeWithText("Android").performScrollTo().assertIsDisplayed()
     }

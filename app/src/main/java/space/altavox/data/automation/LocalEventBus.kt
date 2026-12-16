@@ -17,6 +17,7 @@ import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private val outboxPublishMutex = Mutex()
 private val outboxDrainMutex = Mutex()
 private const val DRAIN_BATCH_SIZE = 200
 
@@ -49,26 +50,29 @@ class LocalEventBus @Inject constructor(
                 IllegalArgumentException("Event contract requires organizationId, correlationId, and idempotencyKey")
             )
         }
-        val duplicates = eventDao.countDuplicateCorrelation(event.organizationId, event.correlationId)
-        if (duplicates > 0) {
-            return Result.failure(IllegalStateException("Duplicate correlationId ignored: ${event.correlationId}"))
+        val entity = outboxPublishMutex.withLock {
+            val duplicates = eventDao.countDuplicateCorrelation(event.organizationId, event.correlationId)
+            if (duplicates > 0) {
+                return Result.failure(IllegalStateException("Duplicate correlationId ignored: ${event.correlationId}"))
+            }
+            val storedPayload = JSONObject().apply {
+                put("webhookSlug", webhookSlug)
+                put("envelope", JSONObject(event.toEnvelopeJson()))
+            }.toString()
+            val candidate = OutboxEventEntity(
+                id = event.eventId,
+                businessId = event.organizationId,
+                branchId = event.branchId,
+                eventType = event.eventType,
+                correlationId = event.correlationId,
+                payloadVersion = 1,
+                payloadJson = storedPayload,
+                status = OfflineSyncStates.QUEUED,
+                createdEpochMs = event.epochMs
+            )
+            eventDao.insertEvent(candidate)
+            candidate
         }
-        val storedPayload = JSONObject().apply {
-            put("webhookSlug", webhookSlug)
-            put("envelope", JSONObject(event.toEnvelopeJson()))
-        }.toString()
-        val entity = OutboxEventEntity(
-            id = event.eventId,
-            businessId = event.organizationId,
-            branchId = event.branchId,
-            eventType = event.eventType,
-            correlationId = event.correlationId,
-            payloadVersion = 1,
-            payloadJson = storedPayload,
-            status = OfflineSyncStates.QUEUED,
-            createdEpochMs = event.epochMs
-        )
-        eventDao.insertEvent(entity)
         _liveEvents.tryEmit(event)
         if (triggerWorkManager) {
             runCatching { backgroundSyncService.triggerImmediateSync(event.organizationId) }

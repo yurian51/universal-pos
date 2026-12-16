@@ -6,10 +6,16 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.BorderStroke
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
@@ -422,12 +428,13 @@ fun PosAppScaffold(
         }
     }
 
+    val haptic = LocalHapticFeedback.current
     fun labelFor(dest: PosNavDestination): String = when (dest) {
         PosNavDestination.PLATFORM_ADMIN -> if (state.language == "sw") "Utawala Mkuu" else "Admin Console"
-        PosNavDestination.HOME -> "Home"
+        PosNavDestination.HOME -> if (state.language == "sw") "Nyumbani" else "Home"
         PosNavDestination.DASHBOARD -> state.strings.dashboard
-        PosNavDestination.MENU -> "Menu"
-        PosNavDestination.DESKTOP_APP -> "Get Desktop App"
+        PosNavDestination.MENU -> if (state.language == "sw") "Menyu" else "Menu"
+        PosNavDestination.DESKTOP_APP -> if (state.language == "sw") "Pata App ya Kompyuta" else "Get Desktop App"
         PosNavDestination.POS -> state.strings.pos
         PosNavDestination.DOCUMENTS -> state.strings.documents
         PosNavDestination.ONLINE_STORE -> state.strings.onlineStore
@@ -1333,7 +1340,12 @@ fun PosAppScaffold(
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .selectable(
                                                     selected = selected,
-                                                    onClick = { activeDest = dest },
+                                                    onClick = {
+                                                        if (!selected) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            activeDest = dest
+                                                        }
+                                                    },
                                                     role = Role.Tab
                                                 )
                                                 .testTag("bottom_tab_${dest.name.lowercase()}")
@@ -1356,6 +1368,22 @@ fun PosAppScaffold(
                                                 modifier = Modifier.size(19.dp),
                                                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            if (dest == PosNavDestination.POS && state.cartItems.isNotEmpty()) {
+                                                Surface(
+                                                    modifier = Modifier.align(Alignment.TopEnd),
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                ) {
+                                                    Text(
+                                                        if (state.cartItems.size > 99) "99+" else state.cartItems.size.toString(),
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 8.sp,
+                                                        color = MaterialTheme.colorScheme.onPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
                                             if (dest == PosNavDestination.COMMAND_CENTER && unreadChatCount > 0) {
                                                 Surface(
                                                     modifier = Modifier.align(Alignment.TopEnd),
@@ -1445,7 +1473,12 @@ fun PosAppScaffold(
                             branchName = state.activeBranch?.name.orEmpty(),
                             workspaceLogoBase64 = state.activeBusiness?.logoBase64.orEmpty(),
                             workspaceLogoUrl = state.activeBusiness?.logoUrl.orEmpty(),
-                            onSelect = { activeDest = it },
+                            onSelect = {
+                                if (activeDest != it) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    activeDest = it
+                                }
+                            },
                             modifier = Modifier.width(224.dp).fillMaxHeight()
                         )
                         Box(
@@ -1457,7 +1490,12 @@ fun PosAppScaffold(
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (activeDest) {
+                        AnimatedContent(
+                            targetState = activeDest,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                            label = "pos_scaffold_destination"
+                        ) { targetDest ->
+                        when (targetDest) {
                             PosNavDestination.PLATFORM_ADMIN -> PlatformAdminScreen(
                                 state = state,
                                 viewModel = viewModel,
@@ -1866,6 +1904,7 @@ fun PosAppScaffold(
                                     }
                                 }
                             )
+                        }
                         }
                     }
                 }

@@ -79,18 +79,18 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             RAW_TAG="${GITHUB_REF_NAME#v}"
-            VERSION_CODE="$((2 + GITHUB_RUN_NUMBER))"
+            VERSION_CODE="$((3 + GITHUB_RUN_NUMBER))"
             VERSION_NAME="${RAW_TAG}"
             DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
             RELEASE_CHANNEL="GITHUB_TAG"
           elif [[ "${GITHUB_REF}" == "refs/heads/main" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            VERSION_CODE="$((2 + GITHUB_RUN_NUMBER))"
-            VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+            VERSION_CODE="$((3 + GITHUB_RUN_NUMBER))"
+            VERSION_NAME="1.2.${GITHUB_RUN_NUMBER}"
             DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest"
             RELEASE_CHANNEL="MAIN_CI"
           else
-            VERSION_CODE="2"
-            VERSION_NAME="1.1.0-pr.${GITHUB_RUN_NUMBER}"
+            VERSION_CODE="3"
+            VERSION_NAME="1.2.0-pr.${GITHUB_RUN_NUMBER}"
             DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest"
             RELEASE_CHANNEL="BRANCH_CI"
           fi
@@ -223,6 +223,14 @@ jobs:
           sha256sum "$AAB" | tee "${AAB}.sha256"
           (cd src/releases && sha256sum app-debug.apk app-debug.aab > SHA256SUMS.debug.txt)
 
+      - name: Verify Release Kotlin compilation (unsigned)
+        if: ${{ env.RELEASE_SIGNING_CONFIGURED != 'true' }}
+        run: >
+          ./scripts/with-firebase-config.sh gradle :app:compileReleaseKotlin
+          -PappVersionCode="${EFFECTIVE_VERSION_CODE}"
+          -PappVersionName="${EFFECTIVE_VERSION_NAME}"
+          --stacktrace
+
       - name: Build signed Release APK and AAB
         if: ${{ env.RELEASE_SIGNING_CONFIGURED == 'true' }}
         env:
@@ -259,7 +267,16 @@ jobs:
             sha256sum app-release.aab > app-release.aab.sha256
             sha256sum app-release.apk app-release.aab > SHA256SUMS.txt
           )
-          apksigner verify --verbose "$APK"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$APKSIGNER" ]; then
+            SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+            APKSIGNER="$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner binary not found on PATH or under Android SDK build-tools."
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK"
           echo "apk_sha256=${APK_HASH}" >> "$GITHUB_OUTPUT"
           echo "aab_sha256=${AAB_HASH}" >> "$GITHUB_OUTPUT"
           echo "signature_verified=true" >> "$GITHUB_OUTPUT"
@@ -363,7 +380,7 @@ jobs:
             echo "- Website: https://altavox.space"
             echo "- Ref: ${GITHUB_REF}"
             echo "- Commit: ${GITHUB_SHA}"
-            echo "- Version: v${EFFECTIVE_VERSION_NAME:-1.1.0} (code ${EFFECTIVE_VERSION_CODE:-2})"
+            echo "- Version: v${EFFECTIVE_VERSION_NAME:-1.2.0} (code ${EFFECTIVE_VERSION_CODE:-3})"
             echo "- Gradle: 9.3.1"
             echo "- Signed release: ${RELEASE_SIGNING_CONFIGURED:-false}"
             echo "- Firebase App Distribution: ${FIREBASE_DIST_ENABLED:-false}"
@@ -398,7 +415,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm ci
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "::notice::Root package-lock.json is missing; running npm install."
+            npm install --no-audit --no-fund
+          fi
           (cd functions && npm install --no-audit --no-fund)
 
       - name: Run Firestore security rules and Cloud Functions tests
@@ -424,10 +446,22 @@ jobs:
         run: |
           set -euo pipefail
           SA_FILE="${RUNNER_TEMP}/firebase-deploy-sa.json"
-          trap 'rm -f "$SA_FILE"' EXIT
+          TEMP_FUNCTIONS_ENV=""
+          cleanup() {
+            rm -f "$SA_FILE"
+            if [ -n "$TEMP_FUNCTIONS_ENV" ]; then
+              rm -f "$TEMP_FUNCTIONS_ENV"
+            fi
+          }
+          trap cleanup EXIT
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$SA_FILE"
           chmod 600 "$SA_FILE"
           export GOOGLE_APPLICATION_CREDENTIALS="$SA_FILE"
+
+          if [ -n "${FIRESTORE_DATABASE_ID:-}" ] && [ ! -f functions/.env ]; then
+            printf 'FIRESTORE_DATABASE_ID=%s\n' "${FIRESTORE_DATABASE_ID}" > functions/.env
+            TEMP_FUNCTIONS_ENV="functions/.env"
+          fi
 
           npx --yes firebase-tools@13 deploy \
             --only firestore:rules,firestore:indexes,functions \

@@ -220,6 +220,7 @@ class PosRepository(
     private val localEventBus: space.altavox.data.automation.LocalEventBus? = null
 ) {
     private val offlineExpenseSyncMutex = Mutex()
+    private val offlineSaleSyncMutex = Mutex()
 
     private fun validateLocationCoordinates(latitude: Double?, longitude: Double?, accuracyMeters: Double?) {
         require((latitude == null) == (longitude == null)) { "Latitude and longitude must be provided together." }
@@ -4511,7 +4512,8 @@ class PosRepository(
                 discountAppliedBy = discountAppliedBy,
                 promoCode = normalizedPromoCode,
                 discountSource = discountSource,
-                dueDateIso = dueDateIso.trim().take(32)
+                dueDateIso = dueDateIso.trim().take(32),
+                cashSessionId = activeCashSessionId.orEmpty().trim()
             )
         }
 
@@ -5120,7 +5122,8 @@ class PosRepository(
                     reason = "Promo service unavailable (${e.code.name})",
                     promoCode = normalizedPromoCode,
                     discountSource = discountSource,
-                    dueDateIso = dueDateIso.trim().take(32)
+                    dueDateIso = dueDateIso.trim().take(32),
+                    cashSessionId = activeCashSessionId.orEmpty().trim()
                 )
             } else {
                 Result.failure(e)
@@ -5157,7 +5160,8 @@ class PosRepository(
                     reason = "Network unavailable (${e.code.name})",
                     promoCode = normalizedPromoCode,
                     discountSource = discountSource,
-                    dueDateIso = dueDateIso.trim().take(32)
+                    dueDateIso = dueDateIso.trim().take(32),
+                    cashSessionId = activeCashSessionId.orEmpty().trim()
                 )
             } else {
                 handleFirestoreError(e, OperationType.WRITE, "businesses/${business.id}/sales")
@@ -5203,7 +5207,8 @@ class PosRepository(
         discountAppliedBy: String = "",
         promoCode: String = "",
         discountSource: String = "NONE",
-        dueDateIso: String = ""
+        dueDateIso: String = "",
+        cashSessionId: String = ""
     ): Result<SaleSubmissionResult> {
         val database = localDb
             ?: return Result.failure(IllegalStateException("Offline database unavailable"))
@@ -5346,7 +5351,8 @@ class PosRepository(
             } else {
                 reason
             },
-            requestFingerprint = requestFingerprint
+            requestFingerprint = requestFingerprint,
+            cashSessionId = cashSessionId.trim().take(128)
         )
 
         return try {
@@ -5445,29 +5451,63 @@ class PosRepository(
         business: Business,
         cashierName: String,
         cashierRole: String
-    ): SyncRunSummary {
-        val queueDao = localDb?.offlineSaleQueueDao() ?: return SyncRunSummary(0, 0, 0)
+    ): SyncRunSummary = offlineSaleSyncMutex.withLock {
+        val queueDao = localDb?.offlineSaleQueueDao() ?: return@withLock SyncRunSummary(0, 0, 0)
         val pending = queueDao.getPendingItems(business.id)
-        if (pending.isEmpty()) return SyncRunSummary(0, 0, 0)
+        if (pending.isEmpty()) return@withLock SyncRunSummary(0, 0, 0)
         var synced = 0
         var failed = 0
         var reconciliation = 0
 
         val uid = runCatching { requireUserId() }.getOrDefault("")
         val salePrefix = business.prefixFor("SALE")
-        var nextInvoiceSeq = runCatching {
-            val existingDocs = db.collection("businesses").document(business.id)
-                .collection("sales")
-                .resilientAdminGet(uid, platformAdminAllowed, onPermissionFallback = { _crossTenantRulesPending.value = true })
-                .documents
-            val maxExisting = existingDocs.mapNotNull { doc ->
-                val rec = doc.getString("receiptNumber").orEmpty()
-                if (rec.startsWith("$salePrefix-")) {
-                    rec.removePrefix("$salePrefix-").toLongOrNull()
-                } else null
-            }.maxOrNull() ?: 0L
-            maxExisting + 1L
-        }.getOrElse { (System.currentTimeMillis() % 900_000L) + 1L }
+        val seqDao = localDb?.documentSequenceDao()
+        val syncSeqYear = FinancialYear.labelFor(System.currentTimeMillis())
+        val syncSeqDocType = "SALE_SYNC_SEQ_${salePrefix.uppercase(java.util.Locale.ROOT).take(12)}"
+        val localNext = runCatching {
+            seqDao?.find(business.id, "ALL", syncSeqDocType, syncSeqYear)?.nextNumber ?: 1L
+        }.getOrDefault(1L)
+        val localFloor = (localNext - 1L).coerceAtLeast(0L)
+        var nextInvoiceSeq = try {
+            val existingDocs = if (uid.isNotBlank()) {
+                db.collection("businesses").document(business.id)
+                    .collection("sales")
+                    .whereArrayContains("memberUids", uid)
+                    .whereGreaterThanOrEqualTo("receiptNumber", OfflineSaleReceiptSequencer.prefixLowerBound(salePrefix))
+                    .whereLessThan("receiptNumber", OfflineSaleReceiptSequencer.prefixUpperBound(salePrefix))
+                    .orderBy("receiptNumber", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .limit(OfflineSaleReceiptSequencer.REMOTE_SCAN_LIMIT)
+                    .get()
+                    .await()
+                    .documents
+            } else {
+                emptyList()
+            }
+            OfflineSaleReceiptSequencer.computeNextSequence(
+                existingReceipts = existingDocs.mapNotNull { it.getString("receiptNumber") },
+                prefix = salePrefix,
+                localFloor = localFloor
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION) {
+                val allocated = runCatching {
+                    seqDao?.allocateNext(business.id, "ALL", syncSeqDocType, syncSeqYear, salePrefix)
+                }.getOrNull() ?: 1L
+                if (localFloor > 0L) {
+                    maxOf(allocated, localFloor + 1L)
+                } else {
+                    maxOf(allocated, (System.currentTimeMillis() % 900_000L) + 1L)
+                }
+            } else if (localFloor > 0L) {
+                localFloor + 1L
+            } else {
+                (System.currentTimeMillis() % 900_000L) + 1L
+            }
+        } catch (_: Exception) {
+            if (localFloor > 0L) localFloor + 1L else (System.currentTimeMillis() % 900_000L) + 1L
+        }
 
         val acceptNegativeOnSync = business.offlineConflictPolicy == "ACCEPT_NEGATIVE"
 
@@ -5484,7 +5524,8 @@ class PosRepository(
                         it.method == PaymentMethod.BANK_TRANSFER ||
                         it.method == PaymentMethod.CARD) && it.reference.isBlank()
                 }
-                val serverReceiptNumber = if (entry.receiptNumber.startsWith("OFF-")) {
+                val isProvisionalReceipt = entry.receiptNumber.startsWith("OFF-")
+                val serverReceiptNumber = if (isProvisionalReceipt) {
                     val assigned = "$salePrefix-${nextInvoiceSeq.toString().padStart(6, '0')}"
                     nextInvoiceSeq += 1L
                     assigned
@@ -5493,7 +5534,8 @@ class PosRepository(
                 }
                 val syncNote = listOfNotNull(
                     entry.notes.takeIf { it.isNotBlank() },
-                    "Synced from offline queue (${entry.receiptNumber} / ${entry.localId})"
+                    "Synced from offline queue (${entry.receiptNumber} / ${entry.localId})",
+                    entry.cashSessionId.takeIf { it.isNotBlank() }?.let { "origSession=$it" }
                 ).joinToString(" | ")
                 val result = completeSaleAtomic(
                     business = business,
@@ -5507,7 +5549,7 @@ class PosRepository(
                     cartDiscountMinor = entry.cartDiscountMinor,
                     cartDiscountPercent = entry.cartDiscountPercent,
                     payments = payments,
-                    activeCashSessionId = null,
+                    activeCashSessionId = entry.cashSessionId.takeIf { it.isNotBlank() },
                     idempotencyKey = entry.idempotencyKey,
                     notes = syncNote,
                     isOfflineMode = false,
@@ -5517,27 +5559,38 @@ class PosRepository(
                     tableName = entry.tableName,
                     promoCode = entry.promoCode,
                     discountSource = entry.discountSource,
-                    managerPinOverrideAuthorized = true,
+                    // Never auto-authorize offline replays: credit limits, account holds, and RBAC
+                    // must be validated online against authoritative state; rejections route to review.
+                    managerPinOverrideAuthorized = false,
                     acceptNegativeConflict = acceptNegativeOnSync
                 )
 
                 if (result.isSuccess) {
                     val committedReceipt = (result.getOrNull() as? SaleSubmissionResult.Synchronized)?.receiptNumber
                         ?: serverReceiptNumber
+                    if (isProvisionalReceipt) {
+                        runCatching {
+                            seqDao?.advanceTo(business.id, "ALL", syncSeqDocType, syncSeqYear, salePrefix, nextInvoiceSeq)
+                        }
+                    }
                     queueDao.markSynchronized(entry.localId, committedReceipt, entry.retryCount + 1)
                     synced++
                 } else {
                     val msg = result.exceptionOrNull()?.message ?: "Conflict during sync"
-                    val isConflict = msg.contains("Insufficient stock", ignoreCase = true)
-                    val paymentNeedsVerification =
-                        hasUnverifiedExternalPayment ||
-                            msg.contains("payment verification", ignoreCase = true) ||
-                            msg.contains("PENDING_VERIFICATION", ignoreCase = true)
-                    val requiresReconciliation = isConflict || paymentNeedsVerification
-                    val nextStatus = if (requiresReconciliation) "RECONCILIATION_REQUIRED" else "FAILED"
+                    val requiresReconciliation = OfflineSaleSyncPolicy.requiresReconciliation(
+                        errorMessage = msg,
+                        hasUnverifiedExternalPayment = hasUnverifiedExternalPayment
+                    )
+                    val nextStatus = if (requiresReconciliation) {
+                        OfflineSaleSyncPolicy.STATUS_RECONCILIATION_REQUIRED
+                    } else {
+                        "FAILED"
+                    }
                     queueDao.updateSyncState(entry.localId, nextStatus, entry.retryCount + 1, msg)
                     if (requiresReconciliation) reconciliation++ else failed++
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 queueDao.updateSyncState(
                     entry.localId,
@@ -5548,7 +5601,7 @@ class PosRepository(
                 failed++
             }
         }
-        return SyncRunSummary(synced, failed, reconciliation)
+        SyncRunSummary(synced, failed, reconciliation)
     }
 
     suspend fun requeueOfflineSale(localId: String, businessId: String): Result<Unit> = runCatching {
@@ -8226,7 +8279,9 @@ class PosRepository(
                 }
                 runCatching {
                     ctx.filesDir?.listFiles()?.forEach { file ->
-                        if (file.name.startsWith("n8n_vault_") && file.name.endsWith(".enc")) {
+                        val isVault = file.name.startsWith("n8n_vault_") && file.name.endsWith(".enc")
+                        val isConfig = space.altavox.data.automation.AutomationConfigStore.isConfigFileName(file.name)
+                        if (isVault || isConfig) {
                             file.delete()
                         }
                     }

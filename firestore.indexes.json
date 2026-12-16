@@ -15,6 +15,14 @@
         { "fieldPath": "promoCode", "order": "ASCENDING" },
         { "fieldPath": "expiresAt", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "sales",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "memberUids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "receiptNumber", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

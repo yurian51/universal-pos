@@ -13,8 +13,14 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Stages and installs authenticated same-device or password-protected portable Room snapshots.
@@ -25,7 +31,14 @@ object DeviceBackupRestoreManager {
     private const val DATABASE_NAME = "universal_pos_offline.db"
     const val EXPECTED_SCHEMA_VERSION = space.altavox.data.local.APP_DATABASE_VERSION
     const val MIN_RESTORABLE_SCHEMA_VERSION = 12
-    private const val RESTORE_PACKAGE_VERSION = 1
+    private const val LEGACY_RESTORE_PACKAGE_VERSION = 1
+    private const val RESTORE_PACKAGE_VERSION = 2
+    private const val ENVELOPE_TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val DEK_LENGTH_BYTES = 32
+    private const val GCM_IV_LENGTH_BYTES = 12
+    private const val GCM_TAG_LENGTH_BITS = 128
+    private const val GCM_TAG_LENGTH_BYTES = GCM_TAG_LENGTH_BITS / 8
+    private const val STREAM_CHUNK_BYTES = 8 * 1024
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
 
@@ -81,18 +94,48 @@ object DeviceBackupRestoreManager {
             }
             validateDatabase(context, candidate)
 
-            FileOutputStream(packageTemp).use { fileOutput ->
-                DataOutputStream(fileOutput).use { output ->
-                    output.writeUTF(ownerScope)
-                    output.writeInt(RESTORE_PACKAGE_VERSION)
-                    val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    output.writeInt(checksum.size)
-                    output.write(checksum)
-                    output.writeInt(bytes.size)
-                    output.write(bytes)
-                    output.flush()
-                    fileOutput.fd.sync()
+            val random = SecureRandom()
+            val dek = ByteArray(DEK_LENGTH_BYTES).also(random::nextBytes)
+            try {
+                val wrappedDek = AndroidKeystoreVault.encrypt(Base64.encodeToString(dek, Base64.NO_WRAP))
+                val iv = ByteArray(GCM_IV_LENGTH_BYTES).also(random::nextBytes)
+                val checksum = MessageDigest.getInstance("SHA-256").digest(bytes)
+                val cipher = Cipher.getInstance(ENVELOPE_TRANSFORMATION).apply {
+                    init(Cipher.ENCRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+                    updateAAD(ownerScope.toByteArray(Charsets.UTF_8))
                 }
+                val ciphertextSize = bytes.size + GCM_TAG_LENGTH_BYTES
+
+                FileOutputStream(packageTemp).use { fileOutput ->
+                    DataOutputStream(fileOutput).use { output ->
+                        output.writeUTF(ownerScope)
+                        output.writeInt(RESTORE_PACKAGE_VERSION)
+                        output.writeUTF(wrappedDek)
+                        output.writeInt(iv.size)
+                        output.write(iv)
+                        output.writeInt(checksum.size)
+                        output.write(checksum)
+                        output.writeInt(bytes.size)
+                        output.writeInt(ciphertextSize)
+                        var offset = 0
+                        while (offset < bytes.size) {
+                            val chunk = minOf(STREAM_CHUNK_BYTES, bytes.size - offset)
+                            val encrypted = cipher.update(bytes, offset, chunk)
+                            if (encrypted != null && encrypted.isNotEmpty()) {
+                                output.write(encrypted)
+                            }
+                            offset += chunk
+                        }
+                        val finalBlock = cipher.doFinal()
+                        if (finalBlock.isNotEmpty()) {
+                            output.write(finalBlock)
+                        }
+                        output.flush()
+                        fileOutput.fd.sync()
+                    }
+                }
+            } finally {
+                dek.fill(0)
             }
 
             if (pending.exists()) check(pending.delete()) {
@@ -163,38 +206,24 @@ object DeviceBackupRestoreManager {
         val expectedOwnerScope = PortableBackupArchive.ownerScopeId(ownerUid)
 
         return try {
-            DataInputStream(FileInputStream(pending)).use { input ->
-                val stagedOwnerScope = input.readUTF()
-                require(stagedOwnerScope == expectedOwnerScope) {
-                    "Staged backup belongs to a different account; current database was not changed."
-                }
-                require(input.readInt() == RESTORE_PACKAGE_VERSION) {
-                    "Unsupported staged restore package version."
-                }
-                val checksumSize = input.readInt()
-                require(checksumSize == 32) { "Staged restore checksum is invalid." }
-                val expectedChecksum = ByteArray(checksumSize).also(input::readFully)
-                val payloadSize = input.readInt()
-                require(payloadSize in 1..(128 * 1024 * 1024)) {
-                    "Staged database payload is empty or exceeds the supported size limit."
-                }
-                val digest = MessageDigest.getInstance("SHA-256")
-                FileOutputStream(replacement).use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var remaining = payloadSize
-                    while (remaining > 0) {
-                        val count = input.read(buffer, 0, minOf(buffer.size, remaining))
-                        require(count > 0) { "Staged restore package is truncated." }
-                        output.write(buffer, 0, count)
-                        digest.update(buffer, 0, count)
-                        remaining -= count
+            try {
+                DataInputStream(FileInputStream(pending)).use { input ->
+                    val stagedOwnerScope = input.readUTF()
+                    require(stagedOwnerScope == expectedOwnerScope) {
+                        "Staged backup belongs to a different account; current database was not changed."
                     }
-                    output.fd.sync()
+                    when (input.readInt()) {
+                        LEGACY_RESTORE_PACKAGE_VERSION -> unpackLegacyRestorePackage(input, replacement)
+                        RESTORE_PACKAGE_VERSION -> unpackEncryptedRestorePackage(input, stagedOwnerScope, replacement)
+                        else -> throw IllegalArgumentException("Unsupported staged restore package version.")
+                    }
                 }
-                require(MessageDigest.isEqual(expectedChecksum, digest.digest())) {
-                    "Staged restore package checksum mismatch."
-                }
-                require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
+            } catch (error: IllegalArgumentException) {
+                throw error
+            } catch (error: GeneralSecurityException) {
+                throw IllegalArgumentException("Staged restore package authentication failed.", error)
+            } catch (error: IOException) {
+                throw IllegalArgumentException("Staged restore package is unreadable or corrupted.", error)
             }
             validateDatabase(context, replacement)
 
@@ -226,6 +255,95 @@ object DeviceBackupRestoreManager {
             }
         } finally {
             replacement.delete()
+        }
+    }
+
+    private fun unpackLegacyRestorePackage(input: DataInputStream, replacement: File) {
+        val checksumSize = input.readInt()
+        require(checksumSize == 32) { "Staged restore checksum is invalid." }
+        val expectedChecksum = ByteArray(checksumSize).also(input::readFully)
+        val payloadSize = input.readInt()
+        require(payloadSize in 1..(128 * 1024 * 1024)) {
+            "Staged database payload is empty or exceeds the supported size limit."
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileOutputStream(replacement).use { output ->
+            val buffer = ByteArray(STREAM_CHUNK_BYTES)
+            var remaining = payloadSize
+            while (remaining > 0) {
+                val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                require(count > 0) { "Staged restore package is truncated." }
+                output.write(buffer, 0, count)
+                digest.update(buffer, 0, count)
+                remaining -= count
+            }
+            output.fd.sync()
+        }
+        require(MessageDigest.isEqual(expectedChecksum, digest.digest())) {
+            "Staged restore package checksum mismatch."
+        }
+        require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
+    }
+
+    private fun unpackEncryptedRestorePackage(
+        input: DataInputStream,
+        ownerScope: String,
+        replacement: File
+    ) {
+        val wrappedDek = input.readUTF()
+        require(wrappedDek.length in 1..4096) { "Staged restore key envelope is invalid." }
+        val ivSize = input.readInt()
+        require(ivSize == GCM_IV_LENGTH_BYTES) { "Staged restore IV is invalid." }
+        val iv = ByteArray(ivSize).also(input::readFully)
+        val checksumSize = input.readInt()
+        require(checksumSize == 32) { "Staged restore checksum is invalid." }
+        val expectedChecksum = ByteArray(checksumSize).also(input::readFully)
+        val payloadSize = input.readInt()
+        require(payloadSize in 1..(128 * 1024 * 1024)) {
+            "Staged database payload is empty or exceeds the supported size limit."
+        }
+        val ciphertextSize = input.readInt()
+        require(ciphertextSize == payloadSize + GCM_TAG_LENGTH_BYTES) {
+            "Staged restore ciphertext size is invalid."
+        }
+        val dek = Base64.decode(AndroidKeystoreVault.decrypt(wrappedDek), Base64.NO_WRAP)
+        try {
+            require(dek.size == DEK_LENGTH_BYTES) { "Staged restore key is invalid." }
+            val cipher = Cipher.getInstance(ENVELOPE_TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(dek, "AES"), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+                updateAAD(ownerScope.toByteArray(Charsets.UTF_8))
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            var writtenBytes = 0
+            FileOutputStream(replacement).use { output ->
+                val buffer = ByteArray(STREAM_CHUNK_BYTES)
+                var remaining = ciphertextSize
+                while (remaining > 0) {
+                    val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    require(count > 0) { "Staged restore package is truncated." }
+                    val plainChunk = cipher.update(buffer, 0, count)
+                    if (plainChunk != null && plainChunk.isNotEmpty()) {
+                        output.write(plainChunk)
+                        digest.update(plainChunk)
+                        writtenBytes += plainChunk.size
+                    }
+                    remaining -= count
+                }
+                val finalBlock = cipher.doFinal()
+                if (finalBlock.isNotEmpty()) {
+                    output.write(finalBlock)
+                    digest.update(finalBlock)
+                    writtenBytes += finalBlock.size
+                }
+                output.fd.sync()
+            }
+            require(writtenBytes == payloadSize) { "Staged restore payload length mismatch." }
+            require(MessageDigest.isEqual(expectedChecksum, digest.digest())) {
+                "Staged restore package checksum mismatch."
+            }
+            require(input.read() == -1) { "Staged restore package contains unexpected trailing bytes." }
+        } finally {
+            dek.fill(0)
         }
     }
 

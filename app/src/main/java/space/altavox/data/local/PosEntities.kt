@@ -162,6 +162,7 @@ data class OfflineSaleQueueEntity(
     val retryCount: Int = 0,
     val lastError: String = "",
     @ColumnInfo(defaultValue = "''") val requestFingerprint: String = "",
+    @ColumnInfo(defaultValue = "''") val cashSessionId: String = "",
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 

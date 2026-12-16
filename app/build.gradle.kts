@@ -18,10 +18,10 @@ android {
     applicationId = "space.altavox.universalpos"
     minSdk = 26
     targetSdk = 36
-    val ciVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()?.takeIf { it >= 2 }
+    val ciVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()?.takeIf { it >= 3 }
     val ciVersionName = (project.findProperty("appVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() }
-    versionCode = ciVersionCode ?: 2
-    versionName = ciVersionName ?: "1.1.0"
+    versionCode = ciVersionCode ?: 3
+    versionName = ciVersionName ?: "1.2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -87,6 +87,11 @@ secrets {
   ignoreList.add("GCS_MANIFEST_PATH")
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+  arg("room.incremental", "true")
+}
+
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // The Firebase config is injected only for each build invocation, so always regenerate its resources.
@@ -139,7 +144,7 @@ dependencies {
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.androidx.work.runtime.ktx)
@@ -171,7 +176,7 @@ dependencies {
 }
 
 tasks.withType<Test> {
-  failFast = true
+  failFast = false
   timeout.set(Duration.ofMinutes(10))
   testLogging {
     events("passed", "failed", "skipped")

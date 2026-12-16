@@ -67,9 +67,11 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -93,6 +95,7 @@ import space.altavox.domain.finance.PaymentMethod
 import space.altavox.domain.finance.PromoCodeValidation
 import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.finance.PhoneNormalizer
+import space.altavox.domain.finance.QuickCashTenderCalculator
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.Business
@@ -179,6 +182,7 @@ fun CheckoutDialog(
     onVerifyManagerPin: ((String, (Boolean) -> Unit) -> Unit)? = null
 ) {
     val posColors = LocalPosColors.current
+    val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val twoDec = MoneyFormatter.isTwoDecimalCurrency(currency)
     var selectedMethod by remember { mutableStateOf(PaymentMethod.CASH) }
@@ -696,29 +700,37 @@ fun CheckoutDialog(
                     }
 
                     if (selectedMethod == PaymentMethod.CASH) {
-                        // Quick Banknote Buttons + Exact
-                        val quickAmounts = if (MoneyFormatter.isTwoDecimalCurrency(currency)) {
-                            listOf(1000L to "10", 2000L to "20", 5000L to "50", 10000L to "100")
-                        } else {
-                            listOf(1000L to "1,000", 5000L to "5,000", 10000L to "10,000", 20000L to "20,000")
-                        }
                         val targetForExact = if (splitEntries.isEmpty()) totalMinor else (totalMinor - splitEntries.sumOf { it.amountMinor }).coerceAtLeast(0L)
+                        val smartAmounts = remember(targetForExact, currency) {
+                            QuickCashTenderCalculator.suggestAdditionalTenders(
+                                targetMinor = targetForExact,
+                                currency = currency,
+                                maxSuggestions = 4
+                            )
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             OutlinedButton(
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     amountEditedManually = true
                                     amountInput = MoneyFormatter.minorToPlainInput(targetForExact, currency)
                                 },
                                 modifier = Modifier.minimumInteractiveComponentSize().testTag("quick_cash_exact")
                             ) {
-                                Text("Exact", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (isSwahili) "Kamili" else "Exact",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                            quickAmounts.forEach { (amt, label) ->
+                            smartAmounts.forEach { amt ->
+                                val label = QuickCashTenderCalculator.formatCompactLabel(amt, currency)
                                 FilledTonalButton(
                                     onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         amountEditedManually = true
                                         amountInput = MoneyFormatter.minorToPlainInput(amt, currency)
                                     },
@@ -740,7 +752,11 @@ fun CheckoutDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("Change Due", style = MaterialTheme.typography.titleSmall, color = posColors.success)
+                                    Text(
+                                        if (isSwahili) "Chenji ya Kurudisha" else "Change Due",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = posColors.success
+                                    )
                                     Text(
                                         text = MoneyFormatter.format(calcResult.changeDueMinor, currency),
                                         style = MaterialTheme.typography.headlineSmall,

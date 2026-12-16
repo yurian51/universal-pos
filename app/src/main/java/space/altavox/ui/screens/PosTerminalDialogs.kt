@@ -45,6 +45,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +66,7 @@ import space.altavox.ui.components.PosNumericKeypad
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PosDiscountDialog(
     title: String,
@@ -78,6 +81,7 @@ internal fun PosDiscountDialog(
     onDismiss: () -> Unit
 ) {
     val posColors = LocalPosColors.current
+    val haptic = LocalHapticFeedback.current
     val twoDec = MoneyFormatter.isTwoDecimalCurrency(currency)
     var isPercentMode by remember { mutableStateOf(initialDiscountMinor <= 0L) }
     var pctInput by remember {
@@ -120,6 +124,31 @@ internal fun PosDiscountDialog(
                         label = { Text("Fixed ($currency)") },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("discount_mode_fixed")
                     )
+                }
+
+                if (isPercentMode) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(5, 10, 15, 20).forEach { preset ->
+                            val needsPin = !hasApplyDiscountPermission || preset > maxAllowedPct
+                            FilterChip(
+                                selected = parsedPct == preset && pctInput.isNotBlank(),
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    pctInput = preset.toString()
+                                },
+                                leadingIcon = if (needsPin) {
+                                    { Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                } else null,
+                                label = { Text("$preset%", fontWeight = FontWeight.SemiBold) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("discount_preset_$preset")
+                            )
+                        }
+                    }
                 }
 
                 Surface(

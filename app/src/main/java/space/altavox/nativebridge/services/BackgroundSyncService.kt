@@ -22,8 +22,10 @@ import kotlinx.coroutines.flow.Flow
 import space.altavox.data.automation.LocalEventBus
 import space.altavox.data.automation.N8nAutomationRepository
 import space.altavox.data.automation.OutboxFlushResult
+import space.altavox.data.automation.RoomPaymentCallbackIdempotencyStore
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.remote.PosRepository
+import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.data.remote.SyncRunSummary
 import space.altavox.data.catalog.CatalogImageSyncSummary
 import java.util.concurrent.TimeUnit
@@ -56,6 +58,9 @@ class PosSyncWorker(
         }
         return runCatching {
             val db = AppDatabase.getInstance(applicationContext)
+            PaymentGatewayRegistry.bindPersistentStore(
+                RoomPaymentCallbackIdempotencyStore(db.processedPaymentCallbackDao())
+            )
             val eventDao = db.eventDao()
             val pendingSales = db.offlineSaleQueueDao().getPendingItems(businessId)
             val pendingExpenses = db.offlineExpenseQueueDao().getPendingExpenses(businessId)
@@ -172,7 +177,7 @@ class PosSyncWorker(
                         KEY_SYNCED_EXPENSES_COUNT to syncedExpensesCount,
                         KEY_RECONCILIATION_COUNT to salesSyncSummary.reconciliationCount,
                         KEY_PENDING_OUTBOX_COUNT to pendingOutbox.size,
-                        KEY_RESULT_MESSAGE to "Sign in required to upload $remainingPendingSales sale(s), $remainingPendingExpenses expense(s), and $remainingPendingImages catalog image(s)"
+                        KEY_RESULT_MESSAGE to "Sign in required to upload $remainingPendingSales sale(s), $remainingPendingExpenses expense(s), $remainingDebtPayments debt payment(s), and $remainingPendingImages catalog image(s)"
                     )
                 )
             } else {
@@ -245,7 +250,10 @@ class BackgroundSyncService @Inject constructor(
         requireUnmeteredNetwork: Boolean = false
     ) {
         require(businessId.isNotBlank()) { "businessId must not be blank" }
-        val constraints = buildConstraints(requireUnmeteredNetwork)
+        val constraints = buildConstraints(
+            requireUnmeteredNetwork = requireUnmeteredNetwork,
+            requireBatteryNotLow = false
+        )
         val request = OneTimeWorkRequestBuilder<PosSyncWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.SECONDS)
@@ -255,7 +263,7 @@ class BackgroundSyncService @Inject constructor(
 
         workManager.enqueueUniqueWork(
             immediateWorkName(businessId),
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
     }
@@ -274,11 +282,14 @@ class BackgroundSyncService @Inject constructor(
 
     internal fun syncTagFor(businessId: String): String = "universal_pos_sync_$businessId"
 
-    private fun buildConstraints(requireUnmeteredNetwork: Boolean): Constraints =
+    private fun buildConstraints(
+        requireUnmeteredNetwork: Boolean,
+        requireBatteryNotLow: Boolean = true
+    ): Constraints =
         Constraints.Builder()
             .setRequiredNetworkType(
                 if (requireUnmeteredNetwork) NetworkType.UNMETERED else NetworkType.CONNECTED
             )
-            .setRequiresBatteryNotLow(true)
+            .setRequiresBatteryNotLow(requireBatteryNotLow)
             .build()
 }

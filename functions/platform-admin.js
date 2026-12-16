@@ -7,7 +7,8 @@ const {
 } = require("./platform-admin-core");
 
 const REGION = "us-central1";
-const DATABASE_ID = "ai-studio-android-universa-faa3f273-73f6-4e4b-835b-a5c998f61f48";
+const DEFAULT_DATABASE_ID = "ai-studio-android-universa-d0ae9c0b-36a0-436b-a415-82a818a9e605";
+const DATABASE_ID = (process.env.FIRESTORE_DATABASE_ID || "").trim() || DEFAULT_DATABASE_ID;
 const db = getFirestore(undefined, DATABASE_ID);
 
 async function requireAdmin(auth, permission) {

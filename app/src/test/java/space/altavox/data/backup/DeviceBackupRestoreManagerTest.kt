@@ -39,6 +39,9 @@ class DeviceBackupRestoreManagerTest {
         val staged = DeviceBackupRestoreManager.stageRestore(context, envelope, "test-user-1").getOrThrow()
         assertTrue(staged.isFile)
         assertFalse(context.getDatabasePath(databaseName).exists())
+        val rawStagedLatin1 = String(staged.readBytes(), Charsets.ISO_8859_1)
+        assertFalse("Staged restore package must not contain plaintext SQLite header", rawStagedLatin1.contains("SQLite format 3"))
+        assertFalse("Staged restore package must not contain plaintext database values", rawStagedLatin1.contains("restored"))
 
         assertThrows(IllegalArgumentException::class.java) {
             DeviceBackupRestoreManager.installPendingRestore(context, "different-user")
