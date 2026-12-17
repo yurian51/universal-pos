@@ -1779,6 +1779,7 @@ service cloud.firestore {
         data.phoneE164.matches('^\\+[1-9][0-9]{7,14}$') &&
         sRange(data.residentialAddress, 4, 300) &&
         data.documentRefs is list &&
+        data.documentRefs.size() >= 1 &&
         data.documentRefs.size() <= 5 &&
         data.submittedByUid == request.auth.uid &&
         isValidTimestamp(data.createdAt) &&
@@ -1817,6 +1818,7 @@ service cloud.firestore {
         data.owners.size() <= 20 &&
         data.ownershipDisclosureComplete is bool &&
         data.documentRefs is list &&
+        data.documentRefs.size() >= 1 &&
         data.documentRefs.size() <= 10 &&
         data.submittedByUid is string &&
         isValidId(data.submittedByUid) &&
@@ -5340,6 +5342,7 @@ service cloud.firestore {
 ) &&
         sRange(data.residentialAddress, 4, 300) &&
         data.documentRefs is list &&
+        data.documentRefs.size() >= 1 &&
         data.documentRefs.size() <= 5 &&
         data.submittedByUid == request.auth.uid &&
         isValidTimestamp(data.createdAt) &&
@@ -7098,6 +7101,7 @@ service cloud.firestore {
         data.owners.size() <= 20 &&
         data.ownershipDisclosureComplete is bool &&
         data.documentRefs is list &&
+        data.documentRefs.size() >= 1 &&
         data.documentRefs.size() <= 10 &&
         data.submittedByUid is string &&
         isValidId(data.submittedByUid) &&
