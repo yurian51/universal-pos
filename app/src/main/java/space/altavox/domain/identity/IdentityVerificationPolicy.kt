@@ -131,7 +131,7 @@ object IdentityVerificationPolicy {
             add(issue("DOCUMENT_REQUIRED", "document"))
         } else {
             if (document.documentId.isBlank()) add(issue("DOCUMENT_ID_REQUIRED", "document.documentId"))
-            val expectedPrefix = "businesses/${profile.businessId}/trust/kyc/${profile.subjectId}/"
+            val expectedPrefix = "users/${profile.subjectId}/businesses/${profile.businessId}/trust/kyc/${profile.subjectId}/"
             val safePath = document.storagePath.startsWith(expectedPrefix) &&
                 !document.storagePath.contains("..") &&
                 !document.storagePath.contains("://")
@@ -205,9 +205,10 @@ object IdentityVerificationPolicy {
         if (profile.documentReferences.isEmpty()) {
             add(issue("BUSINESS_DOCUMENT_REQUIRED", "documentReferences"))
         }
-        val expectedDocumentPrefix = "businesses/${profile.businessId}/trust/kyb/"
+        val expectedDocumentPrefix = "users/"
         if (profile.documentReferences.any { path ->
                 !path.startsWith(expectedDocumentPrefix) ||
+                    !path.contains("/businesses/${profile.businessId}/trust/kyb/") ||
                     path.contains("..") ||
                     path.contains("://")
             }
