@@ -1,0 +1,153 @@
+"use strict";
+
+const {
+  CASE_TYPES,
+  normalizeTrustCaseRequest,
+  resolveTrustReviewTransition,
+  normalizeEvidenceRequest,
+} = require("./trust-verification-core");
+
+function toHttpsError(HttpsError, code, error) {
+  if (error instanceof HttpsError) return error;
+  return new HttpsError(code, error?.message || "Universal Trust operation failed.");
+}
+
+function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBusinessMember }) {
+  async function recordTrustVerificationEvidence(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to record verification evidence.");
+
+    let input;
+    try {
+      input = normalizeEvidenceRequest(request.data);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
+    }
+
+    await requireBusinessMember(uid, input.businessId, { settingsAccess: true });
+
+    const businessRef = db.collection("businesses").doc(input.businessId);
+    const caseRef = businessRef.collection(CASE_TYPES[input.caseType]).doc(input.caseId);
+    const evidenceRef = businessRef.collection("trust_verification_evidence").doc();
+    const eventRef = businessRef.collection("trust_verification_events").doc();
+
+    return db.runTransaction(async (transaction) => {
+      const caseSnapshot = await transaction.get(caseRef);
+      if (!caseSnapshot.exists) throw new HttpsError("not-found", "Verification case not found.");
+      const caseData = caseSnapshot.data() || {};
+      if (caseData.businessId !== input.businessId) {
+        throw new HttpsError("permission-denied", "Verification case tenant scope mismatch.");
+      }
+      if (caseData.status !== "UNDER_REVIEW") {
+        throw new HttpsError("failed-precondition", "Evidence can only be recorded while a case is under review.");
+      }
+
+      const evidence = {
+        businessId: input.businessId,
+        caseId: input.caseId,
+        caseType: input.caseType,
+        evidenceType: input.evidenceType,
+        outcome: input.outcome,
+        summaryCode: input.summaryCode,
+        externalReference: input.externalReference,
+        recordedByUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      };
+      transaction.create(evidenceRef, evidence);
+      transaction.create(eventRef, {
+        businessId: input.businessId,
+        caseId: input.caseId,
+        caseType: input.caseType,
+        action: "EVIDENCE_RECORDED",
+        actorUid: uid,
+        evidenceId: evidenceRef.id,
+        evidenceType: input.evidenceType,
+        evidenceOutcome: input.outcome,
+        summaryCode: input.summaryCode,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      return { evidenceId: evidenceRef.id, recorded: true };
+    });
+  }
+
+  async function reviewTrustVerificationCase(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to review verification cases.");
+
+    let input;
+    try {
+      input = normalizeTrustCaseRequest(request.data);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
+    }
+
+    await requireBusinessMember(uid, input.businessId, { settingsAccess: true });
+
+    const businessRef = db.collection("businesses").doc(input.businessId);
+    const caseRef = businessRef.collection(CASE_TYPES[input.caseType]).doc(input.caseId);
+    const evidenceRef = input.evidenceId
+      ? businessRef.collection("trust_verification_evidence").doc(input.evidenceId)
+      : null;
+    const eventRef = businessRef.collection("trust_verification_events").doc();
+
+    return db.runTransaction(async (transaction) => {
+      const caseSnapshot = await transaction.get(caseRef);
+      if (!caseSnapshot.exists) throw new HttpsError("not-found", "Verification case not found.");
+      const caseData = caseSnapshot.data() || {};
+      if (caseData.businessId !== input.businessId) {
+        throw new HttpsError("permission-denied", "Verification case tenant scope mismatch.");
+      }
+
+      let evidenceOutcome = null;
+      if (evidenceRef) {
+        const evidenceSnapshot = await transaction.get(evidenceRef);
+        if (!evidenceSnapshot.exists) {
+          throw new HttpsError("failed-precondition", "The referenced verification evidence does not exist.");
+        }
+        const evidence = evidenceSnapshot.data() || {};
+        if (evidence.businessId !== input.businessId ||
+            evidence.caseId !== input.caseId ||
+            evidence.caseType !== input.caseType) {
+          throw new HttpsError("permission-denied", "Verification evidence belongs to another case.");
+        }
+        evidenceOutcome = evidence.outcome;
+      }
+
+      let transition;
+      try {
+        transition = resolveTrustReviewTransition(caseData.status, input.action, evidenceOutcome);
+      } catch (error) {
+        throw toHttpsError(HttpsError, "failed-precondition", error);
+      }
+
+      const now = FieldValue.serverTimestamp();
+      transaction.update(caseRef, {
+        status: transition.nextStatus,
+        reviewedByUid: uid,
+        reviewedAt: now,
+        reviewReasonCode: input.reasonCode || "",
+        reviewEvidenceId: input.evidenceId || "",
+        updatedAt: now,
+      });
+      transaction.create(eventRef, {
+        businessId: input.businessId,
+        caseId: input.caseId,
+        caseType: input.caseType,
+        action: input.action,
+        previousStatus: caseData.status,
+        newStatus: transition.nextStatus,
+        actorUid: uid,
+        reasonCode: input.reasonCode || "",
+        evidenceId: input.evidenceId || "",
+        createdAt: now,
+      });
+
+      return { caseId: input.caseId, status: transition.nextStatus };
+    });
+  }
+
+  return { recordTrustVerificationEvidence, reviewTrustVerificationCase };
+}
+
+module.exports = { createTrustVerificationHandlers };
