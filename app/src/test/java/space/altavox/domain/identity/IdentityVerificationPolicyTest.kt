@@ -31,6 +31,30 @@ class IdentityVerificationPolicyTest {
     }
 
     @Test
+    fun kycAcceptsValidBirthDatesBeforeUnixEpoch() {
+        val profile = IndividualIdentityProfile(
+            subjectId = "user-1",
+            businessId = "business-1",
+            fullLegalName = "Older Example Person",
+            dateOfBirthEpochDay = -3_653,
+            nationalityCode = "TZ",
+            phoneE164 = "+255712345678",
+            residentialAddress = "Arusha, Tanzania",
+            document = IdentityDocumentReference(
+                documentId = "doc-2",
+                type = IdentityDocumentType.NATIONAL_ID,
+                storagePath = "businesses/business-1/trust/kyc/user-1/doc-2",
+                contentType = "image/jpeg",
+                sha256Hex = "b".repeat(64),
+                uploadedByUid = "user-1",
+                expiresAtEpochDay = null
+            )
+        )
+
+        assertTrue(IdentityVerificationPolicy.validateKyc(profile, todayEpochDay = 20_000).isEmpty())
+    }
+
+    @Test
     fun kycRejectsMissingIdentityAndPublicDocumentUrls() {
         val profile = IndividualIdentityProfile(
             subjectId = "user-1",
