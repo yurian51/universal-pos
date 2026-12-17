@@ -1751,138 +1751,22 @@ service cloud.firestore {
     // /businesses/{businessId}
     // -------------------------------------------------------------------------
     match /businesses/{businessId} {
-      // Universal Trust: identity and business verification records contain sensitive data.
-      // Client writes are limited to draft/submission fields. Approval, rejection and risk
-      // decisions must be issued by trusted server code using the Admin SDK.
-      function isValidTrustKycCase(data) {
-        return data.keys().hasAll([
-          'businessId', 'ownerId', 'subjectUid', 'status', 'fullLegalName',
-          'dateOfBirthEpochDay', 'nationalityCode', 'phoneE164',
-          'residentialAddress', 'documentRefs', 'submittedByUid',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'businessId', 'ownerId', 'subjectUid', 'status', 'fullLegalName',
-          'dateOfBirthEpochDay', 'nationalityCode', 'phoneE164',
-          'residentialAddress', 'documentRefs', 'submittedByUid',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.businessId == businessId &&
-        data.ownerId == businessDoc(businessId).data.ownerId &&
-        isValidId(data.subjectUid) &&
-        data.status in ['DRAFT', 'SUBMITTED', 'REQUIRES_INFORMATION'] &&
-        sRange(data.fullLegalName, 2, 160) &&
-        data.dateOfBirthEpochDay is int &&
-        data.nationalityCode is string &&
-        data.nationalityCode.matches('^[A-Za-z]{2}$') &&
-        data.phoneE164 is string &&
-        data.phoneE164.matches('^\\+[1-9][0-9]{7,14}$') &&
-        sRange(data.residentialAddress, 4, 300) &&
-        data.documentRefs is list &&
-        data.documentRefs.size() >= 1 &&
-        data.documentRefs.size() <= 5 &&
-        data.submittedByUid == request.auth.uid &&
-        isValidTimestamp(data.createdAt) &&
-        isValidTimestamp(data.updatedAt);
-      }
-
-      function isValidTrustKybCase(data) {
-        return data.keys().hasAll([
-          'businessId', 'ownerId', 'status', 'legalName', 'tradingName',
-          'entityType', 'registrationNumber', 'taxIdentificationNumber',
-          'businessLicenceNumber', 'countryCode', 'registeredAddress',
-          'owners', 'ownershipDisclosureComplete', 'documentRefs',
-          'submittedByUid', 'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
-          'businessId', 'ownerId', 'status', 'legalName', 'tradingName',
-          'entityType', 'registrationNumber', 'taxIdentificationNumber',
-          'businessLicenceNumber', 'countryCode', 'registeredAddress',
-          'owners', 'ownershipDisclosureComplete', 'documentRefs',
-          'submittedByUid', 'createdAt', 'updatedAt'
-        ]) &&
-        data.businessId == businessId &&
-        data.ownerId == businessDoc(businessId).data.ownerId &&
-        data.status in ['DRAFT', 'SUBMITTED', 'REQUIRES_INFORMATION'] &&
-        sRange(data.legalName, 2, 180) &&
-        sMax(data.tradingName, 180) &&
-        data.entityType in ['SOLE_PROPRIETORSHIP', 'PARTNERSHIP', 'LIMITED_COMPANY', 'OTHER'] &&
-        (data.entityType == 'SOLE_PROPRIETORSHIP' || sRange(data.registrationNumber, 1, 100)) &&
-        sMax(data.taxIdentificationNumber, 100) &&
-        sMax(data.businessLicenceNumber, 100) &&
-        data.countryCode is string &&
-        data.countryCode.matches('^[A-Za-z]{2}$') &&
-        sRange(data.registeredAddress, 4, 300) &&
-        data.owners is list &&
-        data.owners.size() >= 1 &&
-        data.owners.size() <= 20 &&
-        data.ownershipDisclosureComplete is bool &&
-        data.documentRefs is list &&
-        data.documentRefs.size() >= 1 &&
-        data.documentRefs.size() <= 10 &&
-        data.submittedByUid is string &&
-        isValidId(data.submittedByUid) &&
-        isValidTimestamp(data.createdAt) &&
-        isValidTimestamp(data.updatedAt);
-      }
-
+      // Universal Trust records contain sensitive identity and business data.
+      // All creates, updates, reviews and decisions go through authenticated callable functions.
+      // Client writes are denied so server-side validation and audit logging cannot be bypassed.
       match /trust_kyc_cases/{caseId} {
         allow get: if isValidId(caseId) && isSignedIn() && (
           resource.data.subjectUid == request.auth.uid ||
           hasPermission(businessId, 'MANAGE_SETTINGS')
         );
         allow list: if isValidId(businessId) && hasPermission(businessId, 'MANAGE_SETTINGS');
-        allow create: if isSignedIn() &&
-          isValidId(caseId) &&
-          isActiveMember(businessId) &&
-          isValidTrustKycCase(incoming()) &&
-          incoming().subjectUid == request.auth.uid &&
-          incoming().submittedByUid == request.auth.uid &&
-          incoming().status in ['DRAFT', 'SUBMITTED'];
-        allow update: if isSignedIn() &&
-          isValidId(caseId) &&
-          isActiveMember(businessId) &&
-          existing().subjectUid == request.auth.uid &&
-          existing().status in ['DRAFT', 'REQUIRES_INFORMATION'] &&
-          isValidTrustKycCase(incoming()) &&
-          incoming().subjectUid == existing().subjectUid &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().status in ['DRAFT', 'SUBMITTED'] &&
-          onlyKeys([
-            'status', 'fullLegalName', 'dateOfBirthEpochDay', 'nationalityCode',
-            'phoneE164', 'residentialAddress', 'documentRefs', 'submittedByUid',
-            'updatedAt'
-          ]);
-        allow delete: if false;
+        allow create, update, delete: if false;
       }
 
       match /trust_kyb_cases/{caseId} {
-        allow get: if isValidId(caseId) && hasPermission(businessId, 'MANAGE_SETTINGS');
-        allow list: if isValidId(businessId) && hasPermission(businessId, 'MANAGE_SETTINGS');
-        allow create: if isSignedIn() &&
-          isValidId(caseId) &&
-          isBusinessOwner(businessId) &&
-          isValidTrustKybCase(incoming()) &&
-          incoming().submittedByUid == request.auth.uid &&
-          incoming().status in ['DRAFT', 'SUBMITTED'];
-        allow update: if isSignedIn() &&
-          isValidId(caseId) &&
-          hasPermission(businessId, 'MANAGE_SETTINGS') &&
-          existing().status in ['DRAFT', 'REQUIRES_INFORMATION'] &&
-          isValidTrustKybCase(incoming()) &&
-          incoming().businessId == existing().businessId &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().submittedByUid == existing().submittedByUid &&
-          incoming().status in ['DRAFT', 'SUBMITTED'] &&
-          onlyKeys([
-            'status', 'legalName', 'tradingName', 'entityType', 'registrationNumber',
-            'taxIdentificationNumber', 'businessLicenceNumber', 'countryCode',
-            'registeredAddress', 'owners', 'ownershipDisclosureComplete',
-            'documentRefs', 'submittedByUid', 'updatedAt'
-          ]);
-        allow delete: if false;
+        allow get, list: if isValidId(caseId) &&
+          hasPermission(businessId, 'MANAGE_SETTINGS');
+        allow create, update, delete: if false;
       }
 
       match /trust_verification_events/{eventId} {
