@@ -90,11 +90,11 @@ function normalizeKycSubmission(input, uid, todayEpochDay = Math.floor(Date.now(
   if (!isSafeId(businessId)) throw new Error("A valid businessId is required.");
   if (!uid || subjectUid !== uid) throw new Error("KYC can only be submitted by the identity subject.");
   if (fullLegalName.length < 2 || fullLegalName.length > 160) throw new Error("A valid legal name is required.");
-  if (!Number.isSafeInteger(dateOfBirthEpochDay) || dateOfBirthEpochDay > todayEpochDay) {
+  if (!Number.isSafeInteger(dateOfBirthEpochDay) || dateOfBirthEpochDay > todayEpochDay + 1) {
     throw new Error("Date of birth is invalid.");
   }
   if (!/^[A-Z]{2}$/.test(nationalityCode)) throw new Error("Nationality code is invalid.");
-  if (!/^\\+[1-9][0-9]{7,14}$/.test(phoneE164)) throw new Error("Phone number must use E.164 format.");
+  if (!/^\+[1-9][0-9]{7,14}$/.test(phoneE164)) throw new Error("Phone number must use E.164 format.");
   if (residentialAddress.length < 4 || residentialAddress.length > 300) {
     throw new Error("Residential address is invalid.");
   }
