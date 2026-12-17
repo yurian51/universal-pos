@@ -4422,7 +4422,7 @@ test("Universal Trust KYC cases are tenant-scoped and clients cannot self-approv
     nationalityCode: "TZ",
     phoneE164: "+255712345678",
     residentialAddress: "Arusha, Tanzania",
-    documentRefs: [],
+    documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyc/${ALICE_UID}/identity.jpg`],
     submittedByUid: ALICE_UID,
     createdAt: nowTs(),
     updatedAt: nowTs(),
@@ -4464,7 +4464,7 @@ test("Universal Trust KYB is owner-controlled and client approval is denied", as
       { ownerId: ALICE_UID, fullLegalName: "Alice Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
     ],
     ownershipDisclosureComplete: true,
-    documentRefs: [],
+    documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyb/registration.pdf`],
     submittedByUid: ALICE_UID,
     createdAt: nowTs(),
     updatedAt: nowTs(),
