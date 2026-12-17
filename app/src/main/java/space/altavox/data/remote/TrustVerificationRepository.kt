@@ -1,38 +1,32 @@
 package space.altavox.data.remote
 
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.tasks.await
 import space.altavox.domain.identity.BusinessVerificationProfile
 import space.altavox.domain.identity.BusinessVerificationRequirements
 import space.altavox.domain.identity.IdentityVerificationPolicy
 import space.altavox.domain.identity.IndividualIdentityProfile
 import java.util.Locale
-import java.util.UUID
 
 /**
- * Tenant-scoped submission boundary for Universal Trust.
+ * Client boundary for Universal Trust.
  *
- * This repository intentionally exposes submission only. Verification decisions, risk
- * outcomes and reviewer evidence must be written by trusted server code, never by a client.
- * Raw document bytes are not stored in Firestore; only validated private object paths are
- * referenced here.
+ * Submission and review decisions are handled by authenticated callable functions.
+ * The Android client never writes KYC/KYB status fields directly to Firestore.
  */
 class TrustVerificationRepository(
-    private val db: FirebaseFirestore,
+    private val functions: FirebaseFunctions,
     private val auth: FirebaseAuth
 ) {
     private fun requireUid(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
-    private suspend fun requireBusinessOwnerId(businessId: String): String {
-        require(businessId.isNotBlank()) { "Business scope is required." }
-        val snapshot = db.collection("businesses").document(businessId).get().await()
-        require(snapshot.exists()) { "Business workspace was not found." }
-        return snapshot.getString("ownerId")
-            ?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("Business owner scope is missing.")
+    private fun caseIdFrom(result: Any?): String {
+        val data = result as? Map<*, *>
+            ?: throw IllegalStateException("Verification service returned an invalid response.")
+        return data["caseId"] as? String
+            ?: throw IllegalStateException("Verification service did not return a case reference.")
     }
 
     suspend fun submitKycCase(profile: IndividualIdentityProfile): String {
@@ -48,39 +42,25 @@ class TrustVerificationRepository(
             "KYC validation failed: ${issues.joinToString { it.code }}"
         }
 
-        val ownerId = requireBusinessOwnerId(profile.businessId)
-        val caseId = "kyc_${UUID.randomUUID()}"
         val payload = mapOf(
             "businessId" to profile.businessId,
-            "ownerId" to ownerId,
             "subjectUid" to uid,
-            "status" to "SUBMITTED",
             "fullLegalName" to profile.fullLegalName.trim(),
             "dateOfBirthEpochDay" to requireNotNull(profile.dateOfBirthEpochDay),
             "nationalityCode" to profile.nationalityCode.trim().uppercase(Locale.ROOT),
             "phoneE164" to profile.phoneE164.trim(),
             "residentialAddress" to profile.residentialAddress.trim(),
-            "documentRefs" to listOfNotNull(profile.document?.storagePath),
-            "submittedByUid" to uid,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
+            "documentRefs" to listOfNotNull(profile.document?.storagePath)
         )
-
-        db.collection("businesses")
-            .document(profile.businessId)
-            .collection("trust_kyc_cases")
-            .document(caseId)
-            .set(payload)
-            .await()
-
-        return caseId
+        val result = functions.getHttpsCallable("submitTrustKycCase").call(payload).await()
+        return caseIdFrom(result.data)
     }
 
     suspend fun submitKybCase(
         profile: BusinessVerificationProfile,
         requirements: BusinessVerificationRequirements = BusinessVerificationRequirements()
     ): String {
-        val uid = requireUid()
+        requireUid()
         require(profile.businessId.isNotBlank()) { "Business scope is required." }
 
         val issues = IdentityVerificationPolicy.validateKyb(profile, requirements)
@@ -88,14 +68,8 @@ class TrustVerificationRepository(
             "KYB validation failed: ${issues.joinToString { it.code }}"
         }
 
-        val ownerId = requireBusinessOwnerId(profile.businessId)
-        require(uid == ownerId) { "Only the business owner may submit KYB verification." }
-
-        val caseId = "kyb_${UUID.randomUUID()}"
         val payload = mapOf(
             "businessId" to profile.businessId,
-            "ownerId" to ownerId,
-            "status" to "SUBMITTED",
             "legalName" to profile.legalName.trim(),
             "tradingName" to profile.tradingName.trim(),
             "entityType" to profile.entityType.name,
@@ -113,19 +87,9 @@ class TrustVerificationRepository(
                 )
             },
             "ownershipDisclosureComplete" to profile.ownershipDisclosureComplete,
-            "documentRefs" to profile.documentReferences,
-            "submittedByUid" to uid,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
+            "documentRefs" to profile.documentReferences
         )
-
-        db.collection("businesses")
-            .document(profile.businessId)
-            .collection("trust_kyb_cases")
-            .document(caseId)
-            .set(payload)
-            .await()
-
-        return caseId
+        val result = functions.getHttpsCallable("submitTrustKybCase").call(payload).await()
+        return caseIdFrom(result.data)
     }
 }
