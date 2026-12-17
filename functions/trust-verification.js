@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const {
   CASE_TYPES,
   normalizeTrustCaseRequest,
@@ -12,7 +13,7 @@ function toHttpsError(HttpsError, code, error) {
   return new HttpsError(code, error?.message || "Universal Trust operation failed.");
 }
 
-function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBusinessMember }) {
+function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBusinessMember, storage }) {
   async function recordTrustVerificationEvidence(request) {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to record verification evidence.");
@@ -147,7 +148,67 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
     });
   }
 
-  return { recordTrustVerificationEvidence, reviewTrustVerificationCase };
+  async function getTrustDocumentAccess(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to access verification documents.");
+
+    const data = request.data || {};
+    const businessId = typeof data.businessId === "string" ? data.businessId.trim() : "";
+    const caseId = typeof data.caseId === "string" ? data.caseId.trim() : "";
+    const caseType = typeof data.caseType === "string" ? data.caseType.trim().toUpperCase() : "";
+    const documentPath = typeof data.documentPath === "string" ? data.documentPath.trim() : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(businessId) ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(caseId) ||
+        !Object.prototype.hasOwnProperty.call(CASE_TYPES, caseType) ||
+        documentPath.length > 512 ||
+        documentPath.includes("..") ||
+        documentPath.includes("://")) {
+      throw new HttpsError("invalid-argument", "Verification document reference is invalid.");
+    }
+
+    await requireBusinessMember(uid, businessId, { settingsAccess: true });
+    const businessRef = db.collection("businesses").doc(businessId);
+    const caseRef = businessRef.collection(CASE_TYPES[caseType]).doc(caseId);
+    const caseSnapshot = await caseRef.get();
+    if (!caseSnapshot.exists) throw new HttpsError("not-found", "Verification case not found.");
+
+    const caseData = caseSnapshot.data() || {};
+    const expectedPrefix = caseType === "KYC"
+      ? `users/${caseData.subjectUid}/businesses/${businessId}/trust/kyc/${caseData.subjectUid}/`
+      : `users/${caseData.ownerId}/businesses/${businessId}/trust/kyb/`;
+    const references = Array.isArray(caseData.documentRefs) ? caseData.documentRefs : [];
+    if (caseData.businessId !== businessId ||
+        !documentPath.startsWith(expectedPrefix) ||
+        !references.includes(documentPath)) {
+      throw new HttpsError("permission-denied", "This document is not attached to the requested verification case.");
+    }
+
+    const file = storage.bucket().file(documentPath);
+    const [exists] = await file.exists();
+    if (!exists) throw new HttpsError("not-found", "Verification document is unavailable.");
+
+    const expiresAtMs = Date.now() + 5 * 60 * 1000;
+    const [signedUrl] = await file.getSignedUrl({
+      version: "v4",
+      action: "read",
+      expires: expiresAtMs,
+    });
+    const documentPathHash = crypto.createHash("sha256").update(documentPath).digest("hex");
+    await businessRef.collection("trust_verification_events").add({
+      businessId,
+      caseId,
+      caseType,
+      action: "DOCUMENT_ACCESS_GRANTED",
+      actorUid: uid,
+      documentPathHash,
+      expiresAt: new Date(expiresAtMs),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    return { signedUrl, expiresAt: new Date(expiresAtMs).toISOString() };
+  }
+
+  return { recordTrustVerificationEvidence, reviewTrustVerificationCase, getTrustDocumentAccess };
 }
 
 module.exports = { createTrustVerificationHandlers };
