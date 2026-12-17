@@ -144,6 +144,10 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
         ...input,
         status: "SUBMITTED",
         submittedByUid: uid,
+        reviewedByUid: FieldValue.delete(),
+        reviewedAt: FieldValue.delete(),
+        reviewReasonCode: FieldValue.delete(),
+        reviewEvidenceId: FieldValue.delete(),
         updatedAt: FieldValue.serverTimestamp(),
       });
       transaction.create(eventRef, {
@@ -196,6 +200,10 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
         ...input,
         status: "SUBMITTED",
         submittedByUid: uid,
+        reviewedByUid: FieldValue.delete(),
+        reviewedAt: FieldValue.delete(),
+        reviewReasonCode: FieldValue.delete(),
+        reviewEvidenceId: FieldValue.delete(),
         updatedAt: FieldValue.serverTimestamp(),
       });
       transaction.create(eventRef, {
