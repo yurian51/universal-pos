@@ -57,12 +57,14 @@ import space.altavox.domain.identity.IdentityDocumentType
 fun UniversalTrustScreen(
     businessId: String,
     isSwahili: Boolean,
+    isBusinessOwner: Boolean,
     onBack: () -> Unit,
     viewModel: UniversalTrustViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(isBusinessOwner) { if (!isBusinessOwner) selectedTab = 0 }
     val kycPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) viewModel.uploadKycDocument(businessId, uri)
     }
@@ -122,11 +124,13 @@ fun UniversalTrustScreen(
                     onClick = { selectedTab = 0 },
                     text = { Text("KYC") }
                 )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("KYB") }
-                )
+                if (isBusinessOwner) {
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("KYB") }
+                    )
+                }
             }
 
             Column(
