@@ -1,5 +1,7 @@
 package space.altavox.domain.identity
 
+import java.util.Locale
+
 /**
  * Pure domain contracts for Universal Trust.
  *
@@ -110,10 +112,10 @@ object IdentityVerificationPolicy {
             add(issue("LEGAL_NAME_REQUIRED", "fullLegalName"))
         }
         val birthDate = profile.dateOfBirthEpochDay
-        if (birthDate == null || birthDate <= 0L || birthDate > todayEpochDay) {
+        if (birthDate == null || birthDate > todayEpochDay) {
             add(issue("DATE_OF_BIRTH_REQUIRED", "dateOfBirthEpochDay"))
         }
-        if (!isoCountryCode.matches(profile.nationalityCode.trim().uppercase())) {
+        if (!isoCountryCode.matches(profile.nationalityCode.trim().uppercase(Locale.ROOT))) {
             add(issue("NATIONALITY_REQUIRED", "nationalityCode"))
         }
         if (!e164Phone.matches(profile.phoneE164.trim())) {
@@ -155,7 +157,7 @@ object IdentityVerificationPolicy {
         if (profile.businessId.isBlank()) add(issue("BUSINESS_REQUIRED", "businessId"))
         if (profile.legalName.trim().length !in 2..180) add(issue("BUSINESS_LEGAL_NAME_REQUIRED", "legalName"))
         if (profile.tradingName.length > 180) add(issue("TRADING_NAME_TOO_LONG", "tradingName"))
-        if (!isoCountryCode.matches(profile.countryCode.trim().uppercase())) {
+        if (!isoCountryCode.matches(profile.countryCode.trim().uppercase(Locale.ROOT))) {
             add(issue("BUSINESS_COUNTRY_INVALID", "countryCode"))
         }
         if (profile.registeredAddress.trim().length !in 4..300) {
