@@ -37,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,10 +45,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -59,7 +60,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +72,7 @@ import androidx.compose.ui.window.DialogProperties
 import java.time.LocalDate
 import java.time.ZoneId
 import space.altavox.domain.finance.CustomerDebtEngine
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.DebtRecoveryStage
 import space.altavox.domain.finance.DebtTimelineEntryType
 import space.altavox.domain.finance.MoneyFormatter
@@ -83,7 +87,7 @@ import space.altavox.ui.components.PosStatusBadge
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.theme.LocalPosColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CustomerDebtLedgerDialog(
     business: Business?,
@@ -107,10 +111,14 @@ fun CustomerDebtLedgerDialog(
     onUpdateRecovery: (recoveryStage: String, status: String?, isDisputed: Boolean?, notes: String?) -> Unit,
     onLogFollowUp: (DebtFollowUpAction) -> Unit,
     onNotify: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hideAmounts: Boolean = false
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val posColors = LocalPosColors.current
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), hideAmounts)
     val zoneId = remember(tz) { runCatching { ZoneId.of(tz) }.getOrElse { ZoneId.systemDefault() } }
     val today = remember(zoneId) { LocalDate.now(zoneId) }
 
@@ -233,7 +241,7 @@ fun CustomerDebtLedgerDialog(
                                 customer.phone.takeIf { it.isNotBlank() },
                                 customer.secondaryPhone.takeIf { it.isNotBlank() },
                                 customer.customerType
-                            ).joinToString(" • ").ifBlank { "Customer Account" },
+                            ).joinToString(" • ").ifBlank { if (isSwahili) "Akaunti ya Mteja" else "Customer Account" },
                             style = MaterialTheme.typography.labelSmall,
                             color = posColors.mutedText
                         )
@@ -268,7 +276,7 @@ fun CustomerDebtLedgerDialog(
                         Column {
                             Text(if (isSwahili) "Salio la Deni" else "Balance Due", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             Text(
-                                MoneyFormatter.format(summary.authoritativeOutstandingMinor, currency),
+                                displayMoney(summary.authoritativeOutstandingMinor),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (summary.overdueMinor > 0L) posColors.danger else posColors.warning
@@ -277,7 +285,7 @@ fun CustomerDebtLedgerDialog(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(if (isSwahili) "Yamechelewa" else "Overdue", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             Text(
-                                MoneyFormatter.format(summary.overdueMinor, currency),
+                                displayMoney(summary.overdueMinor),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (summary.overdueMinor > 0L) posColors.danger else posColors.success
@@ -304,10 +312,34 @@ fun CustomerDebtLedgerDialog(
                     }
                 }
 
-                TabRow(selectedTabIndex = activeTab) {
-                    Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text(if (isSwahili) "Miamala (${timeline.size})" else "Statement (${timeline.size})") }, modifier = Modifier.testTag("ledger_tab_statement"))
-                    Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text(if (isSwahili) "Ankara (${summary.openInvoices.size})" else "Invoices (${summary.openInvoices.size})") }, modifier = Modifier.testTag("ledger_tab_invoices"))
-                    Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text(if (isSwahili) "Ahadi & Ufuatiliaji" else "Promises & Recovery") }, modifier = Modifier.testTag("ledger_tab_recovery"))
+                SecondaryTabRow(selectedTabIndex = activeTab) {
+                    Tab(
+                        selected = activeTab == 0,
+                        onClick = {
+                            if (activeTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeTab = 0
+                        },
+                        text = { Text(if (isSwahili) "Miamala (${timeline.size})" else "Statement (${timeline.size})") },
+                        modifier = Modifier.testTag("ledger_tab_statement")
+                    )
+                    Tab(
+                        selected = activeTab == 1,
+                        onClick = {
+                            if (activeTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeTab = 1
+                        },
+                        text = { Text(if (isSwahili) "Ankara (${summary.openInvoices.size})" else "Invoices (${summary.openInvoices.size})") },
+                        modifier = Modifier.testTag("ledger_tab_invoices")
+                    )
+                    Tab(
+                        selected = activeTab == 2,
+                        onClick = {
+                            if (activeTab != 2) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeTab = 2
+                        },
+                        text = { Text(if (isSwahili) "Ahadi & Ufuatiliaji" else "Promises & Recovery") },
+                        modifier = Modifier.testTag("ledger_tab_recovery")
+                    )
                 }
 
                 Column(
@@ -348,21 +380,21 @@ fun CustomerDebtLedgerDialog(
                                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 if (entry.debitMinor > 0L) {
                                                     Text(
-                                                        "+${MoneyFormatter.format(entry.debitMinor, currency)}",
+                                                        if (hideAmounts) displayMoney(entry.debitMinor) else "+${displayMoney(entry.debitMinor)}",
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = posColors.danger,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 } else if (entry.creditMinor > 0L) {
                                                     Text(
-                                                        "-${MoneyFormatter.format(entry.creditMinor, currency)}",
+                                                        if (hideAmounts) displayMoney(entry.creditMinor) else "-${displayMoney(entry.creditMinor)}",
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = posColors.success,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
                                                 Text(
-                                                    "Bal: ${MoneyFormatter.format(entry.runningBalanceMinor, currency)}",
+                                                    "${if (isSwahili) "Salio" else "Bal"}: ${displayMoney(entry.runningBalanceMinor)}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = posColors.mutedText
                                                 )
@@ -409,12 +441,17 @@ fun CustomerDebtLedgerDialog(
                                                 )
                                             }
                                             Text(
-                                                "Total: ${MoneyFormatter.format(s.totalMinor, currency)} • Paid: ${MoneyFormatter.format(inv.paidMinor, currency)} • Due: ${MoneyFormatter.format(inv.unpaidMinor, currency)}",
+                                                "${if (isSwahili) "Jumla" else "Total"}: ${displayMoney(s.totalMinor)} • " +
+                                                    "${if (isSwahili) "Limelipwa" else "Paid"}: ${displayMoney(inv.paidMinor)} • " +
+                                                    "${if (isSwahili) "Baki" else "Due"}: ${displayMoney(inv.unpaidMinor)}",
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                             if (s.dueDateIso.isNotBlank()) {
+                                                val overdueSuffix = inv.daysOverdue?.takeIf { it > 0 }?.let { days ->
+                                                    if (isSwahili) " (siku $days zimepita)" else " ($days days overdue)"
+                                                }.orEmpty()
                                                 Text(
-                                                    "Due date: ${s.dueDateIso.take(10)}" + (inv.daysOverdue?.takeIf { it > 0 }?.let { " ($it days overdue)" } ?: ""),
+                                                    "${if (isSwahili) "Tarehe ya mwisho" else "Due date"}: ${s.dueDateIso.take(10)}$overdueSuffix",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (inv.isOverdue) posColors.danger else posColors.mutedText
                                                 )

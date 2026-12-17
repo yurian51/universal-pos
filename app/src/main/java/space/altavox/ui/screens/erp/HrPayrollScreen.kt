@@ -15,11 +15,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -32,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,25 +43,35 @@ import space.altavox.domain.erp.AttendanceLog
 import space.altavox.domain.erp.EmployeeRecord
 import space.altavox.domain.erp.LeaveRequest
 import space.altavox.domain.erp.TanzaniaPayrollEngine
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.PosPermission
 import space.altavox.ui.ErpUiState
 import space.altavox.ui.ErpViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.PosPageHeader
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.LocalPosColors
 import java.time.LocalDate
 import java.time.YearMonth
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HrPayrollScreen(
     posState: PosUiState,
     erpState: ErpUiState,
-    erpDelegate: ErpViewModelDelegate
+    erpDelegate: ErpViewModelDelegate,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val sw = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long, cur: String = currency): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, cur), effectiveHide)
     val scale = MoneyFormatter.minorUnitScale(currency)
     var selectedTab by remember { mutableIntStateOf(0) }
     var periodLabel by remember { mutableStateOf(YearMonth.now().toString()) }
@@ -84,6 +97,18 @@ fun HrPayrollScreen(
             title = if (sw) "Wafanyakazi & Mishahara (TRA)" else "HR & Tanzania Payroll",
             subtitle = if (sw) "PAYE, NSSF 10%/10%, SDL 3.5%, WCF 0.5%, Mahudhurio & Likizo" else "TRA PAYE brackets, NSSF, SDL, WCF, attendance & leave",
             actions = {
+                PrivacyBalanceToggleButton(
+                    hidden = effectiveHide,
+                    isSw = sw,
+                    onToggle = {
+                        val next = !effectiveHide
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "hr_privacy_toggle_button"
+                )
                 if (canManageHr) {
                     Button(onClick = { showAddEmployee = true }, modifier = Modifier.testTag("add_employee_button")) {
                         Text(if (sw) "+ Mfanyakazi" else "+ Employee")
@@ -92,19 +117,43 @@ fun HrPayrollScreen(
             }
         )
 
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, modifier = Modifier.testTag("hr_tab_staff"), text = {
-                Text(if (sw) "Orodha (${erpState.employees.size})" else "Staff (${erpState.employees.size})")
-            })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, modifier = Modifier.testTag("hr_tab_payroll"), text = {
-                Text(if (sw) "Mishahara & TRA" else "Payroll Run")
-            })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, modifier = Modifier.testTag("hr_tab_attendance"), text = {
-                Text(if (sw) "Mahudhurio" else "Attendance")
-            })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, modifier = Modifier.testTag("hr_tab_leave"), text = {
-                Text(if (sw) "Likizo (${erpState.leaveRequests.count { it.status == "PENDING" }})" else "Leave (${erpState.leaveRequests.count { it.status == "PENDING" }})")
-            })
+        SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = {
+                    if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 0
+                },
+                modifier = Modifier.testTag("hr_tab_staff"),
+                text = { Text(if (sw) "Orodha (${erpState.employees.size})" else "Staff (${erpState.employees.size})") }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = {
+                    if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 1
+                },
+                modifier = Modifier.testTag("hr_tab_payroll"),
+                text = { Text(if (sw) "Mishahara & TRA" else "Payroll Run") }
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = {
+                    if (selectedTab != 2) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 2
+                },
+                modifier = Modifier.testTag("hr_tab_attendance"),
+                text = { Text(if (sw) "Mahudhurio" else "Attendance") }
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = {
+                    if (selectedTab != 3) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 3
+                },
+                modifier = Modifier.testTag("hr_tab_leave"),
+                text = { Text(if (sw) "Likizo (${erpState.leaveRequests.count { it.status == "PENDING" }})" else "Leave (${erpState.leaveRequests.count { it.status == "PENDING" }})") }
+            )
         }
 
         when (selectedTab) {
@@ -124,7 +173,7 @@ fun HrPayrollScreen(
                                 }
                                 Text("${emp.jobTitle} • ${emp.employmentType}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 Text(
-                                    "Gross: ${MoneyFormatter.format(slip.grossPayMinor, currency)} | PAYE: ${MoneyFormatter.format(slip.payeMinor, currency)} | NSSF: ${MoneyFormatter.format(slip.nssfEmployeeMinor, currency)} | Net: ${MoneyFormatter.format(slip.netPayMinor, currency)}",
+                                    "${if (sw) "Jumla" else "Gross"}: ${displayMoney(slip.grossPayMinor)} | PAYE: ${displayMoney(slip.payeMinor)} | NSSF: ${displayMoney(slip.nssfEmployeeMinor)} | ${if (sw) "Halisi" else "Net"}: ${displayMoney(slip.netPayMinor)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -144,13 +193,19 @@ fun HrPayrollScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("payroll_period_input")
                             )
-                            Text("Active Staff: ${liveSummary.employeeCount}", style = MaterialTheme.typography.labelMedium)
-                            SummaryRow("Total Gross Pay", MoneyFormatter.format(liveSummary.totalGrossMinor, currency))
-                            SummaryRow("TRA PAYE Tax", MoneyFormatter.format(liveSummary.totalPayeMinor, currency))
-                            SummaryRow("NSSF (10% Emp + 10% Employer)", "${MoneyFormatter.format(liveSummary.totalNssfEmployeeMinor, currency)} + ${MoneyFormatter.format(liveSummary.totalNssfEmployerMinor, currency)}")
-                            SummaryRow("SDL (3.5%) & WCF (0.5%)", "${MoneyFormatter.format(liveSummary.totalSdlMinor, currency)} + ${MoneyFormatter.format(liveSummary.totalWcfMinor, currency)}")
-                            SummaryRow("Total Net Pay", MoneyFormatter.format(liveSummary.totalNetPayMinor, currency))
-                            SummaryRow("Total Employer Cost", MoneyFormatter.format(liveSummary.totalEmployerCostMinor, currency))
+                            Text(if (sw) "Wafanyakazi Hai: ${liveSummary.employeeCount}" else "Active Staff: ${liveSummary.employeeCount}", style = MaterialTheme.typography.labelMedium)
+                            SummaryRow(if (sw) "Jumla ya Mishahara Ghafi" else "Total Gross Pay", displayMoney(liveSummary.totalGrossMinor))
+                            SummaryRow(if (sw) "Kodi ya PAYE (TRA)" else "TRA PAYE Tax", displayMoney(liveSummary.totalPayeMinor))
+                            SummaryRow(
+                                if (sw) "NSSF (10% Mfanyakazi + 10% Mwajiri)" else "NSSF (10% Emp + 10% Employer)",
+                                "${displayMoney(liveSummary.totalNssfEmployeeMinor)} + ${displayMoney(liveSummary.totalNssfEmployerMinor)}"
+                            )
+                            SummaryRow(
+                                if (sw) "SDL (3.5%) & WCF (0.5%)" else "SDL (3.5%) & WCF (0.5%)",
+                                "${displayMoney(liveSummary.totalSdlMinor)} + ${displayMoney(liveSummary.totalWcfMinor)}"
+                            )
+                            SummaryRow(if (sw) "Jumla ya Mshahara Halisi" else "Total Net Pay", displayMoney(liveSummary.totalNetPayMinor))
+                            SummaryRow(if (sw) "Gharama Jumla ya Mwajiri" else "Total Employer Cost", displayMoney(liveSummary.totalEmployerCostMinor))
                             if (canPostPayroll) {
                                 Button(
                                     onClick = { erpDelegate.postMonthlyPayroll(periodLabel) },
@@ -172,7 +227,7 @@ fun HrPayrollScreen(
                                     Text("${run.periodLabel} (${run.employeeCount} staff)", fontWeight = FontWeight.Bold)
                                     Text(run.status, style = MaterialTheme.typography.labelSmall, color = posColors.success)
                                 }
-                                Text("Net: ${MoneyFormatter.format(run.netPayMinor, run.currency)} • PAYE: ${MoneyFormatter.format(run.payeMinor, run.currency)}", style = MaterialTheme.typography.bodySmall)
+                                Text("${if (sw) "Halisi" else "Net"}: ${displayMoney(run.netPayMinor, run.currency)} • PAYE: ${displayMoney(run.payeMinor, run.currency)}", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }

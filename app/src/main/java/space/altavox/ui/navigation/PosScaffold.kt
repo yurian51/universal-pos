@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -118,7 +119,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -153,18 +154,15 @@ import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.engines.ScannedCodeKind
 import space.altavox.domain.engines.ScannedCodeParser
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.NotificationSeverity
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.RolePermissionMatrix
-import space.altavox.domain.model.SubscriptionPlanCatalog
-import space.altavox.domain.model.SubscriptionTierCode
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.automation.AutomationViewModel
 import space.altavox.ui.components.BusinessLogoBadge
-import space.altavox.ui.components.LockedEnterpriseModuleScreen
-import space.altavox.ui.components.SubscriptionTierPill
 import space.altavox.ui.components.SyncStatusBar
 import space.altavox.ui.components.SyncStatusKind
 import space.altavox.ui.components.UserProfileAvatar
@@ -183,6 +181,7 @@ import space.altavox.ui.screens.HomeTransactionsScreen
 import space.altavox.ui.screens.InventoryScreen
 import space.altavox.ui.screens.InvoiceTemplateSelectionScreen
 import space.altavox.ui.screens.MenuHubScreen
+import space.altavox.ui.screens.MpesaBusinessHubScreen
 import space.altavox.ui.screens.OnlineStoreScreen
 import space.altavox.ui.screens.PlatformAdminScreen
 import space.altavox.ui.screens.PosTerminalScreen
@@ -260,6 +259,7 @@ enum class PosNavDestination(
     FIXED_ASSETS(Icons.Filled.BusinessCenter, NavGroup.ERP, "Fixed Assets"),
     FLEET_PROJECTS(Icons.Filled.LocalShipping, NavGroup.ERP, "Fleet & Projects"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
+    MPESA_HUB(Icons.Filled.Payments, NavGroup.FINANCE, "M-Pesa Hub"),
     TREASURY(Icons.Filled.Payments, NavGroup.FINANCE, "Treasury 30d"),
     EXPENSE_TEMPLATES(Icons.Filled.TableChart, NavGroup.FINANCE, "Expense Templates"),
     REPORTS(Icons.Filled.Assessment, NavGroup.FINANCE, "Reports"),
@@ -289,6 +289,8 @@ fun PosAppScaffold(
     onToggleDarkTheme: () -> Unit = {},
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
+    pendingNotificationRoute: String? = null,
+    onConsumeNotificationRoute: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val useRtlLayout = remember(state.language) {
@@ -303,6 +305,7 @@ fun PosAppScaffold(
     var activeDest by remember { mutableStateOf(PosNavDestination.HOME) }
     var settingsInitialSection by remember { mutableIntStateOf(0) }
     var requestedReportKey by remember { mutableStateOf<String?>(null) }
+    var requestedInventoryFilter by remember { mutableStateOf<String?>(null) }
     var requestedFinanceTab by remember { mutableIntStateOf(0) }
     var requestedPaymentDirection by remember { mutableStateOf<String?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
@@ -372,7 +375,8 @@ fun PosAppScaffold(
         state.activeBusiness?.debtReminderQuietStartHour,
         state.activeBusiness?.debtReminderQuietEndHour,
         prefs.lowStockNotificationsEnabled,
-        prefs.lowStockThresholdOverride
+        prefs.lowStockThresholdOverride,
+        state.language
     ) {
         val biz = state.activeBusiness ?: return@LaunchedEffect
         val canPostNotifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -386,7 +390,8 @@ fun PosAppScaffold(
                     inventoryMonitorScheduler.schedulePeriodicMonitor(
                         businessId = biz.id,
                         businessName = biz.name,
-                        thresholdOverride = prefs.lowStockThresholdOverride
+                        thresholdOverride = prefs.lowStockThresholdOverride,
+                        language = state.language
                     )
                 }
             }
@@ -448,6 +453,7 @@ fun PosAppScaffold(
         PosNavDestination.FIXED_ASSETS -> if (state.language == "sw") "Mali za Kudumu" else "Fixed Assets"
         PosNavDestination.FLEET_PROJECTS -> if (state.language == "sw") "Magari & Miradi" else "Fleet & Projects"
         PosNavDestination.FINANCE -> state.strings.finance
+        PosNavDestination.MPESA_HUB -> if (state.language == "sw") "Kituo cha M-Pesa" else "M-Pesa Hub"
         PosNavDestination.TREASURY -> if (state.language == "sw") "Hazina & Kodi 30d" else "Treasury & Audit"
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
@@ -462,6 +468,9 @@ fun PosAppScaffold(
         val base = parts.first().uppercase()
         val param = parts.getOrNull(1)
         if (base == "REPORTS") requestedReportKey = param
+        if (base in setOf("INVENTORY", "ITEMS")) {
+            requestedInventoryFilter = param?.uppercase()?.takeIf { it in setOf("LOW", "OUT", "ALL") }
+        }
         if (base == "SETTINGS") {
             settingsInitialSection = when (param?.uppercase()) {
                 "PLAN", "SUBSCRIPTION", "TIERS", "OVERVIEW" -> 0
@@ -512,6 +521,7 @@ fun PosAppScaffold(
             "FIXED_ASSETS" -> PosNavDestination.FIXED_ASSETS
             "FLEET_PROJECTS" -> PosNavDestination.FLEET_PROJECTS
             "FINANCE" -> PosNavDestination.FINANCE
+            "MPESA_HUB", "MPESA", "MOBILE_MONEY" -> PosNavDestination.MPESA_HUB
             "TREASURY", "RUNWAY", "CASHFLOW_AUDIT" -> PosNavDestination.TREASURY
             "EXPENSE_TEMPLATES", "EXPENSE_BULK" -> PosNavDestination.EXPENSE_TEMPLATES
             "REPORTS" -> PosNavDestination.REPORTS
@@ -530,6 +540,12 @@ fun PosAppScaffold(
             "ABOUT" -> PosNavDestination.ABOUT
             else -> PosNavDestination.DASHBOARD
         }
+    }
+
+    LaunchedEffect(pendingNotificationRoute) {
+        val route = pendingNotificationRoute?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        navigateByRouteName(route)
+        onConsumeNotificationRoute()
     }
 
     val pendingSyncCount = state.offlineQueue.count {
@@ -850,11 +866,10 @@ fun PosAppScaffold(
                                     val roleTag = if (state.isPlatformAdmin) {
                                         if (b.ownerId == currentUid || currentUid in b.memberUids) " · Yours" else " · Tenant"
                                     } else ""
-                                    val tierLabel = SubscriptionPlanCatalog.tierOf(b).code
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                "${b.name} (${b.currency}) · $tierLabel$roleTag",
+                                                "${b.name} (${b.currency})$roleTag",
                                                 fontWeight = if (b.id == state.activeBusiness?.id) FontWeight.Bold else FontWeight.Normal
                                             )
                                         },
@@ -1423,6 +1438,7 @@ fun PosAppScaffold(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (state.activeBusiness?.isSuspended == true) {
                     Surface(
@@ -1542,13 +1558,22 @@ fun PosAppScaffold(
                                     } else {
                                         navigateByRouteName("OPERATIONS_HUB")
                                     }
+                                },
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
                                 }
                             )
                             PosNavDestination.MENU -> MenuHubScreen(
                                 state = state,
                                 unreadNotifications = state.notifications.size + suiteState.appNotifications.count { !it.isRead },
-                                onNavigateRoute = ::navigateByRouteName,
-                                onOpenNotifications = { showNotificationsDialog = true }
+                                onNavigateRoute = { route ->
+                                    if (!route.startsWith("SETTINGS:", ignoreCase = true)) {
+                                        scope.launch { prefsStore?.recordRecentMenuRoute(route) }
+                                    }
+                                    navigateByRouteName(route)
+                                },
+                                onOpenNotifications = { showNotificationsDialog = true },
+                                recentRoutes = prefs.recentMenuRoutes
                             )
                             PosNavDestination.DESKTOP_APP -> DesktopAppScreen(
                                 state = state,
@@ -1572,20 +1597,32 @@ fun PosAppScaffold(
                             PosNavDestination.SCAN_CHECKOUT -> BarcodeTransactionScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenFullPos = { activeDest = PosNavDestination.POS }
+                                onOpenFullPos = { activeDest = PosNavDestination.POS },
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.DOCUMENTS -> SaleDocumentsScreen(
                                 state = state,
                                 suiteState = suiteState,
                                 viewModel = viewModel,
                                 onNavigateToPos = { activeDest = PosNavDestination.POS },
-                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES }
+                                onOpenInvoiceTemplates = { activeDest = PosNavDestination.INVOICE_TEMPLATES },
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.ONLINE_STORE -> OnlineStoreScreen(
                                 state = state,
                                 suiteState = suiteState,
                                 viewModel = viewModel,
-                                onNavigateToPos = { activeDest = PosNavDestination.POS }
+                                onNavigateToPos = { activeDest = PosNavDestination.POS },
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.SERVICE_ORDERS -> ServiceOrdersScreen(
                                 services = state.products.filter { it.isService && it.isActive },
@@ -1600,6 +1637,11 @@ fun PosAppScaffold(
                                 onChargeInPos = { order ->
                                     viewModel.addServiceOrderToPosCart(order)
                                     activeDest = PosNavDestination.POS
+                                },
+                                isSwahili = state.language == "sw",
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
                                 }
                             )
                             PosNavDestination.STATIONERY_STUDIO -> StationeryHubScreen(
@@ -1617,7 +1659,11 @@ fun PosAppScaffold(
                                     activeDest = PosNavDestination.POS
                                 },
                                 onNotify = viewModel::notify,
-                                onNavigateRoute = ::navigateByRouteName
+                                onNavigateRoute = ::navigateByRouteName,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.PAPER_MANAGEMENT -> PaperManagementScreen(
                                 posState = state,
@@ -1628,6 +1674,8 @@ fun PosAppScaffold(
                                 viewModel = viewModel,
                                 prefs = prefs,
                                 prefsStore = prefsStore,
+                                initialStockHealthFilter = requestedInventoryFilter,
+                                onConsumeInitialStockHealthFilter = { requestedInventoryFilter = null },
                                 onOpenPurchaseOrders = { activeDest = PosNavDestination.CRM_SUPPLY }
                             )
                             PosNavDestination.OPERATIONS_HUB -> OperationsHubScreen(
@@ -1644,122 +1692,62 @@ fun PosAppScaffold(
                                 onCreateReport = viewModel.engines::reportQhseEvent,
                                 onUpdateEventStatus = viewModel.engines::updateQhseEventStatus
                             )
-                            PosNavDestination.CRM_SUPPLY -> CrmSupplyScreen(state = state, viewModel = viewModel)
-                            PosNavDestination.HR_PAYROLL -> {
-                                val sw = state.language == "sw"
-                                if (SubscriptionPlanCatalog.isErpRouteEntitled(state.activeBusiness, "HR_PAYROLL")) {
-                                    HrPayrollScreen(
-                                        posState = state,
-                                        erpState = erpState,
-                                        erpDelegate = viewModel.erp
-                                    )
-                                } else {
-                                    LockedEnterpriseModuleScreen(
-                                        moduleTitle = if (sw) "Wafanyakazi & Mishahara (TRA)" else "HR & Tanzania Payroll",
-                                        moduleDescription = if (sw) {
-                                            "Kokotoa mishahara ya wafanyakazi kwa kanuni za TRA Tanzania moja kwa moja na uyatume kwenye daftari kuu."
-                                        } else {
-                                            "Automated monthly payroll runs compliant with Tanzania statutory deductions and direct GL posting."
-                                        },
-                                        highlights = if (sw) {
-                                            listOf(
-                                                "Ukokotoaji wa PAYE, NSSF 10%/10%, SDL 3.5% na WCF 0.5%",
-                                                "Usimamizi wa mahudhurio na maombi ya likizo",
-                                                "Orodha kamili ya wafanyakazi na mishahara yao"
-                                            )
-                                        } else {
-                                            listOf(
-                                                "PAYE brackets, NSSF 10%/10%, SDL 3.5% & WCF 0.5%",
-                                                "Staff attendance logs & leave approval workflow",
-                                                "One-click payroll summary & GL journal posting"
-                                            )
-                                        },
-                                        currentTier = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
-                                        isSw = sw,
-                                        onViewPlans = { navigateByRouteName("SETTINGS:PLAN") },
-                                        onBackToMenu = { activeDest = PosNavDestination.MENU }
-                                    )
+                            PosNavDestination.CRM_SUPPLY -> CrmSupplyScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
                                 }
-                            }
-                            PosNavDestination.FIXED_ASSETS -> {
-                                val sw = state.language == "sw"
-                                if (SubscriptionPlanCatalog.isErpRouteEntitled(state.activeBusiness, "FIXED_ASSETS")) {
-                                    FixedAssetsScreen(
-                                        posState = state,
-                                        erpState = erpState,
-                                        erpDelegate = viewModel.erp
-                                    )
-                                } else {
-                                    LockedEnterpriseModuleScreen(
-                                        moduleTitle = if (sw) "Mali za Kudumu (Assets)" else "Fixed Assets & Depreciation",
-                                        moduleDescription = if (sw) {
-                                            "Fuatilia mali za kudumu za kampuni, thamani halisi (NBV) na uchakavu wa kila mwezi."
-                                        } else {
-                                            "Track company fixed assets, net book value (NBV), maintenance logs, and monthly depreciation schedules."
-                                        },
-                                        highlights = if (sw) {
-                                            listOf(
-                                                "Daftari la mali na gharama za ununuzi",
-                                                "Uchakavu wa mwezi kwenda kwenye hesabu (GL)",
-                                                "Kumbukumbu za matengenezo ya vifaa"
-                                            )
-                                        } else {
-                                            listOf(
-                                                "Complete asset register with acquisition cost & NBV",
-                                                "Monthly straight-line/reducing balance depreciation GL",
-                                                "Asset maintenance scheduling & service history"
-                                            )
-                                        },
-                                        currentTier = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
-                                        isSw = sw,
-                                        onViewPlans = { navigateByRouteName("SETTINGS:PLAN") },
-                                        onBackToMenu = { activeDest = PosNavDestination.MENU }
-                                    )
+                            )
+                            PosNavDestination.HR_PAYROLL -> HrPayrollScreen(
+                                posState = state,
+                                erpState = erpState,
+                                erpDelegate = viewModel.erp,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
                                 }
-                            }
-                            PosNavDestination.FLEET_PROJECTS -> {
-                                val sw = state.language == "sw"
-                                if (SubscriptionPlanCatalog.isErpRouteEntitled(state.activeBusiness, "FLEET_PROJECTS")) {
-                                    FleetProjectsScreen(
-                                        posState = state,
-                                        erpState = erpState,
-                                        erpDelegate = viewModel.erp
-                                    )
-                                } else {
-                                    LockedEnterpriseModuleScreen(
-                                        moduleTitle = if (sw) "Magari & Miradi (ERP)" else "Fleet & Projects ERP",
-                                        moduleDescription = if (sw) {
-                                            "Simamia safari za magari ya usambazaji, mafuta na gharama za miradi ya biashara."
-                                        } else {
-                                            "Monitor delivery fleet odometer & fuel efficiency alongside project task budgets and costing."
-                                        },
-                                        highlights = if (sw) {
-                                            listOf(
-                                                "Daftari la magari, safari na matumizi ya mafuta",
-                                                "Bajeti za miradi, kazi na ufuatiliaji wa gharama",
-                                                "Muhtasari wa ufanisi kwa kila gari na mradi"
-                                            )
-                                        } else {
-                                            listOf(
-                                                "Vehicle registry, trip odometer & fuel consumption logs",
-                                                "Project milestone tracking & budget vs actual cost",
-                                                "Consolidated operations KPI summary"
-                                            )
-                                        },
-                                        currentTier = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
-                                        isSw = sw,
-                                        onViewPlans = { navigateByRouteName("SETTINGS:PLAN") },
-                                        onBackToMenu = { activeDest = PosNavDestination.MENU }
-                                    )
+                            )
+                            PosNavDestination.FIXED_ASSETS -> FixedAssetsScreen(
+                                posState = state,
+                                erpState = erpState,
+                                erpDelegate = viewModel.erp,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
                                 }
-                            }
+                            )
+                            PosNavDestination.FLEET_PROJECTS -> FleetProjectsScreen(
+                                posState = state,
+                                erpState = erpState,
+                                erpDelegate = viewModel.erp,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
+                            )
                             PosNavDestination.FINANCE -> FinanceScreen(
                                 state = state,
                                 viewModel = viewModel,
                                 initialTab = requestedFinanceTab,
                                 initialPaymentDirection = requestedPaymentDirection,
                                 onPaymentDirectionConsumed = { requestedPaymentDirection = null },
-                                onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES }
+                                onOpenExpenseTemplates = { activeDest = PosNavDestination.EXPENSE_TEMPLATES },
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
+                            )
+                            PosNavDestination.MPESA_HUB -> MpesaBusinessHubScreen(
+                                state = state,
+                                suiteState = suiteState,
+                                viewModel = viewModel,
+                                onNavigateRoute = ::navigateByRouteName,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.TREASURY -> TreasuryCommandScreen(
                                 state = state,
@@ -1779,7 +1767,11 @@ fun PosAppScaffold(
                                     viewModel.addProductToCart(prod)
                                     activeDest = PosNavDestination.POS
                                 },
-                                onNavigateRoute = ::navigateByRouteName
+                                onNavigateRoute = ::navigateByRouteName,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.EXPENSE_TEMPLATES -> ExpenseTemplateStudioScreen(
                                 state = state,
@@ -1796,13 +1788,22 @@ fun PosAppScaffold(
                                 },
                                 onExportFinancialStatementsPdf = { uri, selection, branchId, cb ->
                                     viewModel.exportFinancialStatementsPdfToUri(context, uri, selection, branchId, cb)
-                                }
+                                },
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                },
+                                onRefresh = { viewModel.refreshDashboardFromFirestore() }
                             )
                             PosNavDestination.INTELLIGENCE -> IntelligenceScreen(
                                 posState = state,
                                 engineState = engineState,
                                 engineDelegate = viewModel.engines,
-                                bankAccounts = suiteState.bankAccounts
+                                bankAccounts = suiteState.bankAccounts,
+                                hideAmounts = prefs.hideFinancialAmounts,
+                                onToggleHideAmounts = { hidden ->
+                                    scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
+                                }
                             )
                             PosNavDestination.PULSE_STUDIO -> PulseStudioScreen(
                                 state = state,
@@ -2000,11 +2001,13 @@ fun PosAppScaffold(
             onRetryExpense = { viewModel.retryOfflineExpense(it) },
             onRetryQueueItem = { viewModel.requeueOfflineSale(it) },
             onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
-            onDismiss = { showSyncQueueDialog = false }
+            onDismiss = { showSyncQueueDialog = false },
+            hideAmounts = prefs.hideFinancialAmounts
         )
     }
 
     if (showNotificationsDialog) {
+        val isSw = state.language == "sw"
         var notifTab by remember { mutableIntStateOf(0) } // 0 = App, 1 = Transactions
         val appAlerts = state.notifications.filter { it.tabType != "TRANSACTION" }
         val txAlerts = state.notifications.filter { it.tabType == "TRANSACTION" }
@@ -2028,14 +2031,28 @@ fun PosAppScaffold(
                             Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
-                    Text("Notifications", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(if (isSw) "Arifa" else "Notifications", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TabRow(selectedTabIndex = notifTab) {
-                        Tab(selected = notifTab == 0, onClick = { notifTab = 0 }, text = { Text("App (${appAlerts.size})") })
-                        Tab(selected = notifTab == 1, onClick = { notifTab = 1 }, text = { Text("Transactions (${txAlerts.size})") })
+                    SecondaryTabRow(selectedTabIndex = notifTab) {
+                        Tab(
+                            selected = notifTab == 0,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                notifTab = 0
+                            },
+                            text = { Text("${if (isSw) "Programu" else "App"} (${appAlerts.size})") }
+                        )
+                        Tab(
+                            selected = notifTab == 1,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                notifTab = 1
+                            },
+                            text = { Text("${if (isSw) "Miamala" else "Transactions"} (${txAlerts.size})") }
+                        )
                     }
                     val activeList = if (notifTab == 0) appAlerts else txAlerts
                     if (activeList.isEmpty() && persistentFiltered.isEmpty()) {
@@ -2051,8 +2068,8 @@ fun PosAppScaffold(
                             ) {
                                 Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = posColors.success)
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text("You're all caught up", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    Text("No alerts in this tab right now.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                                    Text(if (isSw) "Uko sawa kabisa" else "You're all caught up", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(if (isSw) "Hakuna arifa kwenye kichupo hiki sasa." else "No alerts in this tab right now.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                                 }
                             }
                         }
@@ -2110,7 +2127,7 @@ fun PosAppScaffold(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showNotificationsDialog = false }) { Text("Close") }
+                TextButton(onClick = { showNotificationsDialog = false }) { Text(if (isSw) "Funga" else "Close") }
             }
         )
     }
@@ -2132,7 +2149,6 @@ private fun GroupedNavigationSidebar(
     modifier: Modifier = Modifier
 ) {
     val posColors = LocalPosColors.current
-    val activeTier = SubscriptionPlanCatalog.tierOf(activeBusiness)
     var navigationSearch by remember { mutableStateOf("") }
     val normalizedSearch = navigationSearch.trim()
     var expandedGroups by remember(activeDest.group, isPlatformAdmin) {
@@ -2203,10 +2219,6 @@ private fun GroupedNavigationSidebar(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
-                        )
-                        SubscriptionTierPill(
-                            tierCode = activeTier,
-                            modifier = Modifier.testTag("drawer_tier_badge")
                         )
                     }
                 }
@@ -2287,8 +2299,6 @@ private fun GroupedNavigationSidebar(
                 }
                 if (isExpanded) items.forEach { dest ->
                     val selected = activeDest == dest
-                    val isLockedErp = dest.group == NavGroup.ERP &&
-                        !SubscriptionPlanCatalog.isErpRouteEntitled(activeBusiness, dest.name)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
@@ -2324,14 +2334,6 @@ private fun GroupedNavigationSidebar(
                                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (isLockedErp) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = if (language == "sw") "Imefungwa kwa mpango" else "Locked by plan",
-                                    tint = posColors.mutedText,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -2339,6 +2341,7 @@ private fun GroupedNavigationSidebar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SyncAndOutboxDialog(
     state: PosUiState,
@@ -2348,14 +2351,21 @@ private fun SyncAndOutboxDialog(
     onRetryExpense: (String) -> Unit,
     onRetryQueueItem: (String) -> Unit,
     onDismissQueueItem: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hideAmounts: Boolean = false
 ) {
+    val isSw = state.language == "sw"
+    val haptic = LocalHapticFeedback.current
     var syncTab by remember { mutableIntStateOf(0) }
     var failedQueueItemToClear by remember { mutableStateOf<String?>(null) }
     var outboxEventToReplay by remember { mutableStateOf<space.altavox.data.local.OutboxEventEntity?>(null) }
     val automationViewModel: AutomationViewModel = hiltViewModel()
     val posColors = LocalPosColors.current
     val currency = state.activeBusiness?.currency ?: "TZS"
+    fun displayMoney(minor: Long): String = DashboardDisplayHelper.maskIfHidden(
+        MoneyFormatter.format(minor, currency),
+        hideAmounts
+    )
     val canManageAutomation = RolePermissionMatrix.hasPermission(
         state.activeMember,
         PosPermission.MANAGE_MARKETPLACE
@@ -2385,7 +2395,7 @@ private fun SyncAndOutboxDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Offline Queue & Outbox") },
+        title = { Text(if (isSw) "Foleni ya Nje ya Mtandao" else "Offline Queue & Outbox") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -2393,10 +2403,10 @@ private fun SyncAndOutboxDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Offline Terminal Mode", style = MaterialTheme.typography.bodyMedium)
+                    Text(if (isSw) "Hali ya Nje ya Mtandao" else "Offline Terminal Mode", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = state.isOfflineMode, onCheckedChange = onToggleOffline)
                 }
-                TabRow(selectedTabIndex = syncTab) {
+                SecondaryTabRow(selectedTabIndex = syncTab) {
                     val queueCount = offlineSalesByPriority.count {
                         it.syncStatus != OfflineSyncStates.SYNCHRONIZED && it.syncStatus != OfflineSyncStates.VERIFIED
                     } + if (state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
@@ -2404,23 +2414,36 @@ private fun SyncAndOutboxDialog(
                             it.syncStatus != OfflineSyncStates.SYNCHRONIZED && it.syncStatus != OfflineSyncStates.VERIFIED
                         }
                     } else 0
-                    Tab(selected = syncTab == 0, onClick = { syncTab = 0 }, text = { Text("Queue ($queueCount)") })
+                    Tab(
+                        selected = syncTab == 0,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            syncTab = 0
+                        },
+                        text = { Text("${if (isSw) "Foleni" else "Queue"} ($queueCount)") }
+                    )
                     Tab(
                         selected = syncTab == 1,
-                        onClick = { syncTab = 1 },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            syncTab = 1
+                        },
                         text = { Text("Outbox (${if (canManageAutomation) pendingOutboxEvents.size else 0})") }
                     )
                 }
                 if (syncTab == 0) {
                     if (state.offlineQueue.isEmpty() && state.offlineExpenses.isEmpty()) {
-                        Text("All offline sales & expenses are synchronized.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (isSw) "Mauzo na matumizi yote ya nje ya mtandao yamesawazishwa." else "All offline sales & expenses are synchronized.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     } else {
                         if (state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
                             offlineExpensesByPriority.take(6).forEach { exp ->
                                 Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text("${exp.expenseNumber} • Expense: ${exp.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                                        Text("${MoneyFormatter.format(exp.amountMinor, currency)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
+                                        Text("${displayMoney(exp.amountMinor)} • State: ${exp.syncStatus}", style = MaterialTheme.typography.labelSmall)
                                         if (exp.lastError.isNotBlank()) {
                                             Text(exp.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
                                         }
@@ -2445,7 +2468,7 @@ private fun SyncAndOutboxDialog(
                         offlineSalesByPriority.take(12).forEach { q ->
                             Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${q.receiptNumber} • ${MoneyFormatter.format(q.totalMinor, currency)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                                    Text("${q.receiptNumber} • ${displayMoney(q.totalMinor)}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
                                     Text("State: ${q.syncStatus} (seq #${q.localSequence}, retries: ${q.retryCount})", style = MaterialTheme.typography.labelSmall)
                                     if (q.lastError.isNotBlank()) {
                                         Text(q.lastError, style = MaterialTheme.typography.labelSmall, color = posColors.warning)

@@ -133,11 +133,25 @@ fun PartyPaymentDialog(
                 OutlinedTextField(
                     value = amountInput,
                     onValueChange = { amountInput = it },
-                    label = { Text("Amount ($currency)*") },
+                    label = { Text(if (isSwahili) "Kiasi kilicholipwa ($currency)*" else "Amount paid ($currency)*") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("party_payment_amount_input")
                 )
+                if (outstandingMinor > 0L && parsedAmt in 0L..outstandingMinor) {
+                    val remainingAfterPay = (outstandingMinor - parsedAmt).coerceAtLeast(0L)
+                    Text(
+                        text = if (isSwahili) {
+                            "Baki baada ya malipo (deni): ${MoneyFormatter.format(remainingAfterPay, currency)}"
+                        } else {
+                            "Remaining balance: ${MoneyFormatter.format(remainingAfterPay, currency)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (remainingAfterPay > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("party_payment_remaining_balance")
+                    )
+                }
                 if (direction == "IN" && openSales.isNotEmpty()) {
                     Text("Link to Open Sales Invoices", style = MaterialTheme.typography.labelMedium)
                     openSales.take(6).forEach { sale ->

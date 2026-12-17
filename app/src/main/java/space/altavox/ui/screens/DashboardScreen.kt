@@ -105,14 +105,12 @@ import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
-import space.altavox.domain.model.SubscriptionPlanCatalog
 import space.altavox.ui.DailyChartPoint
 import space.altavox.ui.EngineUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.PrivacyBalanceToggleButton
-import space.altavox.ui.components.SubscriptionTierPill
 import space.altavox.ui.screens.engines.RadialGoalArcGauge
 import space.altavox.ui.theme.BrandDeepGreen
 import space.altavox.ui.theme.BrandDeepGreenMid
@@ -146,7 +144,8 @@ fun DashboardScreen(
     onNavigateRoute: (String) -> Unit = {},
     onRefreshDashboard: () -> Unit = {},
     onMarkAnnouncementRead: (String) -> Unit = {},
-    onCreatePurchaseOrder: (ReplenishmentRecommendation) -> Unit = {}
+    onCreatePurchaseOrder: (ReplenishmentRecommendation) -> Unit = {},
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
@@ -154,7 +153,8 @@ fun DashboardScreen(
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
     var showAllKpis by remember { mutableStateOf(false) }
-    var hideAmounts by remember { mutableStateOf(false) }
+    var localHideOverride by remember(prefs.hideFinancialAmounts) { mutableStateOf<Boolean?>(null) }
+    val hideAmounts = localHideOverride ?: prefs.hideFinancialAmounts
     val greetingHour = remember { LocalTime.now().hour }
     val greetingText = remember(greetingHour, state.userProfile?.displayName, state.userProfile?.email, isSw) {
         DashboardDisplayHelper.formatGreetingWithName(
@@ -274,25 +274,14 @@ fun DashboardScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = state.activeBusiness?.name ?: "Universal POS",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = BrandWhite,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    SubscriptionTierPill(
-                                        tierCode = SubscriptionPlanCatalog.tierOf(state.activeBusiness),
-                                        onClick = { onNavigateRoute("SETTINGS:PLAN") },
-                                        modifier = Modifier.testTag("dashboard_tier_badge")
-                                    )
-                                }
+                                Text(
+                                    text = state.activeBusiness?.name ?: "Universal POS",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = BrandWhite,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 Text(
                                     text = "${state.activeBranch?.name ?: "Main Branch"} · $currency",
                                     style = MaterialTheme.typography.labelMedium,
@@ -351,7 +340,11 @@ fun DashboardScreen(
                                 PrivacyBalanceToggleButton(
                                     hidden = hideAmounts,
                                     isSw = isSw,
-                                    onToggle = { hideAmounts = !hideAmounts },
+                                    onToggle = {
+                                        val next = !hideAmounts
+                                        localHideOverride = next
+                                        onToggleHideAmounts?.invoke(next)
+                                    },
                                     containerColor = BrandWhite.copy(alpha = 0.14f),
                                     contentColor = BrandWhite
                                 )

@@ -174,7 +174,10 @@ data class PosLocalPreferences(
     val dailyRevenueGoalMinor: Long = 0L,
     val monthlyRevenueGoalMinor: Long = 0L,
     val analyticsConsentEnabled: Boolean = false,
-    val diagnosticsSharingEnabled: Boolean = false
+    val diagnosticsSharingEnabled: Boolean = false,
+    val hideFinancialAmounts: Boolean = false,
+    val posCatalogListView: Boolean = false,
+    val recentMenuRoutes: List<String> = emptyList()
 )
 
 class PosPreferencesStore(private val context: Context) {
@@ -193,6 +196,9 @@ class PosPreferencesStore(private val context: Context) {
     private val keyDeviceLocalizationPacks = stringPreferencesKey("device_localization_packs_v1")
     private val keyAnalyticsConsentEnabled = booleanPreferencesKey("analytics_consent_enabled")
     private val keyDiagnosticsSharingEnabled = booleanPreferencesKey("diagnostics_sharing_enabled")
+    private val keyHideFinancialAmounts = booleanPreferencesKey("hide_financial_amounts")
+    private val keyPosCatalogListView = booleanPreferencesKey("pos_catalog_list_view")
+    private val keyRecentMenuRoutes = stringPreferencesKey("recent_menu_routes_v1")
 
     val aiAnalystServiceUrlFlow: Flow<String> = context.posSettingsDataStore.data.map { prefs ->
         prefs[keyAiAnalystServiceUrl] ?: ""
@@ -253,8 +259,42 @@ class PosPreferencesStore(private val context: Context) {
             dailyRevenueGoalMinor = prefs[keyDailyRevenueGoalMinor] ?: 0L,
             monthlyRevenueGoalMinor = prefs[keyMonthlyRevenueGoalMinor] ?: 0L,
             analyticsConsentEnabled = prefs[keyAnalyticsConsentEnabled] ?: false,
-            diagnosticsSharingEnabled = prefs[keyDiagnosticsSharingEnabled] ?: false
+            diagnosticsSharingEnabled = prefs[keyDiagnosticsSharingEnabled] ?: false,
+            hideFinancialAmounts = prefs[keyHideFinancialAmounts] ?: false,
+            posCatalogListView = prefs[keyPosCatalogListView] ?: false,
+            recentMenuRoutes = space.altavox.domain.finance.RecentRoutesHelper.parse(
+                prefs[keyRecentMenuRoutes] ?: ""
+            )
         )
+    }
+
+    suspend fun setHideFinancialAmounts(hidden: Boolean) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyHideFinancialAmounts] = hidden
+        }
+    }
+
+    suspend fun setPosCatalogListView(isListView: Boolean) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyPosCatalogListView] = isListView
+        }
+    }
+
+    suspend fun recordRecentMenuRoute(route: String) {
+        context.posSettingsDataStore.edit { prefs ->
+            val current = space.altavox.domain.finance.RecentRoutesHelper.parse(
+                prefs[keyRecentMenuRoutes] ?: ""
+            )
+            val updated = space.altavox.domain.finance.RecentRoutesHelper.record(current, route)
+            prefs[keyRecentMenuRoutes] =
+                space.altavox.domain.finance.RecentRoutesHelper.serialize(updated)
+        }
+    }
+
+    suspend fun clearRecentMenuRoutes() {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs.remove(keyRecentMenuRoutes)
+        }
     }
 
     suspend fun setAnalyticsConsent(enabled: Boolean) {

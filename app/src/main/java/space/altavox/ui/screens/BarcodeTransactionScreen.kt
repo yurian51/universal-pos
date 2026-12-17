@@ -51,6 +51,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -61,9 +63,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.altavox.R
 import space.altavox.domain.engines.ScannedCodeParser
 import space.altavox.domain.finance.CartItem
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.hardware.BarcodeScanResult
 import space.altavox.ui.hardware.ProductBarcodeScannerView
 import space.altavox.ui.theme.JetBrainsMonoFamily
@@ -73,8 +77,12 @@ import space.altavox.ui.theme.LocalPosColors
 fun BarcodeTransactionScreen(
     state: PosUiState,
     viewModel: PosViewModel,
-    onOpenFullPos: () -> Unit = {}
+    onOpenFullPos: () -> Unit = {},
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
+    val isSw = state.language == "sw"
+    val haptic = LocalHapticFeedback.current
     val localProducts by viewModel.localProducts.collectAsStateWithLifecycle()
     val currency = state.activeBusiness?.currency ?: "TZS"
     val branchId = state.activeBranch?.id
@@ -82,19 +90,30 @@ fun BarcodeTransactionScreen(
         state.products.filter { branchId == null || it.branchId == branchId || it.branchId.isBlank() }
     }
 
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    val toggleHide: () -> Unit = {
+        val next = !effectiveHide
+        localHideOverride = next
+        onToggleHideAmounts?.invoke(next)
+    }
+
     var showCheckoutDialog by remember { mutableStateOf(false) }
+    var showClearCartConfirm by remember { mutableStateOf(false) }
     var lastAddedBanner by remember { mutableStateOf<String?>(null) }
     var unmatchedScanCode by remember { mutableStateOf<String?>(null) }
 
     fun handleScanAndAdd(rawCode: String) {
         val added = viewModel.scanBarcodeOrSku(rawCode)
         if (added) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             val cloudMatch = viewModel.findProductByScannedCode(rawCode)
             val roomMatch = if (cloudMatch == null) viewModel.findLocalProductByScannedCode(rawCode) else null
             val displayName = cloudMatch?.name ?: roomMatch?.name ?: rawCode
-            lastAddedBanner = "Added $displayName to transaction"
+            lastAddedBanner = if (isSw) "Imeongezwa: $displayName" else "Added $displayName to transaction"
             unmatchedScanCode = null
         } else {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             val parsed = ScannedCodeParser.parse(rawCode)
             unmatchedScanCode = parsed.primaryLookupCode.ifBlank { rawCode.trim() }
         }
@@ -105,13 +124,15 @@ fun BarcodeTransactionScreen(
         val matchedRoom = result.matchedLocalProduct
         when {
             matchedCloud != null -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.addProductToCart(matchedCloud)
-                lastAddedBanner = "Added ${matchedCloud.name} to transaction"
+                lastAddedBanner = if (isSw) "Imeongezwa: ${matchedCloud.name}" else "Added ${matchedCloud.name} to transaction"
                 unmatchedScanCode = null
             }
             matchedRoom != null -> {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.addLocalRoomProductToCart(matchedRoom)
-                lastAddedBanner = "Added ${matchedRoom.name} to transaction"
+                lastAddedBanner = if (isSw) "Imeongezwa: ${matchedRoom.name}" else "Added ${matchedRoom.name} to transaction"
                 unmatchedScanCode = null
             }
             else -> handleScanAndAdd(result.rawValue)
@@ -140,6 +161,7 @@ fun BarcodeTransactionScreen(
                     localProducts = localProducts,
                     sales = state.sales,
                     currency = currency,
+                    isSw = isSw,
                     lastAddedBanner = lastAddedBanner,
                     unmatchedScanCode = unmatchedScanCode,
                     onScanResult = ::handleScanResult,
@@ -153,7 +175,7 @@ fun BarcodeTransactionScreen(
                             priceText = priceText,
                             stockQty = stock
                         )
-                        lastAddedBanner = "Saved $name to Room & added to transaction"
+                        lastAddedBanner = if (isSw) "Imehifadhiwa & kuongezwa: $name" else "Saved $name to Room & added to transaction"
                         unmatchedScanCode = null
                     },
                     onOpenFullPos = onOpenFullPos
@@ -164,13 +186,13 @@ fun BarcodeTransactionScreen(
                         .fillMaxHeight(),
                     state = state,
                     currency = currency,
+                    isSw = isSw,
+                    hideAmounts = effectiveHide,
+                    onToggleHideAmounts = toggleHide,
                     onIncrement = { viewModel.updateCartQuantity(it.productId, 1L) },
                     onDecrement = { viewModel.updateCartQuantity(it.productId, -1L) },
                     onRemove = { viewModel.removeProductFromCart(it.productId) },
-                    onClearCart = {
-                        viewModel.clearCart()
-                        lastAddedBanner = null
-                    },
+                    onClearCart = { showClearCartConfirm = true },
                     onCheckout = { showCheckoutDialog = true }
                 )
             }
@@ -189,6 +211,7 @@ fun BarcodeTransactionScreen(
                     localProducts = localProducts,
                     sales = state.sales,
                     currency = currency,
+                    isSw = isSw,
                     lastAddedBanner = lastAddedBanner,
                     unmatchedScanCode = unmatchedScanCode,
                     onScanResult = ::handleScanResult,
@@ -202,7 +225,7 @@ fun BarcodeTransactionScreen(
                             priceText = priceText,
                             stockQty = stock
                         )
-                        lastAddedBanner = "Saved $name to Room & added to transaction"
+                        lastAddedBanner = if (isSw) "Imehifadhiwa & kuongezwa: $name" else "Saved $name to Room & added to transaction"
                         unmatchedScanCode = null
                     },
                     onOpenFullPos = onOpenFullPos
@@ -213,17 +236,51 @@ fun BarcodeTransactionScreen(
                         .weight(0.46f),
                     state = state,
                     currency = currency,
+                    isSw = isSw,
+                    hideAmounts = effectiveHide,
+                    onToggleHideAmounts = toggleHide,
                     onIncrement = { viewModel.updateCartQuantity(it.productId, 1L) },
                     onDecrement = { viewModel.updateCartQuantity(it.productId, -1L) },
                     onRemove = { viewModel.removeProductFromCart(it.productId) },
-                    onClearCart = {
-                        viewModel.clearCart()
-                        lastAddedBanner = null
-                    },
+                    onClearCart = { showClearCartConfirm = true },
                     onCheckout = { showCheckoutDialog = true }
                 )
             }
         }
+    }
+
+    if (showClearCartConfirm) {
+        val count = state.cartItems.sumOf { it.qty }
+        AlertDialog(
+            onDismissRequest = { showClearCartConfirm = false },
+            title = { Text(if (isSw) "Futa kikapu?" else "Clear transaction cart?") },
+            text = {
+                Text(
+                    if (isSw) "Bidhaa $count zitaondolewa kwenye muamala huu wa sasa."
+                    else "Remove all $count item(s) from the active transaction?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearCart()
+                        lastAddedBanner = null
+                        showClearCartConfirm = false
+                    },
+                    modifier = Modifier.testTag("scan_checkout_clear_confirm_button")
+                ) {
+                    Text(if (isSw) "Futa Kikapu" else "Clear Cart")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearCartConfirm = false },
+                    modifier = Modifier.testTag("scan_checkout_clear_cancel_button")
+                ) {
+                    Text(if (isSw) "Ghairi" else "Cancel")
+                }
+            }
+        )
     }
 
     if (showCheckoutDialog) {
@@ -302,6 +359,7 @@ private fun ScannerPane(
     localProducts: List<space.altavox.data.local.Product>,
     sales: List<space.altavox.domain.model.Sale>,
     currency: String,
+    isSw: Boolean,
     lastAddedBanner: String?,
     unmatchedScanCode: String?,
     onScanResult: (BarcodeScanResult) -> Unit,
@@ -370,7 +428,7 @@ private fun ScannerPane(
                 ) {
                     Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("POS Grid", maxLines = 1)
+                    Text(if (isSw) "Gridi POS" else "POS Grid", maxLines = 1)
                 }
             }
 
@@ -419,13 +477,13 @@ private fun ScannerPane(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Barcode '$code' not in catalog",
+                                    text = if (isSw) "Barkodi '$code' haipo kwenye orodha" else "Barcode '$code' not in catalog",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = posColors.warning,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Add it to Room inventory and attach to this transaction.",
+                                    text = if (isSw) "Iongeze kwenye stoo ya kifaa na uiunganishe na muamala huu." else "Add it to Room inventory and attach to this transaction.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = posColors.mutedText
                                 )
@@ -436,7 +494,7 @@ private fun ScannerPane(
                                     .minimumInteractiveComponentSize()
                                     .testTag("scan_checkout_quick_add_button")
                             ) {
-                                Text("Quick Add")
+                                Text(if (isSw) "Ongeza Haraka" else "Quick Add")
                             }
                         }
                     }
@@ -470,11 +528,11 @@ private fun ScannerPane(
                 showQuickAddDialog = false
                 onDismissUnmatched()
             },
-            title = { Text("Quick Add Scanned Product") },
+            title = { Text(if (isSw) "Ongeza Bidhaa Iliyoskaniwa" else "Quick Add Scanned Product") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Barcode: $unmatchedScanCode",
+                        text = "${if (isSw) "Barkodi" else "Barcode"}: $unmatchedScanCode",
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = JetBrainsMonoFamily,
                         color = posColors.accentBlue
@@ -482,7 +540,7 @@ private fun ScannerPane(
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Product Name") },
+                        label = { Text(if (isSw) "Jina la Bidhaa" else "Product Name") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -501,7 +559,7 @@ private fun ScannerPane(
                         OutlinedTextField(
                             value = priceText,
                             onValueChange = { priceText = it },
-                            label = { Text("Price ($currency)") },
+                            label = { Text("${if (isSw) "Bei" else "Price"} ($currency)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
@@ -511,7 +569,7 @@ private fun ScannerPane(
                         OutlinedTextField(
                             value = stockText,
                             onValueChange = { stockText = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Stock Qty") },
+                            label = { Text(if (isSw) "Idadi Stoo" else "Stock Qty") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
@@ -539,7 +597,7 @@ private fun ScannerPane(
                     },
                     modifier = Modifier.testTag("quick_add_save_and_add_button")
                 ) {
-                    Text("Save & Add to Sale")
+                    Text(if (isSw) "Hifadhi & Ongeza" else "Save & Add to Sale")
                 }
             },
             dismissButton = {
@@ -549,7 +607,7 @@ private fun ScannerPane(
                         onDismissUnmatched()
                     }
                 ) {
-                    Text("Cancel")
+                    Text(if (isSw) "Ghairi" else "Cancel")
                 }
             }
         )
@@ -561,6 +619,9 @@ private fun TransactionCartPane(
     modifier: Modifier,
     state: PosUiState,
     currency: String,
+    isSw: Boolean,
+    hideAmounts: Boolean,
+    onToggleHideAmounts: () -> Unit,
     onIncrement: (CartItem) -> Unit,
     onDecrement: (CartItem) -> Unit,
     onRemove: (CartItem) -> Unit,
@@ -569,6 +630,8 @@ private fun TransactionCartPane(
 ) {
     val posColors = LocalPosColors.current
     val itemCount = state.cartItems.sumOf { it.qty }
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), hideAmounts)
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -589,7 +652,8 @@ private fun TransactionCartPane(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ShoppingCart,
@@ -597,19 +661,31 @@ private fun TransactionCartPane(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Active Transaction ($itemCount)",
+                        text = if (isSw) "Muamala ($itemCount)" else "Active Transaction ($itemCount)",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (state.cartItems.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClearCart,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("scan_checkout_clear_button")
-                    ) {
-                        Text("Clear", color = posColors.danger)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PrivacyBalanceToggleButton(
+                        hidden = hideAmounts,
+                        isSw = isSw,
+                        onToggle = onToggleHideAmounts,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tag = "scan_checkout_privacy_toggle_button"
+                    )
+                    if (state.cartItems.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearCart,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("scan_checkout_clear_button")
+                        ) {
+                            Text(if (isSw) "Futa" else "Clear", color = posColors.danger)
+                        }
                     }
                 }
             }
@@ -634,7 +710,7 @@ private fun TransactionCartPane(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Transaction Cart Empty",
+                        text = if (isSw) "Kikapu ni Kitupu" else "Transaction Cart Empty",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -675,7 +751,7 @@ private fun TransactionCartPane(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${item.sku} • ${MoneyFormatter.format(item.unitPriceMinor, currency)} x ${item.qty}",
+                                        text = "${item.sku} • ${displayMoney(item.unitPriceMinor)} x ${item.qty}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = posColors.mutedText
                                     )
@@ -719,17 +795,17 @@ private fun TransactionCartPane(
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Subtotal", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
-                    Text(MoneyFormatter.format(state.cartTotals.subtotalMinor, currency), style = MaterialTheme.typography.bodySmall)
+                    Text(if (isSw) "Jumla Ndogo" else "Subtotal", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    Text(displayMoney(state.cartTotals.subtotalMinor), style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Tax / VAT", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
-                    Text(MoneyFormatter.format(state.cartTotals.taxMinor, currency), style = MaterialTheme.typography.bodySmall)
+                    Text(if (isSw) "Kodi / VAT" else "Tax / VAT", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                    Text(displayMoney(state.cartTotals.taxMinor), style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Total Due", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (isSw) "Jumla ya Kulipa" else "Total Due", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = MoneyFormatter.format(state.cartTotals.totalMinor, currency),
+                        text = displayMoney(state.cartTotals.totalMinor),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -748,9 +824,9 @@ private fun TransactionCartPane(
             ) {
                 Text(
                     text = if (state.cartItems.isEmpty()) {
-                        "Scan Items to Checkout"
+                        if (isSw) "Skani Bidhaa Kulipia" else "Scan Items to Checkout"
                     } else {
-                        "Checkout • ${MoneyFormatter.format(state.cartTotals.totalMinor, currency)}"
+                        "${if (isSw) "Lipia" else "Checkout"} • ${displayMoney(state.cartTotals.totalMinor)}"
                     },
                     fontWeight = FontWeight.SemiBold
                 )

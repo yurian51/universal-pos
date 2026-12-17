@@ -14,11 +14,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -31,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,6 +55,7 @@ import space.altavox.ui.PosViewModel
 import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OperationsHubScreen(
     posState: PosUiState,
@@ -68,36 +72,49 @@ fun OperationsHubScreen(
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
     val sw = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
             title = if (sw) "Uendeshaji, Uzalishaji & QC" else "Operations, Production & QC",
             subtitle = if (sw) "Ujazaji stoo, uhamishaji, kazi za uzalishaji (WIP) & ukaguzi" else "Replenishment, rebalancing, BOM WIP & quality control"
         )
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+        SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(
                 selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
+                onClick = {
+                    if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 0
+                },
                 modifier = Modifier.testTag("ops_tab_restock"),
                 text = { Text(if (sw) "Jaza stoo" else "Restock") }
             )
             Tab(
                 selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
+                onClick = {
+                    if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 1
+                },
                 modifier = Modifier.testTag("ops_tab_transfers"),
                 text = { Text(if (sw) "Hamisha" else "Transfers") }
             )
             Tab(
                 selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
+                onClick = {
+                    if (selectedTab != 2) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 2
+                },
                 modifier = Modifier.testTag("ops_tab_production"),
                 text = { Text(if (sw) "Uzalishaji" else "Production WIP") }
             )
             Tab(
                 selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
+                onClick = {
+                    if (selectedTab != 3) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 3
+                },
                 modifier = Modifier.testTag("ops_tab_qc"),
-                text = { Text(if (sw) "Ubora (QC)" else "Quality QC (${erpState.qualityInspections.size})") }
+                text = { Text(if (sw) "Ubora (${erpState.qualityInspections.size})" else "Quality QC (${erpState.qualityInspections.size})") }
             )
         }
 

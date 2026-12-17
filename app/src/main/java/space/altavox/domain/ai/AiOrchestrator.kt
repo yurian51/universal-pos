@@ -423,7 +423,7 @@ class AiOrchestrator(
         val prompt = """
             You are Universal Command AI Copilot for Altavox Technologies Platform Super Admins.
             Respond in $langLabel. Use ONLY facts present in PLATFORM_TELEMETRY below. Do not invent tenant revenues, counts, or secrets.
-            Recommend concrete governance actions (tier upgrades, ERP module rollout, tenant health follow-ups, or bilingual broadcast drafts).
+            Recommend concrete governance actions (ERP module adoption, tenant health follow-ups, or bilingual broadcast drafts).
 
             PLATFORM_TELEMETRY:
             $cleanPlatformContext

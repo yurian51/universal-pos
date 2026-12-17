@@ -22,14 +22,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +56,7 @@ import space.altavox.ui.EngineViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HealthAndMarketplaceScreen(
     posState: PosUiState,
@@ -63,26 +67,34 @@ fun HealthAndMarketplaceScreen(
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var editingApp by remember { mutableStateOf<Pair<MarketplaceAppSpec, IntegrationConnection?>?>(null) }
 
+    val sw = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
     val posColors = LocalPosColors.current
     val tz = posState.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
     val eval = engineState.healthEvaluation
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PosPageHeader(
-            title = if (posState.language == "sw") "Afya ya Biashara na Soko la Programu" else "Business Health & Marketplace",
-            subtitle = if (posState.language == "sw") "Hali ya mfumo, miunganisho na programu" else "System health, integrations and connected apps"
+            title = if (sw) "Afya ya Biashara na Soko la Programu" else "Business Health & Marketplace",
+            subtitle = if (sw) "Hali ya mfumo, miunganisho na programu" else "System health, integrations and connected apps"
         )
-        TabRow(selectedTabIndex = selectedTab) {
+        SecondaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Business Health") },
+                onClick = {
+                    if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 0
+                },
+                text = { Text(if (sw) "Afya ya Biashara" else "Business Health") },
                 modifier = Modifier.testTag("tab_business_health")
             )
             Tab(
                 selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Marketplace (${engineState.marketplaceCatalog.size})") },
+                onClick = {
+                    if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 1
+                },
+                text = { Text(if (sw) "Soko la Programu (${engineState.marketplaceCatalog.size})" else "Marketplace (${engineState.marketplaceCatalog.size})") },
                 modifier = Modifier.testTag("tab_marketplace")
             )
         }

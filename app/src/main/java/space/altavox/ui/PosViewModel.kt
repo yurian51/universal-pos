@@ -2583,6 +2583,24 @@ class PosViewModel @AssistedInject constructor(
                             }
                         )
                     }
+                    if (shouldApplyLegacyLocalStock) {
+                        val deductedByProduct = state.cartItems
+                            .filterNot { it.isService }
+                            .groupBy { it.productId }
+                            .mapValues { (_, items) -> items.sumOf { it.effectiveStockUnitsForDeduction } }
+                        if (deductedByProduct.isNotEmpty()) {
+                            val projected = state.products.map { product ->
+                                val dec = deductedByProduct[product.id] ?: 0L
+                                if (dec > 0L) product.copy(stockQty = (product.stockQty - dec).coerceAtLeast(0L)) else product
+                            }
+                            evaluateLowStockAlertsAfterChange(
+                                businessId = biz.id,
+                                businessName = biz.name,
+                                language = state.language,
+                                products = projected
+                            )
+                        }
+                    }
                 }.onFailure { err ->
                     // Keep the same key and cart so a retry cannot create a second sale.
                     notify(err.message ?: "Checkout failed")
@@ -3479,8 +3497,47 @@ class PosViewModel @AssistedInject constructor(
                 reason,
                 state.activeMember?.displayName ?: userDisplayName,
                 state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Stock adjusted ($type)") }
+            ).onSuccess {
+                notify("Stock adjusted ($type)")
+                val projected = state.products.map { product ->
+                    if (product.id == productId) {
+                        product.copy(stockQty = (product.stockQty + delta).coerceAtLeast(0L))
+                    } else {
+                        product
+                    }
+                }
+                evaluateLowStockAlertsAfterChange(
+                    businessId = biz.id,
+                    businessName = biz.name,
+                    language = state.language,
+                    products = projected
+                )
+            }
                 .onFailure { notify(it.message ?: "Adjustment failed") }
+        }
+    }
+
+    private fun evaluateLowStockAlertsAfterChange(
+        businessId: String,
+        businessName: String,
+        language: String,
+        products: List<Product>
+    ) {
+        if (businessId.isBlank() || products.isEmpty()) return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val prefs = PosPreferencesStore(appContext).preferencesFlow.first()
+                if (!prefs.lowStockNotificationsEnabled) return@launch
+                space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.evaluateAndNotifyLocal(
+                    context = appContext,
+                    businessId = businessId,
+                    businessName = businessName,
+                    products = products,
+                    thresholdOverride = prefs.lowStockThresholdOverride,
+                    language = language,
+                    force = false
+                )
+            }
         }
     }
 
@@ -4723,12 +4780,8 @@ class PosViewModel @AssistedInject constructor(
         val tenantContext = buildString {
             appendLine("tenantCount=${state.businesses.size}")
             appendLine("suspendedTenantCount=${state.businesses.count { it.isSuspended }}")
-            appendLine("subscriptionTierCounts=${state.businesses.groupingBy { it.subscriptionTier.ifBlank { "STANDARD" } }.eachCount()}")
-            appendLine("hrPayrollEnabledCount=${state.businesses.count { it.enableHrPayroll }}")
-            appendLine("assetsEnabledCount=${state.businesses.count { it.enableAssets }}")
-            appendLine("fleetEnabledCount=${state.businesses.count { it.enableFleet }}")
-            appendLine("projectsEnabledCount=${state.businesses.count { it.enableProjects }}")
-            appendLine("qualityEnabledCount=${state.businesses.count { it.enableQuality }}")
+            appendLine("enterpriseErpUnlockedForAll=true")
+            appendLine("setupCompletedCount=${state.businesses.count { it.initialSetupComplete }}")
         }
         localState.update {
             it.copy(isAdminCopilotBusy = true, adminCopilotResponse = "", adminCopilotError = null)
@@ -4789,7 +4842,8 @@ class PosViewModel @AssistedInject constructor(
     fun quickToggleTenantSuspension(business: Business) {
         updateTenantEntitlements(
             businessId = business.id,
-            subscriptionTier = business.subscriptionTier.ifBlank { "STANDARD" },
+            subscriptionTier = business.subscriptionTier.trim().uppercase()
+                .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "ENTERPRISE",
             isSuspended = !business.isSuspended,
             enableHrPayroll = business.enableHrPayroll,
             enableAssets = business.enableAssets,

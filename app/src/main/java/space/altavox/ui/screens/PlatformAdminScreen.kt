@@ -122,7 +122,6 @@ fun PlatformAdminScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var tenantQuery by remember { mutableStateOf("") }
     var tenantStatusFilter by remember { mutableStateOf("ALL") }
-    var tenantTierFilter by remember { mutableStateOf("ALL") }
     var tenantCountryFilter by remember { mutableStateOf("ALL") }
     var announcementTitle by remember { mutableStateOf("") }
     var announcementMessage by remember { mutableStateOf("") }
@@ -140,7 +139,7 @@ fun PlatformAdminScreen(
             .sortedBy { it.lowercase() }
     }
 
-    val filteredBusinesses = remember(state.businesses, tenantQuery, tenantStatusFilter, tenantTierFilter, tenantCountryFilter) {
+    val filteredBusinesses = remember(state.businesses, tenantQuery, tenantStatusFilter, tenantCountryFilter) {
         val q = tenantQuery.trim()
         val sorted = state.businesses.sortedWith(
             compareByDescending<Business> { it.ownerId == currentUid || currentUid in it.memberUids }
@@ -162,11 +161,9 @@ fun PlatformAdminScreen(
                 "SUSPENDED" -> business.isSuspended
                 else -> true
             }
-            val matchesTier = tenantTierFilter == "ALL" ||
-                business.subscriptionTier.ifBlank { "STANDARD" }.equals(tenantTierFilter, ignoreCase = true)
             val matchesCountry = tenantCountryFilter == "ALL" ||
                 business.country.equals(tenantCountryFilter, ignoreCase = true)
-            matchesQuery && matchesStatus && matchesTier && matchesCountry
+            matchesQuery && matchesStatus && matchesCountry
         }
     }
 
@@ -184,9 +181,6 @@ fun PlatformAdminScreen(
     }
     val countriesCount = remember(state.businesses) {
         state.businesses.map { it.country.trim() }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }.size
-    }
-    val enterpriseCount = remember(state.businesses) {
-        state.businesses.count { it.subscriptionTier == "ENTERPRISE" }
     }
 
     LazyColumn(
@@ -282,11 +276,6 @@ fun PlatformAdminScreen(
                             AdminMetricPill(
                                 label = if (isSw) "Nchi" else "Countries",
                                 value = "$countriesCount"
-                            )
-                            AdminMetricPill(
-                                label = "Enterprise",
-                                value = "$enterpriseCount",
-                                modifier = Modifier.testTag("admin_metric_enterprise")
                             )
                             AdminMetricPill(
                                 label = if (isSw) "Setup Tayari" else "Setup Done",
@@ -436,21 +425,6 @@ fun PlatformAdminScreen(
                                 )
                             }
                         }
-                        Text(
-                            if (isSw) "Chuja mpango" else "Subscription",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("ALL", "FREE", "STANDARD", "ENTERPRISE").forEach { tier ->
-                                FilterChip(
-                                    selected = tenantTierFilter == tier,
-                                    onClick = { tenantTierFilter = tier },
-                                    label = { Text(if (tier == "ALL") (if (isSw) "Zote" else "All") else tier) },
-                                    modifier = Modifier.testTag("admin_tier_filter_$tier")
-                                )
-                            }
-                        }
                         if (countryOptions.size > 1) {
                             Text(
                                 if (isSw) "Chuja nchi" else "Country",
@@ -485,7 +459,6 @@ fun PlatformAdminScreen(
                             TextButton(onClick = {
                                 tenantQuery = ""
                                 tenantStatusFilter = "ALL"
-                                tenantTierFilter = "ALL"
                                 tenantCountryFilter = "ALL"
                             }) {
                                 Text(if (isSw) "Futa vichujio" else "Clear filters")
@@ -769,11 +742,6 @@ private fun ModuleAdoptionStrip(
 ) {
     val adoptionCounts = remember(businesses) {
         listOf(
-            "HR" to businesses.count { it.enableHrPayroll },
-            "Assets" to businesses.count { it.enableAssets },
-            "Fleet" to businesses.count { it.enableFleet },
-            "Projects" to businesses.count { it.enableProjects },
-            "QC" to businesses.count { it.enableQuality },
             "BOM" to businesses.count { it.enableManufacturingBom },
             "Restaurant" to businesses.count { it.enableRestaurantModule },
             "Pharmacy" to businesses.count { it.enablePharmacyModule },
@@ -832,7 +800,6 @@ private fun TenantOversightCard(
     val posColors = LocalPosColors.current
     var showDetails by remember(business.id) { mutableStateOf(false) }
     val currency = business.currency.ifBlank { "TZS" }
-    val tierLabel = business.subscriptionTier.ifBlank { "STANDARD" }
     Card(
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(
@@ -880,21 +847,6 @@ private fun TenantOversightCard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = when (tierLabel) {
-                            "ENTERPRISE" -> MaterialTheme.colorScheme.tertiaryContainer
-                            "FREE" -> MaterialTheme.colorScheme.surfaceVariant
-                            else -> MaterialTheme.colorScheme.secondaryContainer
-                        }
-                    ) {
-                        Text(
-                            text = tierLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                        )
-                    }
                     if (business.isSuspended) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -989,22 +941,14 @@ private fun TenantOversightCard(
                             fontWeight = FontWeight.SemiBold
                         )
                         val enabledModules = listOfNotNull(
-                            if (business.enableHrPayroll) "HR" else null,
-                            if (business.enableAssets) "Assets" else null,
-                            if (business.enableFleet) "Fleet" else null,
-                            if (business.enableProjects) "Projects" else null,
-                            if (business.enableQuality) "QC" else null,
+                            "ERP",
                             if (business.enableManufacturingBom) "BOM" else null,
                             if (business.enableRestaurantModule) "Restaurant" else null,
                             if (business.enablePharmacyModule) "Pharmacy" else null,
                             if (business.onlineStoreEnabled) "Online Store" else null
                         )
                         Text(
-                            text = if (enabledModules.isEmpty()) {
-                                if (isSw) "Moduli: Msingi pekee (POS)" else "Modules: Core POS only"
-                            } else {
-                                "${if (isSw) "Moduli" else "Modules"}: ${enabledModules.joinToString(", ")}"
-                            },
+                            text = "${if (isSw) "Moduli" else "Modules"}: ${enabledModules.joinToString(", ")}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1060,7 +1004,7 @@ private fun TenantOversightCard(
                     onClick = onManageEntitlements,
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_entitlements_tenant_${business.id}")
                 ) {
-                    Text(if (isSw) "Moduli" else "Tier & Modules")
+                    Text(if (isSw) "Ufikiaji & Moduli" else "Access & Modules")
                 }
                 if (isOwnWorkspace) {
                     Button(

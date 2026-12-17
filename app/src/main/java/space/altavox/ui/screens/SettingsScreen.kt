@@ -85,12 +85,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,7 +101,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -229,6 +232,7 @@ fun SettingsScreen(
     val isSwahili = state.language == "sw"
     val posColors = LocalPosColors.current
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val auditExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) {
             val bounds = parseAuditDateBounds(
@@ -358,7 +362,13 @@ fun SettingsScreen(
             },
             trailingIcon = {
                 if (settingsSearch.isNotBlank()) {
-                    IconButton(onClick = { settingsSearch = "" }, modifier = Modifier.testTag("settings_search_clear")) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            settingsSearch = ""
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_search_clear")
+                    ) {
                         Icon(Icons.Filled.Close, contentDescription = if (state.language == "sw") "Futa utafutaji" else "Clear search")
                     }
                 }
@@ -417,7 +427,7 @@ fun SettingsScreen(
                 color = posColors.mutedText,
                 fontWeight = FontWeight.Bold
             )
-            ScrollableTabRow(
+            SecondaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 modifier = Modifier.fillMaxWidth().testTag("settings_section_tabs"),
                 edgePadding = 0.dp,
@@ -426,7 +436,10 @@ fun SettingsScreen(
                 settingsTabTitles.forEachIndexed { index, title ->
                     Tab(
                         selected = selectedTab == index,
-                        onClick = { selectedTab = index },
+                        onClick = {
+                            if (selectedTab != index) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedTab = index
+                        },
                         modifier = Modifier.testTag("settings_tab_${index}"),
                         text = {
                             Text(
@@ -468,7 +481,7 @@ fun SettingsScreen(
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                "UNIVERSAL POS / CONTROL PLANE",
+                                if (isSwahili) "UNIVERSAL POS / KITUO CHA UDHIBITI" else "UNIVERSAL POS / CONTROL PLANE",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = posColors.accentBlue,
                                 fontWeight = FontWeight.Bold
@@ -2093,11 +2106,6 @@ private fun BusinessSettingsEditor(
     var widthMm by remember(biz.id) { mutableStateOf(biz.printerWidthMm) }
     var enableRestaurant by remember(biz.id) { mutableStateOf(biz.enableRestaurantModule) }
     var enablePharmacy by remember(biz.id) { mutableStateOf(biz.enablePharmacyModule) }
-    var enableHrPayroll by remember(biz.id) { mutableStateOf(biz.enableHrPayroll) }
-    var enableAssets by remember(biz.id) { mutableStateOf(biz.enableAssets) }
-    var enableFleet by remember(biz.id) { mutableStateOf(biz.enableFleet) }
-    var enableProjects by remember(biz.id) { mutableStateOf(biz.enableProjects) }
-    var enableQuality by remember(biz.id) { mutableStateOf(biz.enableQuality) }
     var taxInclusive by remember(biz.id) { mutableStateOf(biz.taxInclusivePricing) }
     var allowNegativeStock by remember(biz.id) { mutableStateOf(biz.allowNegativeStock) }
     var requireMobileMoneyRef by remember(biz.id) { mutableStateOf(biz.requireMobileMoneyRef) }
@@ -2915,25 +2923,30 @@ private fun BusinessSettingsEditor(
                     Text("Pharmacy & Medical (Rx, FEFO, Quarantine)", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = enablePharmacy, onCheckedChange = { enablePharmacy = it }, modifier = Modifier.testTag("toggle_pharmacy_module"))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("HR & Statutory Tanzania Payroll (PAYE, NSSF, SDL, WCF)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(enabled = canManageSettings, checked = enableHrPayroll, onCheckedChange = { enableHrPayroll = it }, modifier = Modifier.testTag("toggle_hr_payroll_module"))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Fixed Assets & Depreciation Register", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(enabled = canManageSettings, checked = enableAssets, onCheckedChange = { enableAssets = it }, modifier = Modifier.testTag("toggle_assets_module"))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Fleet, Trips & Fuel Tracking", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(enabled = canManageSettings, checked = enableFleet, onCheckedChange = { enableFleet = it }, modifier = Modifier.testTag("toggle_fleet_module"))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Projects, Tasks & Costing", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(enabled = canManageSettings, checked = enableProjects, onCheckedChange = { enableProjects = it }, modifier = Modifier.testTag("toggle_projects_module"))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Quality Control Inspections & Work Orders", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(enabled = canManageSettings, checked = enableQuality, onCheckedChange = { enableQuality = it }, modifier = Modifier.testTag("toggle_quality_module"))
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (isSw) "Enterprise ERP (HR, Mali, Magari, Miradi & QC)" else "Enterprise ERP (HR, Assets, Fleet, Projects & QC)",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (isSw) "Moduli zote za ERP zimefunguliwa kwa biashara hii (bila viwango)." else "All ERP modules are unlocked for this workspace.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Box(modifier = Modifier.testTag("settings_erp_unlocked_badge")) {
+                        PosStatusBadge(
+                            label = if (isSw) "IMEFUNGULIWA" else "UNLOCKED",
+                            foreground = posColors.success,
+                            container = posColors.successContainer
+                        )
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -3405,11 +3418,6 @@ private fun BusinessSettingsEditor(
                         printerWidthMm = widthMm,
                         enableRestaurantModule = enableRestaurant,
                         enablePharmacyModule = enablePharmacy,
-                        enableHrPayroll = enableHrPayroll,
-                        enableAssets = enableAssets,
-                        enableFleet = enableFleet,
-                        enableProjects = enableProjects,
-                        enableQuality = enableQuality,
                         taxInclusivePricing = taxInclusive,
                         allowNegativeStock = allowNegativeStock,
                         requireMobileMoneyRef = requireMobileMoneyRef,

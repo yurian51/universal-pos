@@ -18,10 +18,10 @@ android {
     applicationId = "space.altavox.universalpos"
     minSdk = 26
     targetSdk = 36
-    val ciVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()?.takeIf { it >= 3 }
+    val ciVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull()?.takeIf { it >= 4 }
     val ciVersionName = (project.findProperty("appVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() }
-    versionCode = ciVersionCode ?: 3
-    versionName = ciVersionName ?: "1.2.0"
+    versionCode = ciVersionCode ?: 4
+    versionName = ciVersionName ?: "1.2.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

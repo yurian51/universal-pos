@@ -35,12 +35,14 @@ import androidx.compose.ui.unit.dp
 import space.altavox.domain.erp.AssetMaintenanceRecord
 import space.altavox.domain.erp.FixedAssetEngine
 import space.altavox.domain.erp.FixedAssetRecord
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.PosPermission
 import space.altavox.ui.ErpUiState
 import space.altavox.ui.ErpViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.PosPageHeader
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.LocalPosColors
 import java.time.LocalDate
 import java.time.YearMonth
@@ -49,12 +51,18 @@ import java.time.YearMonth
 fun FixedAssetsScreen(
     posState: PosUiState,
     erpState: ErpUiState,
-    erpDelegate: ErpViewModelDelegate
+    erpDelegate: ErpViewModelDelegate,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val sw = posState.language == "sw"
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val scale = MoneyFormatter.minorUnitScale(currency)
     val posColors = LocalPosColors.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), effectiveHide)
     var showAddAsset by remember { mutableStateOf(false) }
     var servicingAsset by remember { mutableStateOf<FixedAssetRecord?>(null) }
     val periodLabel = remember { YearMonth.now().toString() }
@@ -74,6 +82,18 @@ fun FixedAssetsScreen(
             title = if (sw) "Mali za Kudumu (Assets)" else "Fixed Assets & Depreciation",
             subtitle = if (sw) "Thamani halisi (NBV), uchakavu wa mwezi & matengenezo" else "Asset register, straight-line/reducing-balance depreciation & GL posting",
             actions = {
+                PrivacyBalanceToggleButton(
+                    hidden = effectiveHide,
+                    isSw = sw,
+                    onToggle = {
+                        val next = !effectiveHide
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "fixed_assets_privacy_toggle_button"
+                )
                 if (canManage) {
                     Button(onClick = { showAddAsset = true }, modifier = Modifier.testTag("add_fixed_asset_button")) {
                         Text(if (sw) "+ Mali" else "+ Asset")
@@ -87,11 +107,11 @@ fun FixedAssetsScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
                         Text(if (sw) "Gharama ya Ununuzi" else "Gross Acquisition Cost", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                        Text(MoneyFormatter.format(totalCost, currency), fontWeight = FontWeight.Bold)
+                        Text(displayMoney(totalCost), fontWeight = FontWeight.Bold)
                     }
                     Column {
                         Text(if (sw) "Thamani Sasa (NBV)" else "Net Book Value", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                        Text(MoneyFormatter.format(totalNbv, currency), fontWeight = FontWeight.Bold, color = posColors.accentBlue)
+                        Text(displayMoney(totalNbv), fontWeight = FontWeight.Bold, color = posColors.accentBlue)
                     }
                 }
                 if (canManage) {
@@ -117,7 +137,7 @@ fun FixedAssetsScreen(
                         }
                         Text("${asset.category} • ${asset.method} • Life ${asset.usefulLifeMonths}m", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         Text(
-                            "NBV: ${MoneyFormatter.format(asset.netBookValueMinor, currency)} | Est Monthly Dep: ${MoneyFormatter.format(monthlyEst, currency)}",
+                            "NBV: ${displayMoney(asset.netBookValueMinor)} | ${if (sw) "Uchakavu/mwezi" else "Est Monthly Dep"}: ${displayMoney(monthlyEst)}",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium
                         )
@@ -135,7 +155,7 @@ fun FixedAssetsScreen(
                     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp)) {
                             Text("${mnt.assetName} • ${mnt.serviceDateIso}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                            Text("${mnt.description} (${MoneyFormatter.format(mnt.costMinor, currency)})", style = MaterialTheme.typography.labelSmall)
+                            Text("${mnt.description} (${displayMoney(mnt.costMinor)})", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

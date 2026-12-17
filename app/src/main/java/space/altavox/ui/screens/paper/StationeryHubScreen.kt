@@ -1,6 +1,11 @@
 package space.altavox.ui.screens.paper
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,7 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -44,7 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.UUID
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Product
@@ -64,6 +72,7 @@ import space.altavox.domain.paper.StationeryQuoteInput
 import space.altavox.domain.paper.StationeryStudioEngine
 import space.altavox.domain.paper.UniqueStationeryServicePreset
 import space.altavox.ui.PosUiState
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.LocalPosColors
 
 @Composable
@@ -91,6 +100,7 @@ private fun CostBreakdownRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StationeryHubScreen(
     posState: PosUiState,
@@ -104,12 +114,19 @@ fun StationeryHubScreen(
     onAddKitToCart: (List<Pair<Product, Long>>) -> Unit,
     onSettleServiceOrderInPos: (ServiceOrderEntity) -> Unit = {},
     onNotify: (String) -> Unit,
-    onNavigateRoute: (String) -> Unit
+    onNavigateRoute: (String) -> Unit,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val businessId = posState.activeBusiness?.id.orEmpty()
     val branchId = posState.activeBranch?.id?.ifBlank { "main" } ?: "main"
     val currency = posState.activeBusiness?.currency?.ifBlank { "TZS" } ?: "TZS"
     val isSwahili = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), effectiveHide)
 
     LaunchedEffect(businessId) {
         if (businessId.isNotBlank()) paperViewModel.bindBusiness(businessId)
@@ -225,7 +242,7 @@ fun StationeryHubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column {
                         Text(
                             text = if (isSwahili) "Kituo cha Stationary & Secretarial" else "Stationery & Print Studio",
@@ -243,11 +260,25 @@ fun StationeryHubScreen(
                         )
                     }
                 }
-                OutlinedButton(
-                    onClick = { onNavigateRoute("PAPER_MANAGEMENT") },
-                    modifier = Modifier.testTag("stationery_header_paper_button")
-                ) {
-                    Text("${paperState.metrics.totalRemainingSheets} sh")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PrivacyBalanceToggleButton(
+                        hidden = effectiveHide,
+                        isSw = isSwahili,
+                        onToggle = {
+                            val next = !effectiveHide
+                            localHideOverride = next
+                            onToggleHideAmounts?.invoke(next)
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tag = "stationery_privacy_toggle_button"
+                    )
+                    OutlinedButton(
+                        onClick = { onNavigateRoute("PAPER_MANAGEMENT") },
+                        modifier = Modifier.testTag("stationery_header_paper_button")
+                    ) {
+                        Text("${paperState.metrics.totalRemainingSheets} sh")
+                    }
                 }
             }
         }
@@ -315,7 +346,7 @@ fun StationeryHubScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "${order.serviceName} · ${MoneyFormatter.format(dueMinor, currency)}",
+                                    text = "${order.serviceName} · ${displayMoney(dueMinor)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = posColors.mutedText
                                 )
@@ -332,18 +363,26 @@ fun StationeryHubScreen(
             }
         }
 
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+        SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             tabTitles.forEachIndexed { idx, title ->
                 Tab(
                     selected = selectedTab == idx,
-                    onClick = { selectedTab = idx },
+                    onClick = {
+                        if (selectedTab != idx) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = idx
+                    },
                     text = { Text(title, maxLines = 1) },
                     modifier = Modifier.testTag("stationery_tab_$idx")
                 )
             }
         }
 
-        when (selectedTab) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+            label = "stationery_hub_tab"
+        ) { activeTab ->
+        when (activeTab) {
             0 -> StationerySmartQuoterTab(
                 posState = posState,
                 paperState = paperState,
@@ -411,6 +450,7 @@ fun StationeryHubScreen(
                 openServiceOrdersCount = openOrdersCount,
                 onNavigateRoute = onNavigateRoute
             )
+        }
         }
         Spacer(Modifier.height(16.dp))
     }

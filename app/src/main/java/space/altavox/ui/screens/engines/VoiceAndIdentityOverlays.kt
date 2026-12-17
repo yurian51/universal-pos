@@ -43,14 +43,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,7 +66,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -376,6 +379,7 @@ fun VoiceCommerceDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IdentityHubScreen(
     posState: PosUiState,
@@ -389,6 +393,8 @@ fun IdentityHubScreen(
     var showWarrantyDialog by remember { mutableStateOf(false) }
     var showIdentityScanner by remember { mutableStateOf(false) }
 
+    val sw = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
     val posColors = LocalPosColors.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val latestSale = posState.sales.firstOrNull()
@@ -408,9 +414,23 @@ fun IdentityHubScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("QR Verification") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Warranties (${engineState.warranties.size})") })
+        SecondaryTabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = {
+                    if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 0
+                },
+                text = { Text(if (sw) "Uhakiki wa QR" else "QR Verification") }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = {
+                    if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 1
+                },
+                text = { Text(if (sw) "Dhamana (${engineState.warranties.size})" else "Warranties (${engineState.warranties.size})") }
+            )
         }
 
         if (selectedTab == 0) {
@@ -665,6 +685,19 @@ internal fun PosUiState.canAccessCommandRoute(route: String): Boolean {
                 hasPermission(PosPermission.MANAGE_INVENTORY)
         "INVENTORY", "ITEMS" -> hasPermission(PosPermission.MANAGE_INVENTORY)
         "SETTINGS" -> hasPermission(PosPermission.MANAGE_SETTINGS)
+        "HR_PAYROLL" ->
+            hasPermission(PosPermission.MANAGE_EMPLOYEES) ||
+                hasPermission(PosPermission.MANAGE_ACCOUNTING) ||
+                hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                hasPermission(PosPermission.MANAGE_SETTINGS)
+        "FIXED_ASSETS" ->
+            hasPermission(PosPermission.MANAGE_INVENTORY) ||
+                hasPermission(PosPermission.MANAGE_ACCOUNTING) ||
+                hasPermission(PosPermission.MANAGE_SETTINGS)
+        "FLEET_PROJECTS", "OPERATIONS_HUB" ->
+            hasPermission(PosPermission.MANAGE_PRODUCTION) ||
+                hasPermission(PosPermission.MANAGE_INVENTORY) ||
+                hasPermission(PosPermission.MANAGE_SETTINGS)
         "AUTOMATION" -> hasPermission(PosPermission.MANAGE_MARKETPLACE)
         "COMMAND_CENTER" -> hasPermission(PosPermission.USE_COMMAND_CENTER)
         "QHSE_CENTER" -> hasPermission(PosPermission.VIEW_QHSE) ||
@@ -717,7 +750,7 @@ fun GlobalCommandSearchDialog(
                 add(Triple(if (isSw) "Utawala Mkuu (Admin)" else "Admin Console", "PLATFORM_ADMIN", true))
             }
             add(Triple(if (isSw) "POS Mauzo" else "POS (F8)", "POS", true))
-            add(Triple(if (isSw) "Mipango & Moduli" else "Plans & Modules", "SETTINGS:PLAN", true))
+            add(Triple(if (isSw) "Moduli & Mipangilio" else "Modules & Settings", "SETTINGS:MODULES", true))
             add(Triple(if (isSw) "Hazina 30d" else "Treasury 30d", "TREASURY", true))
             add(Triple(if (isSw) "Malengo 7×4" else "Pulse Studio", "PULSE_STUDIO", true))
             add(Triple(if (isSw) "Mishahara & HR" else "HR & Payroll", "HR_PAYROLL", false))

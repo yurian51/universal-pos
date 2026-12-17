@@ -3,6 +3,12 @@ package space.altavox.ui.screens
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,7 +34,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -69,6 +77,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -79,6 +89,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -105,6 +116,7 @@ import space.altavox.domain.model.RepeatVisitCoupon
 import space.altavox.domain.model.Sale
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.BusinessLogoUtils
+import space.altavox.ui.components.ContactPhonePickerIconButton
 import space.altavox.ui.components.ManagerPinOverrideDialog
 import space.altavox.ui.components.PosNumericKeypad
 import space.altavox.data.security.PosPreferencesStore
@@ -138,6 +150,50 @@ internal object CheckoutValidationHelper {
     fun remainingCreditLimitMinor(customer: Customer?): Long {
         if (customer == null) return 0L
         return (customer.creditLimitMinor - customer.outstandingBalanceMinor).coerceAtLeast(0L)
+    }
+
+    /**
+     * Sanitizes direct keyboard input for payment amounts while allowing empty input during typing,
+     * preserving at most one decimal point and two fractional digits for decimal currencies, and
+     * stripping redundant leading zeros.
+     */
+    fun sanitizePaymentAmountInput(raw: String, allowDecimal: Boolean, maxIntegerDigits: Int = 12): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val builder = StringBuilder()
+        var seenDot = false
+        var intDigits = 0
+        var fracDigits = 0
+        for (ch in trimmed) {
+            when {
+                ch in '0'..'9' -> {
+                    if (seenDot) {
+                        if (fracDigits < 2) {
+                            builder.append(ch)
+                            fracDigits++
+                        }
+                    } else if (intDigits < maxIntegerDigits) {
+                        builder.append(ch)
+                        intDigits++
+                    }
+                }
+                allowDecimal && ch == '.' && !seenDot -> {
+                    if (builder.isEmpty()) {
+                        builder.append('0')
+                        intDigits = 1
+                    }
+                    builder.append('.')
+                    seenDot = true
+                }
+            }
+        }
+        val result = builder.toString()
+        if (result.isEmpty()) return ""
+        val dotIdx = result.indexOf('.')
+        val intPart = if (dotIdx >= 0) result.substring(0, dotIdx) else result
+        val fracPart = if (dotIdx >= 0) result.substring(dotIdx) else ""
+        val normalizedInt = intPart.trimStart('0').ifEmpty { "0" }
+        return normalizedInt + fracPart
     }
 }
 
@@ -222,6 +278,9 @@ fun CheckoutDialog(
     var showCreditPinDialog by remember { mutableStateOf(false) }
     var discountPinRequest by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var showExtrasSection by remember { mutableStateOf(requiresPrescription || tableNames.isNotEmpty()) }
+    var pendingCreditAfterCustomer by remember { mutableStateOf(false) }
+    val bodyScrollState = rememberScrollState()
+    var customerCardOffsetPx by remember { mutableStateOf(0) }
 
     LaunchedEffect(totalMinor) {
         if (!amountEditedManually && splitEntries.isEmpty()) {
@@ -332,11 +391,27 @@ fun CheckoutDialog(
     val creditPermissionMissing = creditAllocatedMinor > 0L && !hasApplyCreditPermission
     val creditNeedsOverride = creditAllocatedMinor > 0L && (accountIneligible || creditLimitExceeded || hasOverdueInvoices || creditPermissionMissing) && !creditOverrideApproved
     val creditSatisfied = if (creditAllocatedMinor <= 0L) true else (effectiveHasCustomer && !creditNeedsOverride)
-    val paymentStatusLabel = CustomerDebtEngine.resolvePaymentStatus(
+    val unpaidMinor = calcResult.creditChargeMinor.takeIf { it > 0L } ?: calcResult.balanceDueMinor
+    val rawPaymentStatus = CustomerDebtEngine.resolvePaymentStatus(
         totalMinor = totalMinor,
         paidMinor = calcResult.settledCashAndNonCashMinor,
-        dueAmountMinor = calcResult.creditChargeMinor
-    ).replace("_", " ")
+        dueAmountMinor = unpaidMinor
+    )
+    val paymentStatusLabel = when (rawPaymentStatus) {
+        "PAID" -> if (isSwahili) "IMELIPWA" else "PAID"
+        "PARTIALLY_PAID" -> if (isSwahili) "SEHEMU" else "PARTIALLY PAID"
+        "UNPAID" -> if (isSwahili) "HAIJALIPWA" else "UNPAID"
+        else -> rawPaymentStatus.replace("_", " ")
+    }
+
+    LaunchedEffect(effectiveHasCustomer, pendingCreditAfterCustomer, unpaidMinor) {
+        if (unpaidMinor <= 0L) {
+            pendingCreditAfterCustomer = false
+        } else if (effectiveHasCustomer && pendingCreditAfterCustomer) {
+            markRemainingAsCredit = true
+            pendingCreditAfterCustomer = false
+        }
+    }
 
     val resolvedReminderEpochMs = remember(usesCredit, calcResult.creditChargeMinor, dueDateInput, reminderOption) {
         if (calcResult.creditChargeMinor <= 0L || reminderOption == "NONE") 0L
@@ -388,7 +463,7 @@ fun CheckoutDialog(
                     )
                     Surface(
                         color = when {
-                            calcResult.creditChargeMinor <= 0L && calcResult.settledCashAndNonCashMinor >= totalMinor -> posColors.successContainer
+                            unpaidMinor <= 0L && calcResult.settledCashAndNonCashMinor >= totalMinor -> posColors.successContainer
                             calcResult.settledCashAndNonCashMinor > 0L -> posColors.warningContainer
                             else -> MaterialTheme.colorScheme.errorContainer
                         },
@@ -403,45 +478,163 @@ fun CheckoutDialog(
                         )
                     }
                 }
-                // Always visible sticky KPI bar: Total Amount | Amount Paid | Remaining Balance
+                // Always visible sticky KPI bar: Total Amount | Amount Paid | Remaining (Debt) + editable input
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, posColors.border),
+                    border = BorderStroke(1.dp, if (unpaidMinor > 0L) posColors.warning.copy(alpha = 0.6f) else posColors.border),
                     modifier = Modifier.fillMaxWidth().testTag("checkout_kpi_bar")
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(if (isSwahili) "Jumla" else "Total Amount", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                            Text(
-                                text = MoneyFormatter.format(totalMinor, currency),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.testTag("checkout_amount_due")
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (isSwahili) "Jumla" else "Total Amount", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text(
+                                    text = MoneyFormatter.format(totalMinor, currency),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.testTag("checkout_amount_due")
+                                )
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(if (isSwahili) "Imelipwa" else "Amount Paid", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text(
+                                    text = MoneyFormatter.format(calcResult.settledCashAndNonCashMinor, currency),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = posColors.success,
+                                    modifier = Modifier.testTag("checkout_paid_so_far")
+                                )
+                            }
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (unpaidMinor > 0L) {
+                                        if (isSwahili) "Baki (Deni)" else "Remaining (Debt)"
+                                    } else {
+                                        if (isSwahili) "Salio" else "Remaining"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (unpaidMinor > 0L) posColors.danger else posColors.mutedText
+                                )
+                                Text(
+                                    text = MoneyFormatter.format(unpaidMinor, currency),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (unpaidMinor > 0L) posColors.danger else posColors.success,
+                                    modifier = Modifier.testTag("checkout_balance_due")
+                                )
+                            }
                         }
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (isSwahili) "Imelipwa" else "Amount Paid", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                            Text(
-                                text = MoneyFormatter.format(calcResult.settledCashAndNonCashMinor, currency),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = posColors.success,
-                                modifier = Modifier.testTag("checkout_paid_so_far")
-                            )
-                        }
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                            Text(if (isSwahili) "Salio" else "Remaining", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                            Text(
-                                text = MoneyFormatter.format(calcResult.creditChargeMinor.takeIf { it > 0L } ?: calcResult.balanceDueMinor, currency),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (calcResult.creditChargeMinor > 0L || calcResult.balanceDueMinor > 0L) posColors.danger else posColors.success,
-                                modifier = Modifier.testTag("checkout_balance_due")
-                            )
+                        OutlinedTextField(
+                            value = amountInput,
+                            onValueChange = { raw ->
+                                val sanitized = CheckoutValidationHelper.sanitizePaymentAmountInput(raw, allowDecimal = twoDec)
+                                amountEditedManually = true
+                                amountInput = sanitized
+                                if (selectedMethod == PaymentMethod.CUSTOMER_CREDIT &&
+                                    MoneyFormatter.parseInputToMinor(sanitized, currency) > 0L
+                                ) {
+                                    selectedMethod = PaymentMethod.CASH
+                                }
+                            },
+                            label = {
+                                Text(
+                                    if (splitEntries.isEmpty()) {
+                                        if (isSwahili) "Kiasi kilicholipwa ($currency)" else "Amount paid ($currency)"
+                                    } else {
+                                        if (isSwahili) "Malipo ya sasa — ${selectedMethod.label} ($currency)" else "Current payment — ${selectedMethod.label} ($currency)"
+                                    }
+                                )
+                            },
+                            placeholder = { Text("0") },
+                            prefix = { Text("$currency ") },
+                            trailingIcon = {
+                                if (amountInput.isNotEmpty() && amountInput != "0") {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            amountEditedManually = true
+                                            amountInput = ""
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("checkout_amount_paid_clear_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = if (isSwahili) "Futa kiasi" else "Clear amount",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            isError = calcResult.isOverpaymentBlocked,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (twoDec) KeyboardType.Decimal else KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("checkout_amount_paid_input")
+                        )
+                        if (unpaidMinor > 0L) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("checkout_remaining_debt_banner"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = when {
+                                        !effectiveHasCustomer ->
+                                            if (isSwahili) "Baki kama deni — weka mteja kuendelea" else "Remaining as debt — add customer to continue"
+                                        markRemainingAsCredit ->
+                                            if (isSwahili) "Baki hili litarekodiwa kama deni la mteja" else "Remaining balance will be recorded as debt"
+                                        else ->
+                                            if (isSwahili) "Rekodi baki hili kama deni la mteja?" else "Record remaining balance as debt?"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (markRemainingAsCredit && effectiveHasCustomer) posColors.warning else posColors.danger,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                when {
+                                    !effectiveHasCustomer -> {
+                                        TextButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showCustomerQuickSearch = true
+                                                pendingCreditAfterCustomer = true
+                                                coroutineScope.launch { bodyScrollState.animateScrollTo(customerCardOffsetPx) }
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("checkout_kpi_add_customer_button")
+                                        ) {
+                                            Text(if (isSwahili) "Weka Mteja" else "Add Customer", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    !markRemainingAsCredit -> {
+                                        TextButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                markRemainingAsCredit = true
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("checkout_kpi_record_debt_button")
+                                        ) {
+                                            Text(if (isSwahili) "Rekodi Deni" else "Record Debt", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -449,7 +642,7 @@ fun CheckoutDialog(
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(bodyScrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
@@ -509,7 +702,10 @@ fun CheckoutDialog(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, posColors.border),
-                        modifier = Modifier.fillMaxWidth().testTag("checkout_customer_selector_card")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { customerCardOffsetPx = it.positionInParent().y.toInt() }
+                            .testTag("checkout_customer_selector_card")
                     ) {
                         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
@@ -534,10 +730,20 @@ fun CheckoutDialog(
                                     }
                                 }
                                 TextButton(
-                                    onClick = { showCustomerQuickSearch = !showCustomerQuickSearch },
+                                    onClick = {
+                                        val next = !showCustomerQuickSearch
+                                        showCustomerQuickSearch = next
+                                        if (!next) pendingCreditAfterCustomer = false
+                                    },
                                     modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_toggle_customer_picker")
                                 ) {
-                                    Text(if (showCustomerQuickSearch) "Hide" else if (selectedCustomer != null) "Change" else "Select / Add")
+                                    Text(
+                                        when {
+                                            showCustomerQuickSearch -> if (isSwahili) "Ficha" else "Hide"
+                                            selectedCustomer != null -> if (isSwahili) "Badili" else "Change"
+                                            else -> if (isSwahili) "Chagua / Ongeza" else "Select / Add"
+                                        }
+                                    )
                                 }
                             }
                             if (showCustomerQuickSearch) {
@@ -584,7 +790,20 @@ fun CheckoutDialog(
                                             walkInCustomerPhoneInput = raw.take(40)
                                             allowSeparateSharedPhone = false
                                         },
-                                        label = { Text(if (isSwahili) "Simu (hiari kwa taslimu, +255 / 07...)" else "Phone (optional for cash, +255 / 07...)") },
+                                        label = { Text(if (isSwahili) "Simu (andika au chagua, +255 / 07...)" else "Phone (type or pick, +255 / 07...)") },
+                                        trailingIcon = {
+                                            ContactPhonePickerIconButton(
+                                                isSwahili = isSwahili,
+                                                tag = "checkout_quick_phone_book_button",
+                                                onContactPicked = { picked ->
+                                                    walkInCustomerPhoneInput = picked.phone.take(40)
+                                                    allowSeparateSharedPhone = false
+                                                    if (walkInCustomerNameInput.isBlank() && picked.displayName.isNotBlank()) {
+                                                        walkInCustomerNameInput = picked.displayName.take(120)
+                                                    }
+                                                }
+                                            )
+                                        },
                                         isError = walkInPhoneInvalid,
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -1031,8 +1250,11 @@ fun CheckoutDialog(
                         if (effectiveHasCustomer && (calcResult.balanceDueMinor > 0L || calcResult.creditChargeMinor > 0L)) {
                             FilterChip(
                                 selected = markRemainingAsCredit,
-                                onClick = { markRemainingAsCredit = !markRemainingAsCredit },
-                                label = { Text("Balance as Credit", style = MaterialTheme.typography.labelSmall) },
+                                onClick = {
+                                    markRemainingAsCredit = !markRemainingAsCredit
+                                    if (!markRemainingAsCredit) pendingCreditAfterCustomer = false
+                                },
+                                label = { Text(if (isSwahili) "Salio kama Deni" else "Balance as Credit", style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.minimumInteractiveComponentSize().testTag("checkout_mark_credit_chip")
                             )
                         }
@@ -1144,7 +1366,23 @@ fun CheckoutDialog(
                                                 ?.let(onRecognizedCustomer)
                                         }
                                     },
-                                    label = { Text("Simu / Phone (optional)") },
+                                    label = { Text(if (isSwahili) "Simu (andika au chagua)" else "Phone (type or pick, optional)") },
+                                    trailingIcon = {
+                                        ContactPhonePickerIconButton(
+                                            isSwahili = isSwahili,
+                                            tag = "checkout_walkin_phone_book_button",
+                                            onContactPicked = { picked ->
+                                                walkInCustomerPhoneInput = picked.phone.take(40)
+                                                if (walkInCustomerNameInput.isBlank() && picked.displayName.isNotBlank()) {
+                                                    walkInCustomerNameInput = picked.displayName.take(120)
+                                                }
+                                                PhoneNormalizer.toE164Tz(picked.phone)?.let { normalized ->
+                                                    customers.firstOrNull { PhoneNormalizer.toE164Tz(it.phone) == normalized }
+                                                        ?.let(onRecognizedCustomer)
+                                                }
+                                            }
+                                        )
+                                    },
                                     isError = walkInPhoneInvalid,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -1262,23 +1500,47 @@ fun CheckoutDialog(
                         )
                     }
                 }
-            }
-            val buildFinalPayments: () -> List<SplitPaymentEntry> = {
-                effectivePayments
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) { Text("Cancel") }
-                if (onConfirmSaleSaveOnly != null) {
-                    OutlinedButton(
+                val buildFinalPayments: () -> List<SplitPaymentEntry> = {
+                    effectivePayments
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) { Text(if (isSwahili) "Ghairi" else "Cancel") }
+                    if (onConfirmSaleSaveOnly != null) {
+                        OutlinedButton(
+                            enabled = canCompletePay,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_save_new_sale_button"),
+                            onClick = {
+                                if (calcResult.creditChargeMinor > 0L) onDueDateChanged(dueDateInput)
+                                val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
+                                val phone = selectedCustomer?.phone?.let(PhoneNormalizer::toE164Tz).orEmpty()
+                                    .ifBlank { normalizedWalkInPhone.orEmpty() }
+                                val payments = buildFinalPayments()
+                                if (onConfirmSaleWithCreditMeta != null) {
+                                    onConfirmSaleWithCreditMeta(
+                                        payments, noteInput.trim(), prescriptionRef.trim(), selectedTable,
+                                        name, phone, marketingConsent, resolvedReminderEpochMs,
+                                        allowSeparateSharedPhone, false
+                                    )
+                                } else if (onConfirmSaleSaveOnlyWithCustomer != null) {
+                                    onConfirmSaleSaveOnlyWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
+                                } else {
+                                    onConfirmSaleSaveOnly(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                                }
+                            }
+                        ) {
+                            Text(if (isSwahili) "Hifadhi" else "Save & New")
+                        }
+                    }
+                    Button(
                         enabled = canCompletePay,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_save_new_sale_button"),
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_complete_sale_button"),
                         onClick = {
                             if (calcResult.creditChargeMinor > 0L) onDueDateChanged(dueDateInput)
                             val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
@@ -1289,41 +1551,23 @@ fun CheckoutDialog(
                                 onConfirmSaleWithCreditMeta(
                                     payments, noteInput.trim(), prescriptionRef.trim(), selectedTable,
                                     name, phone, marketingConsent, resolvedReminderEpochMs,
-                                    allowSeparateSharedPhone, false
+                                    allowSeparateSharedPhone, true
                                 )
-                            } else if (onConfirmSaleSaveOnlyWithCustomer != null) {
-                                onConfirmSaleSaveOnlyWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
+                            } else if (onConfirmSaleWithCustomer != null) {
+                                onConfirmSaleWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
                             } else {
-                                onConfirmSaleSaveOnly(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
+                                onConfirmSale(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
                             }
                         }
                     ) {
-                        Text("Save & New")
+                        Text(
+                            if (onConfirmSaleSaveOnly != null) {
+                                if (isSwahili) "Thibitisha" else "Save & Confirm"
+                            } else {
+                                if (isSwahili) "Lipa" else "Pay"
+                            }
+                        )
                     }
-                }
-                Button(
-                    enabled = canCompletePay,
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_complete_sale_button"),
-                    onClick = {
-                        if (calcResult.creditChargeMinor > 0L) onDueDateChanged(dueDateInput)
-                        val name = selectedCustomer?.name ?: walkInCustomerNameInput.trim()
-                        val phone = selectedCustomer?.phone?.let(PhoneNormalizer::toE164Tz).orEmpty()
-                            .ifBlank { normalizedWalkInPhone.orEmpty() }
-                        val payments = buildFinalPayments()
-                        if (onConfirmSaleWithCreditMeta != null) {
-                            onConfirmSaleWithCreditMeta(
-                                payments, noteInput.trim(), prescriptionRef.trim(), selectedTable,
-                                name, phone, marketingConsent, resolvedReminderEpochMs,
-                                allowSeparateSharedPhone, true
-                            )
-                        } else if (onConfirmSaleWithCustomer != null) {
-                            onConfirmSaleWithCustomer(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable, name, phone, marketingConsent)
-                        } else {
-                            onConfirmSale(payments, noteInput.trim(), prescriptionRef.trim(), selectedTable)
-                        }
-                    }
-                ) {
-                    Text(if (onConfirmSaleSaveOnly != null) "Save & Confirm" else "Pay")
                 }
             }
         }
@@ -1584,9 +1828,24 @@ fun ReceiptPreviewDialog(
                         },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_share_button")
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = "Share via WhatsApp or other app", modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Share, contentDescription = if (isSwahili) "Shiriki kupitia WhatsApp au app nyingine" else "Share via WhatsApp or other app", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Share")
+                        Text(if (isSwahili) "Shiriki" else "Share")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(receiptText))
+                            hardwareStatus = if (isSwahili) "Risiti imenakiliwa." else "Receipt copied to clipboard."
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_copy_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = if (isSwahili) "Nakili maandishi ya risiti" else "Copy receipt text",
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSwahili) "Nakili" else "Copy")
                     }
                     OutlinedButton(
                         onClick = { pdfInvoiceLauncher.launch("invoice_${sale.receiptNumber}.pdf") },
@@ -1602,11 +1861,23 @@ fun ReceiptPreviewDialog(
                     ) {
                         Icon(
                             imageVector = if (showFullReceipt) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (showFullReceipt) "Hide receipt details" else "View receipt details",
+                            contentDescription = when {
+                                showFullReceipt && isSwahili -> "Ficha maelezo ya risiti"
+                                showFullReceipt -> "Hide receipt details"
+                                isSwahili -> "Onyesha maelezo ya risiti"
+                                else -> "View receipt details"
+                            },
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(if (showFullReceipt) "Hide" else "View")
+                        Text(
+                            when {
+                                showFullReceipt && isSwahili -> "Ficha"
+                                showFullReceipt -> "Hide"
+                                isSwahili -> "Onyesha"
+                                else -> "View"
+                            }
+                        )
                     }
                 }
 
@@ -1624,7 +1895,12 @@ fun ReceiptPreviewDialog(
                     )
                 }
 
-                if (showFullReceipt) {
+                AnimatedVisibility(
+                    visible = showFullReceipt,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(140)) + fadeOut(tween(120))
+                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val typeCategoryLabel = UniversalInvoiceTemplateEngine.buildBusinessTypeCategoryLabel(biz)
                     if (biz.showLogoOnReceipt || biz.receiptHeaderNote.isNotBlank() || typeCategoryLabel.isNotBlank()) {
                         Row(
@@ -1769,10 +2045,10 @@ fun ReceiptPreviewDialog(
                         OutlinedButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(qrPayload))
-                                hardwareStatus = "QR payload copied."
+                                hardwareStatus = if (isSwahili) "Msimbo wa QR umenakiliwa." else "QR payload copied."
                             },
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("receipt_copy_qr_button")
-                        ) { Text("Copy QR") }
+                        ) { Text(if (isSwahili) "Nakili QR" else "Copy QR") }
                         OutlinedButton(
                             onClick = {
                                 ReceiptAndExportHelper.printReceiptHtml(
@@ -1786,6 +2062,7 @@ fun ReceiptPreviewDialog(
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) { Text("A4 Invoice") }
                     }
+                }
                 }
             }
         },

@@ -1,5 +1,10 @@
 package space.altavox.ui.screens.paper
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,9 +19,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -30,6 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,11 +52,14 @@ import space.altavox.domain.paper.PaperUnit
 import space.altavox.ui.PosUiState
 import space.altavox.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaperManagementScreen(
     posState: PosUiState,
     viewModel: PaperViewModel = hiltViewModel()
 ) {
+    val isSw = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
     val businessId = posState.activeBusiness?.id.orEmpty()
     val branchId = posState.activeBranch?.id.orEmpty()
     val actorUid = posState.userProfile?.userId.orEmpty()
@@ -83,12 +94,24 @@ fun PaperManagementScreen(
     var exhaustConfirmLot by remember { mutableStateOf<PaperLotEntity?>(null) }
     var reverseConfirmConsumption by remember { mutableStateOf<PaperConsumptionEntity?>(null) }
 
-    val tabs = listOf("Dashboard", "Inventory & Lots", "Photocopy & Print", "Office Usage", "Reports", "Audit Trail", "Settings")
+    val tabs = if (isSw) {
+        listOf("Muhtasari", "Stoo & Rimu", "Fotokopi & Print", "Matumizi Ofisi", "Ripoti", "Ukaguzi", "Mipangilio")
+    } else {
+        listOf("Dashboard", "Inventory & Lots", "Photocopy & Print", "Office Usage", "Reports", "Audit Trail", "Settings")
+    }
 
     if (!canViewInventory) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Paper & Ream Access Restricted", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Ask an owner or manager to grant PAPER_INVENTORY_VIEW.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+            Text(
+                if (isSw) "Ufikiaji wa Karatasi & Rimu Umezuiwa" else "Paper & Ream Access Restricted",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                if (isSw) "Muombe mmiliki au meneja akupe ruhusa ya PAPER_INVENTORY_VIEW." else "Ask an owner or manager to grant PAPER_INVENTORY_VIEW.",
+                style = MaterialTheme.typography.bodySmall,
+                color = posColors.mutedText
+            )
         }
         return
     }
@@ -98,12 +121,20 @@ fun PaperManagementScreen(
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Description, contentDescription = "Paper and Ream Management", tint = posColors.accentBlue)
+                        Icon(Icons.Filled.Description, contentDescription = if (isSw) "Usimamizi wa Karatasi na Rimu" else "Paper and Ream Management", tint = posColors.accentBlue)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("Paper & Ream Management", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "${posState.activeBusiness?.name ?: "Workspace"} • ${uiState.metrics.totalRemainingSheets} sheets remaining",
+                                if (isSw) "Usimamizi wa Karatasi & Rimu" else "Paper & Ream Management",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (isSw) {
+                                    "${posState.activeBusiness?.name ?: "Biashara"} • karatasi ${uiState.metrics.totalRemainingSheets} zilizobaki"
+                                } else {
+                                    "${posState.activeBusiness?.name ?: "Workspace"} • ${uiState.metrics.totalRemainingSheets} sheets remaining"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = posColors.mutedText
                             )
@@ -112,9 +143,9 @@ fun PaperManagementScreen(
                     if (posState.isOfflineMode) {
                         Surface(color = posColors.warningContainer, shape = RoundedCornerShape(8.dp)) {
                             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.CloudOff, contentDescription = "Offline Mode", tint = posColors.warning)
+                                Icon(Icons.Filled.CloudOff, contentDescription = if (isSw) "Hali ya Nje ya Mtandao" else "Offline Mode", tint = posColors.warning)
                                 Spacer(Modifier.width(4.dp))
-                                Text("Offline Local", style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                Text(if (isSw) "Nje ya Mtandao" else "Offline Local", style = MaterialTheme.typography.labelSmall, color = posColors.warning)
                             }
                         }
                     }
@@ -133,24 +164,33 @@ fun PaperManagementScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { viewModel.clearFeedback() }) { Text("Dismiss") }
+                            TextButton(onClick = { viewModel.clearFeedback() }) { Text(if (isSw) "Funga" else "Dismiss") }
                         }
                     }
                 }
             }
         }
 
-        ScrollableTabRow(selectedTabIndex = activeTab, edgePadding = 8.dp) {
+        SecondaryScrollableTabRow(selectedTabIndex = activeTab, edgePadding = 8.dp) {
             tabs.forEachIndexed { idx, label ->
                 Tab(
                     selected = activeTab == idx,
-                    onClick = { activeTab = idx },
+                    onClick = {
+                        if (activeTab != idx) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activeTab = idx
+                    },
                     text = { Text(label) },
                     modifier = Modifier.testTag("paper_tab_$idx")
                 )
             }
         }
 
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+            label = "paper_management_tab",
+            modifier = Modifier.fillMaxSize()
+        ) { currentTab ->
         Column(
             Modifier
                 .fillMaxSize()
@@ -158,7 +198,7 @@ fun PaperManagementScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when (activeTab) {
+            when (currentTab) {
                 0 -> PaperDashboardAndAlertsTab(uiState, currency, canViewCosts)
                 1 -> PaperInventoryAndLotsTab(
                     uiState = uiState,
@@ -200,15 +240,22 @@ fun PaperManagementScreen(
                 4 -> if (canViewReports) {
                     PaperReportsTab(uiState, posState.activeBusiness, currency, canViewCosts, viewModel)
                 } else {
-                    Text("Reports permission (PAPER_REPORTS_VIEW) required.", color = posColors.warning)
+                    Text(
+                        if (isSw) "Ruhusa ya ripoti (PAPER_REPORTS_VIEW) inahitajika." else "Reports permission (PAPER_REPORTS_VIEW) required.",
+                        color = posColors.warning
+                    )
                 }
                 5 -> if (canViewAudit) {
                     PaperAuditTrailTab(uiState, viewModel)
                 } else {
-                    Text("Audit permission (PAPER_AUDIT_VIEW) required.", color = posColors.warning)
+                    Text(
+                        if (isSw) "Ruhusa ya ukaguzi (PAPER_AUDIT_VIEW) inahitajika." else "Audit permission (PAPER_AUDIT_VIEW) required.",
+                        color = posColors.warning
+                    )
                 }
                 6 -> PaperSettingsTab(uiState, businessId, actorUid, actorName, canManageSettings, viewModel)
             }
+        }
         }
     }
 

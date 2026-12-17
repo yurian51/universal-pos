@@ -42,15 +42,24 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +78,7 @@ import space.altavox.domain.finance.ExpenseCategoryCatalog
 import space.altavox.domain.finance.ExpenseImportCandidate
 import space.altavox.domain.finance.ExpenseImportValidationEngine
 import space.altavox.domain.finance.ExpenseImportValidationResult
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Expense
 import space.altavox.domain.model.PaymentRecord
@@ -79,6 +89,7 @@ import space.altavox.ui.PosViewModel
 import space.altavox.ui.components.HybridExportToolbar
 import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.components.PosStatusBadge
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.components.ProfessionalLedgerTable
 import space.altavox.ui.export.ExcelSheetData
 import space.altavox.ui.export.ExcelWorkbookEngine
@@ -103,7 +114,7 @@ internal fun filterExpenseRecords(expenses: List<Expense>, query: String): List<
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FinanceScreen(
     state: PosUiState,
@@ -111,7 +122,9 @@ fun FinanceScreen(
     initialTab: Int = 0,
     initialPaymentDirection: String? = null,
     onPaymentDirectionConsumed: () -> Unit = {},
-    onOpenExpenseTemplates: () -> Unit = {}
+    onOpenExpenseTemplates: () -> Unit = {},
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
@@ -139,6 +152,11 @@ fun FinanceScreen(
 
     val currency = state.activeBusiness?.currency ?: "TZS"
     val isSw = state.language == "sw"
+    val haptic = LocalHapticFeedback.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val amountsHidden = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), amountsHidden)
     val bizName = state.activeBusiness?.name ?: "Universal POS"
     val dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY"
     val tz = state.activeBusiness?.timezone?.takeIf { it.isNotBlank() } ?: TimeZone.getDefault().id
@@ -467,11 +485,28 @@ fun FinanceScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("BUSINESS CONTROL", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-        PosPageHeader(
+            Text(
+                if (isSw) "UDHIBITI WA BIASHARA" else "BUSINESS CONTROL",
+                style = MaterialTheme.typography.labelSmall,
+                color = posColors.accentBlue,
+                fontWeight = FontWeight.Bold
+            )
+            PosPageHeader(
                 title = state.strings.finance,
-                subtitle = if (state.language == "sw") "Usimamizi wa fedha, malipo na kumbukumbu za kifedha" else "Cash management, payments and financial records"
+                subtitle = if (isSw) "Usimamizi wa fedha, malipo na kumbukumbu za kifedha" else "Cash management, payments and financial records"
             ) {
+                PrivacyBalanceToggleButton(
+                    hidden = amountsHidden,
+                    isSw = isSw,
+                    onToggle = {
+                        val next = !amountsHidden
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "finance_privacy_toggle_button"
+                )
                 OutlinedButton(
                     onClick = { fullFinanceExcelLauncher.launch("universal_pos_finance_ledger.xlsx") },
                     modifier = Modifier.testTag("export_finance_workbook_xlsx")
@@ -498,21 +533,37 @@ fun FinanceScreen(
                 }
             }
         }
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text(state.strings.cashDrawer) })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.expenses} (${state.expenses.size})") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Pay In/Out (${suiteState.partyPayments.size})") })
-            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("${state.strings.bankAndContra} (${suiteState.bankAccounts.size})") })
-            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("${state.strings.cheques} (${suiteState.chequeEntries.size})") })
-            Tab(selected = selectedTab == 5, onClick = { selectedTab = 5 }, text = { Text("${state.strings.otherIncome} (${suiteState.otherIncomes.size})") })
-            Tab(selected = selectedTab == 6, onClick = { selectedTab = 6 }, text = { Text("Loans & EMIs (${suiteState.loanAccounts.size})") })
-            Tab(selected = selectedTab == 7, onClick = { selectedTab = 7 }, text = { Text("Gateway (${state.payments.size})") })
-            Tab(selected = selectedTab == 8, onClick = { selectedTab = 8 }, text = { Text("P&L & Tax") })
-            Tab(selected = selectedTab == 9, onClick = { selectedTab = 9 }, text = { Text("Ledger (${state.journalEntries.size})") })
-            Tab(selected = selectedTab == 10, onClick = { selectedTab = 10 }, text = { Text(if (isSw) "Fedha Mkononi" else "Cash in Hand") }, modifier = Modifier.testTag("cash_in_hand_tab"))
+        fun selectFinanceTab(index: Int) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            selectedTab = index
+        }
+        SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+            Tab(selected = selectedTab == 0, onClick = { selectFinanceTab(0) }, text = { Text(state.strings.cashDrawer) })
+            Tab(selected = selectedTab == 1, onClick = { selectFinanceTab(1) }, text = { Text("${state.strings.expenses} (${state.expenses.size})") })
+            Tab(selected = selectedTab == 2, onClick = { selectFinanceTab(2) }, text = { Text(if (isSw) "Malipo Ndani/Nje (${suiteState.partyPayments.size})" else "Pay In/Out (${suiteState.partyPayments.size})") })
+            Tab(selected = selectedTab == 3, onClick = { selectFinanceTab(3) }, text = { Text("${state.strings.bankAndContra} (${suiteState.bankAccounts.size})") })
+            Tab(selected = selectedTab == 4, onClick = { selectFinanceTab(4) }, text = { Text("${state.strings.cheques} (${suiteState.chequeEntries.size})") })
+            Tab(selected = selectedTab == 5, onClick = { selectFinanceTab(5) }, text = { Text("${state.strings.otherIncome} (${suiteState.otherIncomes.size})") })
+            Tab(selected = selectedTab == 6, onClick = { selectFinanceTab(6) }, text = { Text(if (isSw) "Mikopo & EMIs (${suiteState.loanAccounts.size})" else "Loans & EMIs (${suiteState.loanAccounts.size})") })
+            Tab(selected = selectedTab == 7, onClick = { selectFinanceTab(7) }, text = { Text(if (isSw) "Mlango wa Malipo (${state.payments.size})" else "Gateway (${state.payments.size})") })
+            Tab(selected = selectedTab == 8, onClick = { selectFinanceTab(8) }, text = { Text(if (isSw) "Faida/Hasara & Kodi" else "P&L & Tax") })
+            Tab(selected = selectedTab == 9, onClick = { selectFinanceTab(9) }, text = { Text(if (isSw) "Leja (${state.journalEntries.size})" else "Ledger (${state.journalEntries.size})") })
+            Tab(selected = selectedTab == 10, onClick = { selectFinanceTab(10) }, text = { Text(if (isSw) "Fedha Mkononi" else "Cash in Hand") }, modifier = Modifier.testTag("cash_in_hand_tab"))
         }
 
-        when (selectedTab) {
+        PullToRefreshBox(
+            isRefreshing = state.isDashboardRefreshing,
+            onRefresh = { viewModel.refreshDashboardFromFirestore() },
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+        AnimatedContent(
+            targetState = selectedTab,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+            label = "finance_tab_content"
+        ) { activeTab ->
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (activeTab) {
             0 -> {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
@@ -547,12 +598,12 @@ fun FinanceScreen(
                                     }
                                     Text("Cashier: ${openSession.cashierName} • Opened ${MoneyFormatter.formatTimestamp(openSession.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                     HorizontalDivider()
-                                    FinanceLine("Opening Float", MoneyFormatter.format(openSession.openingBalanceMinor, currency))
-                                    FinanceLine("Cash Sales", MoneyFormatter.format(openSession.cashSalesMinor, currency))
-                                    FinanceLine("Cash In", MoneyFormatter.format(openSession.cashInMinor, currency))
-                                    FinanceLine("Cash Out", "-${MoneyFormatter.format(openSession.cashOutMinor, currency)}")
+                                    FinanceLine(if (isSw) "Fedha za kuanzia" else "Opening Float", displayMoney(openSession.openingBalanceMinor))
+                                    FinanceLine(if (isSw) "Mauzo ya taslimu" else "Cash Sales", displayMoney(openSession.cashSalesMinor))
+                                    FinanceLine(if (isSw) "Fedha zilizoingia" else "Cash In", displayMoney(openSession.cashInMinor))
+                                    FinanceLine(if (isSw) "Fedha zilizotoka" else "Cash Out", if (amountsHidden) DashboardDisplayHelper.MASKED_AMOUNT else "-${MoneyFormatter.format(openSession.cashOutMinor, currency)}")
                                     if (expected != null) {
-                                        FinanceLine("Expected Drawer Balance", MoneyFormatter.format(expected, currency), bold = true)
+                                        FinanceLine(if (isSw) "Salio linalotarajiwa" else "Expected Drawer Balance", displayMoney(expected), bold = true)
                                     } else {
                                         Text(
                                             expectedResult.exceptionOrNull()?.message ?: "Cash movement data needs review.",
@@ -576,12 +627,17 @@ fun FinanceScreen(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("${cs.terminalName} • ${cs.cashierName}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                     Text(
-                                        text = "Variance: ${MoneyFormatter.format(cs.varianceMinor, currency)}",
+                                        text = (if (isSw) "Tofauti: " else "Variance: ") + displayMoney(cs.varianceMinor),
                                         color = if (cs.varianceMinor == 0L) posColors.success else posColors.warning,
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                 }
-                                Text("Expected ${MoneyFormatter.format(cs.expectedClosingMinor, currency)} • Actual ${MoneyFormatter.format(cs.actualClosingMinor, currency)}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text(
+                                    if (isSw) "Inatarajiwa ${displayMoney(cs.expectedClosingMinor)} • Halisi ${displayMoney(cs.actualClosingMinor)}"
+                                    else "Expected ${displayMoney(cs.expectedClosingMinor)} • Actual ${displayMoney(cs.actualClosingMinor)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.mutedText
+                                )
                             }
                         }
                     }
@@ -606,11 +662,11 @@ fun FinanceScreen(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (expenseSearchQuery.isBlank()) {
-                            if (isSw) "Jumla ya Matumizi: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
-                            else "Total Expenses: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
+                            if (isSw) "Jumla ya Matumizi: ${displayMoney(displayedExpenseTotal)}"
+                            else "Total Expenses: ${displayMoney(displayedExpenseTotal)}"
                         } else {
-                            if (isSw) "Matumizi Yanayolingana: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
-                            else "Matching Expenses: ${MoneyFormatter.format(displayedExpenseTotal, currency)}"
+                            if (isSw) "Matumizi Yanayolingana: ${displayMoney(displayedExpenseTotal)}"
+                            else "Matching Expenses: ${displayMoney(displayedExpenseTotal)}"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
@@ -1122,6 +1178,9 @@ fun FinanceScreen(
                     }
                 }
             }
+        }
+        }
+        }
         }
     }
 

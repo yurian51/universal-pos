@@ -510,7 +510,7 @@ class PosRepository(
                         "action" to "UPDATE_TENANT_ENTITLEMENTS",
                         "entityType" to "BUSINESS",
                         "entityId" to cleanBusinessId,
-                        "details" to "Updated tenant entitlements: tier=$cleanTier, suspended=$isSuspended",
+                        "details" to "Updated tenant access: suspended=$isSuspended",
                         "branchId" to "",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -8494,7 +8494,7 @@ class PosRepository(
             requireUserId()
             val cleanBizId = sanitizeId(businessId)
             val cleanTier = subscriptionTier.trim().uppercase()
-                .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "STANDARD"
+                .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "ENTERPRISE"
             db.collection("businesses").document(cleanBizId).update(
                 mapOf(
                     "subscriptionTier" to cleanTier,

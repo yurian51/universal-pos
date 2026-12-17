@@ -15,13 +15,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,25 +43,35 @@ import space.altavox.domain.erp.FleetTripLog
 import space.altavox.domain.erp.FleetVehicleRecord
 import space.altavox.domain.erp.ProjectRecord
 import space.altavox.domain.erp.ProjectTaskRecord
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.PosPermission
 import space.altavox.ui.ErpUiState
 import space.altavox.ui.ErpViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.PosPageHeader
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.LocalPosColors
 import java.time.LocalDate
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FleetProjectsScreen(
     posState: PosUiState,
     erpState: ErpUiState,
-    erpDelegate: ErpViewModelDelegate
+    erpDelegate: ErpViewModelDelegate,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val sw = posState.language == "sw"
+    val haptic = LocalHapticFeedback.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val scale = MoneyFormatter.minorUnitScale(currency)
     val posColors = LocalPosColors.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), effectiveHide)
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddVehicle by remember { mutableStateOf(false) }
     var loggingVehicle by remember { mutableStateOf<FleetVehicleRecord?>(null) }
@@ -84,24 +97,54 @@ fun FleetProjectsScreen(
             title = if (sw) "Magari & Miradi (ERP)" else "Fleet & Projects ERP",
             subtitle = if (sw) "Safari, mafuta, huduma ya magari, bajeti ya miradi & kazi" else "Delivery fleet odometer/fuel tracking and project budget costing",
             actions = {
+                PrivacyBalanceToggleButton(
+                    hidden = effectiveHide,
+                    isSw = sw,
+                    onToggle = {
+                        val next = !effectiveHide
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "fleet_privacy_toggle_button"
+                )
                 if (canEdit) {
                     Button(
                         onClick = { if (selectedTab == 0) showAddVehicle = true else showAddProject = true },
                         modifier = Modifier.testTag("add_fleet_or_project_button")
                     ) {
-                        Text(if (selectedTab == 0) "+ Vehicle" else "+ Project")
+                        Text(
+                            if (selectedTab == 0) {
+                                if (sw) "+ Gari" else "+ Vehicle"
+                            } else {
+                                if (sw) "+ Mradi" else "+ Project"
+                            }
+                        )
                     }
                 }
             }
         )
 
-        TabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, modifier = Modifier.testTag("tab_fleet"), text = {
-                Text(if (sw) "Magari (${fleetSummary.totalVehicles})" else "Fleet (${fleetSummary.totalVehicles})")
-            })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, modifier = Modifier.testTag("tab_projects"), text = {
-                Text(if (sw) "Miradi (${projectSummary.totalProjects})" else "Projects (${projectSummary.totalProjects})")
-            })
+        SecondaryTabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = {
+                    if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 0
+                },
+                modifier = Modifier.testTag("tab_fleet"),
+                text = { Text(if (sw) "Magari (${fleetSummary.totalVehicles})" else "Fleet (${fleetSummary.totalVehicles})") }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = {
+                    if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 1
+                },
+                modifier = Modifier.testTag("tab_projects"),
+                text = { Text(if (sw) "Miradi (${projectSummary.totalProjects})" else "Projects (${projectSummary.totalProjects})") }
+            )
         }
 
         if (selectedTab == 0) {
@@ -109,8 +152,15 @@ fun FleetProjectsScreen(
                 item {
                     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Distance: ${fleetSummary.totalDistanceKm} km • Fuel: ${"%.1f".format(fleetSummary.totalFuelLiters)} L", style = MaterialTheme.typography.labelMedium)
-                            Text("Cost: ${MoneyFormatter.format(fleetSummary.totalOperatingCostMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${if (sw) "Umbali" else "Distance"}: ${fleetSummary.totalDistanceKm} km • ${if (sw) "Mafuta" else "Fuel"}: ${"%.1f".format(fleetSummary.totalFuelLiters)} L",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                "${if (sw) "Gharama" else "Cost"}: ${displayMoney(fleetSummary.totalOperatingCostMinor)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -134,8 +184,15 @@ fun FleetProjectsScreen(
                 item {
                     Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Active: ${projectSummary.activeProjects} • Over budget: ${projectSummary.overBudgetProjects}", style = MaterialTheme.typography.labelMedium)
-                            Text("Spent: ${MoneyFormatter.format(projectSummary.totalSpentMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${if (sw) "Hai" else "Active"}: ${projectSummary.activeProjects} • ${if (sw) "Zaidi ya bajeti" else "Over budget"}: ${projectSummary.overBudgetProjects}",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                "${if (sw) "Iliyotumika" else "Spent"}: ${displayMoney(projectSummary.totalSpentMinor)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -148,9 +205,12 @@ fun FleetProjectsScreen(
                                 Text("${proj.projectCode} • ${proj.name}", fontWeight = FontWeight.Bold)
                                 Text(proj.status, style = MaterialTheme.typography.labelSmall, color = if (overBudget) posColors.danger else posColors.success)
                             }
-                            Text("Client: ${proj.clientName} • Budget: ${MoneyFormatter.format(proj.budgetMinor, currency)} • Spent: ${MoneyFormatter.format(proj.spentCostMinor, currency)}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "${if (sw) "Mteja" else "Client"}: ${proj.clientName} • ${if (sw) "Bajeti" else "Budget"}: ${displayMoney(proj.budgetMinor)} • ${if (sw) "Iliyotumika" else "Spent"}: ${displayMoney(proj.spentCostMinor)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                             tasks.take(3).forEach { t ->
-                                Text("• ${t.title} [${t.status}] (${MoneyFormatter.format(t.actualCostMinor, currency)})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                Text("• ${t.title} [${t.status}] (${displayMoney(t.actualCostMinor)})", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                             }
                             OutlinedButton(onClick = { addingTaskProject = proj }, modifier = Modifier.testTag("add_task_${proj.id}")) {
                                 Text(if (sw) "+ Kazi ya Mradi" else "+ Add Task / Cost")

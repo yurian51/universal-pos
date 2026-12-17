@@ -41,6 +41,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,10 +49,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -73,7 +74,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.engines.TreasuryAndRunwayEngine
 import space.altavox.domain.finance.CreditStatus
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.PosPermission
@@ -88,25 +92,33 @@ import space.altavox.domain.model.Product
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.components.PosPageHeader
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TreasuryCommandScreen(
     state: PosUiState,
     suiteState: BusinessSuiteUiState,
     onCollectCustomerPayment: (customer: Customer, amountMinor: Long, method: String, notes: String) -> Unit,
     onAddDeadStockToPos: (Product) -> Unit,
-    onNavigateRoute: (String) -> Unit
+    onNavigateRoute: (String) -> Unit,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
     val currency = state.activeBusiness?.currency ?: "TZS"
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), effectiveHide)
 
     if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS) && !state.hasPermission(PosPermission.VIEW_REPORTS)) {
         Column(
@@ -180,6 +192,20 @@ fun TreasuryCommandScreen(
                     "Utabiri wa siku 30, mtaji uliolala stoo, ukusanyaji madeni na uthibitisho wa Double-Entry"
                 } else {
                     "30-day cashflow runway, dead-stock recovery, priority collections & VAT/double-entry integrity"
+                },
+                actions = {
+                    PrivacyBalanceToggleButton(
+                        hidden = effectiveHide,
+                        isSw = isSw,
+                        onToggle = {
+                            val next = !effectiveHide
+                            localHideOverride = next
+                            onToggleHideAmounts?.invoke(next)
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tag = "treasury_privacy_toggle_button"
+                    )
                 }
             )
         }
@@ -221,7 +247,7 @@ fun TreasuryCommandScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = MoneyFormatter.format(snapshot.liquidPoolMinor, currency),
+                                text = displayMoney(snapshot.liquidPoolMinor),
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.ExtraBold,
@@ -259,19 +285,19 @@ fun TreasuryCommandScreen(
                     ) {
                         LiquidityMiniChip(
                             label = if (isSw) "Droo" else "Drawer",
-                            value = MoneyFormatter.format(snapshot.cashOnHandMinor, currency)
+                            value = displayMoney(snapshot.cashOnHandMinor)
                         )
                         LiquidityMiniChip(
                             label = if (isSw) "Benki" else "Bank",
-                            value = MoneyFormatter.format(snapshot.bankBalanceMinor, currency)
+                            value = displayMoney(snapshot.bankBalanceMinor)
                         )
                         LiquidityMiniChip(
                             label = if (isSw) "Madai (AR)" else "Receivables",
-                            value = MoneyFormatter.format(snapshot.totalReceivablesMinor, currency)
+                            value = displayMoney(snapshot.totalReceivablesMinor)
                         )
                         LiquidityMiniChip(
                             label = if (isSw) "Madeni (AP)" else "Payables",
-                            value = MoneyFormatter.format(snapshot.totalPayablesMinor, currency)
+                            value = displayMoney(snapshot.totalPayablesMinor)
                         )
                     }
                 }
@@ -280,14 +306,17 @@ fun TreasuryCommandScreen(
 
         // Mode switcher tabs
         item {
-            TabRow(
+            SecondaryTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.clip(RoundedCornerShape(14.dp))
             ) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 0
+                    },
                     text = {
                         Text(
                             if (isSw) "Mzunguko & Madeni" else "Cashflow & Recovery",
@@ -300,7 +329,10 @@ fun TreasuryCommandScreen(
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 1
+                    },
                     text = {
                         Text(
                             if (isSw) "Kodi (VAT) & Ukaguzi" else "Tax & Double-Entry Audit",
@@ -337,9 +369,9 @@ fun TreasuryCommandScreen(
                                 )
                                 Text(
                                     if (isSw) {
-                                        "Mauzo/siku: ${MoneyFormatter.format(snapshot.trailing30DayDailySalesMinor, currency)} · Matumizi/siku: ${MoneyFormatter.format(snapshot.trailing30DayDailyBurnMinor, currency)}"
+                                        "Mauzo/siku: ${displayMoney(snapshot.trailing30DayDailySalesMinor)} · Matumizi/siku: ${displayMoney(snapshot.trailing30DayDailyBurnMinor)}"
                                     } else {
-                                        "Avg sales/day: ${MoneyFormatter.format(snapshot.trailing30DayDailySalesMinor, currency)} · Burn/day: ${MoneyFormatter.format(snapshot.trailing30DayDailyBurnMinor, currency)}"
+                                        "Avg sales/day: ${displayMoney(snapshot.trailing30DayDailySalesMinor)} · Burn/day: ${displayMoney(snapshot.trailing30DayDailyBurnMinor)}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = posColors.mutedText
@@ -348,7 +380,7 @@ fun TreasuryCommandScreen(
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(if (isSw) "Siku ya 30" else "Day-30 Est.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 Text(
-                                    MoneyFormatter.format(snapshot.projectedEndBalanceMinor, currency),
+                                    displayMoney(snapshot.projectedEndBalanceMinor),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.ExtraBold,
@@ -449,14 +481,14 @@ fun TreasuryCommandScreen(
                             ) {
                                 Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(0.32f))
                                 Text(
-                                    "+${MoneyFormatter.format(bucket.inflowMinor, currency)}",
+                                    if (effectiveHide) displayMoney(bucket.inflowMinor) else "+${displayMoney(bucket.inflowMinor)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = JetBrainsMonoFamily,
                                     color = posColors.success,
                                     modifier = Modifier.weight(0.34f)
                                 )
                                 Text(
-                                    "-${MoneyFormatter.format(bucket.outflowMinor, currency)}",
+                                    if (effectiveHide) displayMoney(bucket.outflowMinor) else "-${displayMoney(bucket.outflowMinor)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = JetBrainsMonoFamily,
                                     color = posColors.warning,
@@ -556,7 +588,7 @@ fun TreasuryCommandScreen(
                                                 }
                                             }
                                             Text(
-                                                MoneyFormatter.format(c.outstandingBalanceMinor, currency),
+                                                displayMoney(c.outstandingBalanceMinor),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontFamily = JetBrainsMonoFamily,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -638,7 +670,7 @@ fun TreasuryCommandScreen(
                             }
                             Surface(shape = RoundedCornerShape(10.dp), color = posColors.warningContainer) {
                                 Text(
-                                    MoneyFormatter.format(snapshot.totalDeadStockCapitalMinor, currency),
+                                    displayMoney(snapshot.totalDeadStockCapitalMinor),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
@@ -664,7 +696,7 @@ fun TreasuryCommandScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text(dead.product.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            "${dead.product.stockQty} ${dead.product.unit} · " + (if (isSw) "Mtaji: " else "Cost locked: ") + MoneyFormatter.format(dead.lockedCapitalMinor, currency),
+                                            "${dead.product.stockQty} ${dead.product.unit} · " + (if (isSw) "Mtaji: " else "Cost locked: ") + displayMoney(dead.lockedCapitalMinor),
                                             style = MaterialTheme.typography.labelSmall,
                                             fontFamily = JetBrainsMonoFamily,
                                             color = posColors.mutedText
@@ -703,12 +735,12 @@ fun TreasuryCommandScreen(
                         )
                         AuditMetricRow(
                             if (isSw) "Kodi ya Mauzo (Output VAT)" else "Output VAT Collected (Sales)",
-                            MoneyFormatter.format(audit.outputVatMinor, currency),
+                            displayMoney(audit.outputVatMinor),
                             posColors.warning
                         )
                         AuditMetricRow(
                             if (isSw) "Kodi ya Manunuzi & Matumizi (Input VAT)" else "Input VAT Claimable (Purchases & Expenses)",
-                            MoneyFormatter.format(audit.inputVatMinor, currency),
+                            displayMoney(audit.inputVatMinor),
                             posColors.accentBlue
                         )
                         HorizontalDivider(color = posColors.border)
@@ -719,7 +751,7 @@ fun TreasuryCommandScreen(
                             } else {
                                 if (isSw) "Salio la Kodi (Credit)" else "Net VAT Input Credit"
                             },
-                            MoneyFormatter.format(abs(audit.netVatPayableMinor), currency),
+                            displayMoney(abs(audit.netVatPayableMinor)),
                             if (isPayable) posColors.danger else posColors.success,
                             bold = true
                         )
@@ -774,24 +806,24 @@ fun TreasuryCommandScreen(
 
                         AuditMetricRow(
                             if (isSw) "Jumla ya Debits (Trial Balance)" else "Total Debits (Trial Balance)",
-                            MoneyFormatter.format(audit.totalDebitsMinor, currency)
+                            displayMoney(audit.totalDebitsMinor)
                         )
                         AuditMetricRow(
                             if (isSw) "Jumla ya Credits (Trial Balance)" else "Total Credits (Trial Balance)",
-                            MoneyFormatter.format(audit.totalCreditsMinor, currency)
+                            displayMoney(audit.totalCreditsMinor)
                         )
                         HorizontalDivider(color = posColors.border)
                         AuditMetricRow(
                             if (isSw) "Jumla ya Mali (Assets)" else "Balance Sheet Assets",
-                            MoneyFormatter.format(audit.balanceSheet.totalAssetsMinor, currency)
+                            displayMoney(audit.balanceSheet.totalAssetsMinor)
                         )
                         AuditMetricRow(
                             if (isSw) "Madeni + Mtaji (Liabilities & Equity)" else "Liabilities + Retained Equity",
-                            MoneyFormatter.format(audit.balanceSheet.totalLiabilitiesAndEquityMinor, currency)
+                            displayMoney(audit.balanceSheet.totalLiabilitiesAndEquityMinor)
                         )
                         AuditMetricRow(
                             if (isSw) "Malipo Yasiyopatanishwa" else "Unreconciled Payments",
-                            "${audit.pendingClearingPaymentsCount} (${MoneyFormatter.format(audit.pendingClearingAmountMinor, currency)})",
+                            "${audit.pendingClearingPaymentsCount} (${displayMoney(audit.pendingClearingAmountMinor)})",
                             if (audit.pendingClearingPaymentsCount > 0) posColors.warning else posColors.success
                         )
 

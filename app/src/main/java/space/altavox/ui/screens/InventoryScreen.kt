@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -14,6 +15,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
@@ -60,6 +62,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -77,13 +80,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -138,7 +145,9 @@ import java.time.LocalDate
 import space.altavox.domain.engines.BusinessDnaEngine
 import space.altavox.domain.engines.CommerceIdentityEngine
 import space.altavox.domain.engines.ScannedCodeParser
+import space.altavox.domain.finance.CatalogAndPartySortHelper
 import space.altavox.domain.finance.CostEntryMode
+import space.altavox.domain.finance.InventorySortOption
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PurchaseCostCalculator
 import space.altavox.domain.inventory.InventoryExpiryEvaluator
@@ -162,19 +171,23 @@ import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.export.UniversalReportExportHelper
 import space.altavox.ui.hardware.BarcodeScannerDialog
 import space.altavox.ui.hardware.rememberCameraPermissionForScanner
+import space.altavox.ui.components.ClearSearchIconButton
 import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.components.PosStatusBadge
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.screens.engines.QrMatrixCanvas
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun InventoryScreen(
     state: PosUiState,
     viewModel: PosViewModel,
     prefs: PosLocalPreferences = PosLocalPreferences(),
     prefsStore: PosPreferencesStore? = null,
+    initialStockHealthFilter: String? = null,
+    onConsumeInitialStockHealthFilter: () -> Unit = {},
     onOpenPurchaseOrders: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -187,13 +200,41 @@ fun InventoryScreen(
     var customThresholdInput by remember(prefs.lowStockThresholdOverride) {
         mutableStateOf(if (prefs.lowStockThresholdOverride > 0L) prefs.lowStockThresholdOverride.toString() else "")
     }
+    var notifPermissionGranted by remember(context) {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
     var showMonitorConfig by remember { mutableStateOf(false) }
     var inventoryToolsExpanded by remember { mutableStateOf(false) }
     val requestNotifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (!granted) {
-            viewModel.notify("Allow Notifications in Android Settings for background low-stock alerts.")
+        notifPermissionGranted = granted
+        val biz = state.activeBusiness
+        val parsedOverride = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        if (granted) {
+            if (biz != null && alertsEnabled) {
+                monitorScheduler.schedulePeriodicMonitor(
+                    businessId = biz.id,
+                    businessName = biz.name,
+                    thresholdOverride = parsedOverride,
+                    language = state.language
+                )
+            }
+            viewModel.notify(
+                if (state.language == "sw") "Arifa za kiotomatiki za stoo zimewashwa."
+                else "Automatic low-stock notifications enabled."
+            )
+        } else {
+            viewModel.notify(
+                if (state.language == "sw") "Ruhusu Arifa kwenye Mipangilio ya Android ili kupata tahadhari za stoo."
+                else "Allow Notifications in Android Settings for background low-stock alerts."
+            )
         }
     }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -202,6 +243,15 @@ fun InventoryScreen(
     var selectedUnit by remember(state.activeBusiness?.id) { mutableStateOf("ALL") }
     var selectedProductStatus by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ACTIVE") }
     var stockHealthFilter by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
+    LaunchedEffect(initialStockHealthFilter) {
+        val target = initialStockHealthFilter?.uppercase()
+        if (target in setOf("LOW", "OUT", "ALL")) {
+            selectedTab = 0
+            selectedProductStatus = "ACTIVE"
+            stockHealthFilter = target!!
+            onConsumeInitialStockHealthFilter()
+        }
+    }
     var expiryFilter by remember(state.activeBusiness?.id, state.activeBranch?.id) { mutableStateOf("ALL") }
     val expandedProductIds = remember(state.activeBusiness?.id) { mutableStateMapOf<String, Boolean>() }
     var movementSearch by remember(state.activeBusiness?.id) { mutableStateOf("") }
@@ -243,6 +293,13 @@ fun InventoryScreen(
     val canManage = state.hasPermission(PosPermission.MANAGE_INVENTORY)
     val currency = state.activeBusiness?.currency ?: "TZS"
     val posColors = LocalPosColors.current
+    val isSw = state.language == "sw"
+    val haptic = LocalHapticFeedback.current
+    var sortOption by remember(state.activeBusiness?.id, state.activeBranch?.id) {
+        mutableStateOf<InventorySortOption?>(null)
+    }
+    var localHideOverride by remember(prefs.hideFinancialAmounts) { mutableStateOf<Boolean?>(null) }
+    val hideAmounts = localHideOverride ?: prefs.hideFinancialAmounts
     val quantityPrecision = (state.activeBusiness?.quantityDecimalPlaces ?: 0L).toInt().coerceIn(0, 4)
     val quantityDecimalSeparator = state.activeBusiness?.decimalSeparator?.firstOrNull() ?: '.'
     val quantityGroupingSeparator = state.activeBusiness?.groupingSeparator?.firstOrNull() ?: ','
@@ -367,20 +424,48 @@ fun InventoryScreen(
                 }
                 pCount to sCount
             }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("OPERATIONS", style = MaterialTheme.typography.labelSmall, color = posColors.accentBlue, fontWeight = FontWeight.Bold)
-                PosPageHeader(
-                    title = state.strings.inventory,
-                    subtitle = if (state.language == "sw") "$productCountTotal bidhaa • $serviceCountTotal huduma • ${state.stockMovements.size} miamala ya stoo" else "$productCountTotal products • $serviceCountTotal services • ${state.stockMovements.size} stock movements"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (isSw) "UENDESHAJI" else "OPERATIONS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.accentBlue,
+                        fontWeight = FontWeight.Bold
+                    )
+                    PosPageHeader(
+                        title = state.strings.inventory,
+                        subtitle = if (isSw) "$productCountTotal bidhaa • $serviceCountTotal huduma • ${state.stockMovements.size} miamala ya stoo" else "$productCountTotal products • $serviceCountTotal services • ${state.stockMovements.size} stock movements"
+                    )
+                }
+                PrivacyBalanceToggleButton(
+                    hidden = hideAmounts,
+                    isSw = isSw,
+                    onToggle = {
+                        val next = !hideAmounts
+                        localHideOverride = next
+                        if (prefsStore != null) {
+                            scope.launch { prefsStore.setHideFinancialAmounts(next) }
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "inventory_privacy_toggle_button"
                 )
             }
-            ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+            SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 0
+                    },
                     text = {
                         Text(
-                            if (state.language == "sw") "Bidhaa $productCountTotal" else "Products $productCountTotal",
+                            if (isSw) "Bidhaa $productCountTotal" else "Products $productCountTotal",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -388,10 +473,13 @@ fun InventoryScreen(
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 1
+                    },
                     text = {
                         Text(
-                            if (state.language == "sw") "Huduma $serviceCountTotal" else "Services $serviceCountTotal",
+                            if (isSw) "Huduma $serviceCountTotal" else "Services $serviceCountTotal",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -399,10 +487,13 @@ fun InventoryScreen(
                 )
                 Tab(
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 2
+                    },
                     text = {
                         Text(
-                            if (state.language == "sw") "Miamala ${state.stockMovements.size}" else "Moves ${state.stockMovements.size}",
+                            if (isSw) "Miamala ${state.stockMovements.size}" else "Moves ${state.stockMovements.size}",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -410,29 +501,41 @@ fun InventoryScreen(
                 )
                 Tab(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    text = { Text(if (state.language == "sw") "Katalogi" else "Catalog", maxLines = 1) }
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 3
+                    },
+                    text = { Text(if (isSw) "Katalogi" else "Catalog", maxLines = 1) }
                 )
                 Tab(
                     selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 },
-                    text = { Text(if (state.language == "sw") "Thamani" else "Value", maxLines = 1) }
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 4
+                    },
+                    text = { Text(if (isSw) "Thamani" else "Value", maxLines = 1) }
                 )
                 Tab(
                     selected = selectedTab == 5,
-                    onClick = { selectedTab = 5 },
-                    text = { Text(if (state.language == "sw") "Hesabu" else "Stocktakes", maxLines = 1) }
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 5
+                    },
+                    text = { Text(if (isSw) "Hesabu" else "Stocktakes", maxLines = 1) }
                 )
                 val activeBranchTransferCount = state.stockTransfers.count {
                     it.status in StockTransferStatus.ACTIVE_WORKFLOW_STATUSES
                 }
                 Tab(
                     selected = selectedTab == 6,
-                    onClick = { selectedTab = 6 },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedTab = 6
+                    },
                     modifier = Modifier.testTag("inventory_tab_branch_sync"),
                     text = {
                         Text(
-                            text = if (state.language == "sw") {
+                            text = if (isSw) {
                                 if (activeBranchTransferCount > 0) "Matawi ($activeBranchTransferCount)" else "Matawi"
                             } else {
                                 if (activeBranchTransferCount > 0) "Branch Sync ($activeBranchTransferCount)" else "Branch Sync"
@@ -443,17 +546,41 @@ fun InventoryScreen(
                 )
             }
 
-            if (selectedTab == 0) {
+            PullToRefreshBox(
+                isRefreshing = state.isDashboardRefreshing,
+                onRefresh = { viewModel.refreshDashboardFromFirestore() },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                label = "inventory_tab_content"
+            ) { activeTab ->
+            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (activeTab == 0) {
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it },
-                    label = { Text("Filter SKU, barcode, name") },
+                    label = { Text(if (isSw) "Chuja SKU, barkodi, jina" else "Filter SKU, barcode, name") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
-                        IconButton(
-                            onClick = launchSearchScanner,
-                            modifier = Modifier.testTag("inventory_camera_scan_button")
-                        ) {
-                            Icon(Icons.Filled.QrCodeScanner, contentDescription = "Scan barcode or QR to filter inventory")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ClearSearchIconButton(
+                                query = search,
+                                isSw = isSw,
+                                onClear = { search = "" },
+                                tag = "inventory_search_clear_button"
+                            )
+                            IconButton(
+                                onClick = launchSearchScanner,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("inventory_camera_scan_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.QrCodeScanner,
+                                    contentDescription = if (isSw) "Skani barkodi au QR kuchuja stoo" else "Scan barcode or QR to filter inventory"
+                                )
+                            }
                         }
                     },
                     singleLine = true,
@@ -502,17 +629,34 @@ fun InventoryScreen(
                         ) {
                             Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Scan & Load", maxLines = 1)
+                            Text(if (isSw) "Skani & Pakia" else "Scan & Load", maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showMonitorConfig = !showMonitorConfig },
+                        colors = if (showMonitorConfig || currentBreaches.isNotEmpty()) {
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (outOfStockCount > 0) posColors.danger else posColors.warning
+                            )
+                        } else {
+                            ButtonDefaults.outlinedButtonColors()
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("inventory_quick_alerts_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        if (currentBreaches.isNotEmpty()) {
+                            Spacer(Modifier.width(4.dp))
+                            Text("${currentBreaches.size}", fontWeight = FontWeight.Bold)
                         }
                     }
                     Box {
                         OutlinedButton(
                             onClick = { inventoryToolsExpanded = true },
-                            modifier = Modifier.testTag("inventory_more_tools_button")
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("inventory_more_tools_button")
                         ) {
                             Icon(Icons.Filled.MoreVert, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Tools")
+                            Text(if (isSw) "Zana" else "Tools")
                         }
                         DropdownMenu(
                             expanded = inventoryToolsExpanded,
@@ -585,7 +729,15 @@ fun InventoryScreen(
                             }
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             DropdownMenuItem(
-                                text = { Text(if (currentBreaches.isNotEmpty()) "Stock Alerts (${currentBreaches.size})" else "Stock Monitor") },
+                                text = {
+                                    Text(
+                                        if (currentBreaches.isNotEmpty()) {
+                                            if (isSw) "Tahadhari za Stoo (${currentBreaches.size})" else "Stock Alerts (${currentBreaches.size})"
+                                        } else {
+                                            if (isSw) "Kifuatiliaji cha Stoo" else "Stock Monitor"
+                                        }
+                                    )
+                                },
                                 leadingIcon = { Icon(Icons.Filled.NotificationsActive, contentDescription = null) },
                                 onClick = { inventoryToolsExpanded = false; showMonitorConfig = !showMonitorConfig },
                                 modifier = Modifier.testTag("inventory_alerts_toggle_card_button")
@@ -593,12 +745,69 @@ fun InventoryScreen(
                         }
                     }
                 }
-                if (showMonitorConfig) {
-                    val overrideVal = customThresholdInput.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-                    val productStock = state.products.filterNot { it.isService }
-                    val currentBreaches = remember(productStock, overrideVal) {
-                        InventoryAlertEvaluator.findThresholdBreaches(productStock, overrideVal)
+                if (currentBreaches.isNotEmpty() && stockHealthFilter != "LOW" && stockHealthFilter != "OUT") {
+                    val hasOut = outOfStockCount > 0
+                    val lowOnlyCount = (currentBreaches.size - outOfStockCount).coerceAtLeast(0)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasOut) posColors.dangerContainer.copy(alpha = 0.72f) else posColors.warningContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, if (hasOut) posColors.danger.copy(alpha = 0.4f) else posColors.warning.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth().testTag("inventory_low_stock_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = if (hasOut) posColors.danger else posColors.warning,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (isSw) {
+                                        when {
+                                            hasOut && lowOnlyCount > 0 -> "$outOfStockCount zimeisha • $lowOnlyCount zinakaribia kuisha"
+                                            hasOut -> "Bidhaa $outOfStockCount zimeisha stoo"
+                                            else -> "Bidhaa $lowOnlyCount zinakaribia kuisha stoo"
+                                        }
+                                    } else {
+                                        when {
+                                            hasOut && lowOnlyCount > 0 -> "$outOfStockCount out of stock • $lowOnlyCount running low"
+                                            hasOut -> "$outOfStockCount item(s) out of stock"
+                                            else -> "$lowOnlyCount item(s) running low"
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasOut) posColors.danger else posColors.warning
+                                )
+                                Text(
+                                    text = currentBreaches.take(2).joinToString(", ") { "${it.name} (${it.stockQty})" } +
+                                        if (currentBreaches.size > 2) {
+                                            if (isSw) " +${currentBreaches.size - 2} zaidi" else " +${currentBreaches.size - 2} more"
+                                        } else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    selectedProductStatus = "ACTIVE"
+                                    stockHealthFilter = if (hasOut && lowOnlyCount == 0) "OUT" else "LOW"
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("inventory_banner_view_low_button")
+                            ) {
+                                Text(if (isSw) "Onyesha" else "View", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
+                }
+                if (showMonitorConfig) {
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
@@ -613,18 +822,19 @@ fun InventoryScreen(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
-                                        "Background Firestore Stock Monitor",
+                                        if (isSw) "Arifa za Kiotomatiki za Stoo" else "Automatic Low-Stock Alerts",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        if (alertsEnabled) {
-                                            "Active every 15 min • ${currentBreaches.size} SKU(s) currently at/below threshold"
-                                        } else {
-                                            "Background alerts paused"
+                                        when {
+                                            !alertsEnabled -> if (isSw) "Arifa za kiotomatiki zimesimamishwa" else "Automatic alerts paused"
+                                            !notifPermissionGranted -> if (isSw) "Ruhusa ya arifa inahitajika • bidhaa ${currentBreaches.size} chini ya kiwango" else "Notification permission needed • ${currentBreaches.size} item(s) low"
+                                            else -> if (isSw) "Inakagua baada ya mauzo na kila dakika 15 (hata bila mtandao) • ${currentBreaches.size} chini ya kiwango"
+                                            else "Checks after sales & every 15 min (offline-ready) • ${currentBreaches.size} item(s) at/below limit"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (currentBreaches.isNotEmpty() && alertsEnabled) posColors.warning else posColors.mutedText
+                                        color = if ((currentBreaches.isNotEmpty() || !notifPermissionGranted) && alertsEnabled) posColors.warning else posColors.mutedText
                                     )
                                 }
                                 Switch(
@@ -642,20 +852,37 @@ fun InventoryScreen(
                                                 context,
                                                 Manifest.permission.POST_NOTIFICATIONS
                                             ) == PackageManager.PERMISSION_GRANTED
+                                            notifPermissionGranted = granted
                                             if (!granted) {
                                                 requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
                                             }
                                         }
                                         if (biz != null) {
                                             if (checked) {
-                                                monitorScheduler.schedulePeriodicMonitor(biz.id, biz.name, parsedOverride)
+                                                monitorScheduler.schedulePeriodicMonitor(
+                                                    businessId = biz.id,
+                                                    businessName = biz.name,
+                                                    thresholdOverride = parsedOverride,
+                                                    language = state.language
+                                                )
                                             } else {
                                                 monitorScheduler.cancelMonitor(biz.id)
+                                                space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.clearAlertState(context, biz.id)
                                             }
                                         }
                                     },
                                     modifier = Modifier.testTag("inventory_alerts_switch")
                                 )
+                            }
+                            if (alertsEnabled && !notifPermissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                OutlinedButton(
+                                    onClick = { requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("inventory_request_notif_permission_button")
+                                ) {
+                                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isSw) "Ruhusu Arifa za Android" else "Allow Android Notifications")
+                                }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -669,7 +896,12 @@ fun InventoryScreen(
                                             customThresholdInput = raw
                                         }
                                     },
-                                    label = { Text("Override Threshold (blank = SKU min)") },
+                                    label = {
+                                        Text(
+                                            if (isSw) "Kiwango cha jumla (wazi = cha bidhaa)"
+                                            else "Override Threshold (blank = SKU min)"
+                                        )
+                                    },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     modifier = Modifier.weight(1f).testTag("inventory_threshold_override_input")
@@ -687,26 +919,43 @@ fun InventoryScreen(
                                                 context,
                                                 Manifest.permission.POST_NOTIFICATIONS
                                             ) == PackageManager.PERMISSION_GRANTED
+                                            notifPermissionGranted = granted
                                             if (!granted) {
                                                 requestNotifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
                                             }
                                         }
                                         if (biz != null) {
-                                            monitorScheduler.triggerImmediateCheck(biz.id, biz.name, parsedOverride)
-                                            val liveBreaches = InventoryAlertEvaluator.findThresholdBreaches(state.products.filterNot { it.isService }, parsedOverride)
+                                            val liveBreaches = space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.evaluateAndNotifyLocal(
+                                                context = context,
+                                                businessId = biz.id,
+                                                businessName = biz.name,
+                                                products = state.products,
+                                                thresholdOverride = parsedOverride,
+                                                language = state.language,
+                                                force = true
+                                            )
+                                            monitorScheduler.triggerImmediateCheck(
+                                                businessId = biz.id,
+                                                businessName = biz.name,
+                                                thresholdOverride = parsedOverride,
+                                                language = state.language,
+                                                forceNotify = false
+                                            )
                                             val msg = if (liveBreaches.isEmpty()) {
-                                                "Firestore stock check queued — all active SKUs are healthy."
+                                                if (isSw) "Ukaguzi umekamilika — bidhaa zote zina stoo ya kutosha."
+                                                else "Stock check complete — all active items are healthy."
                                             } else {
-                                                "Firestore stock check triggered — ${liveBreaches.size} item(s) at/below threshold."
+                                                if (isSw) "Tahadhari: bidhaa ${liveBreaches.size} ziko chini au zimeisha stoo."
+                                                else "Alert: ${liveBreaches.size} item(s) at or below threshold."
                                             }
                                             viewModel.notify(msg)
                                         }
                                     },
-                                    modifier = Modifier.testTag("inventory_check_alerts_button")
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("inventory_check_alerts_button")
                                 ) {
                                     Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Check Now")
+                                    Text(if (isSw) "Kagua" else "Check Now")
                                 }
                             }
                         }
@@ -1012,7 +1261,8 @@ fun InventoryScreen(
                     outOfStockIds,
                     expiringProductIds,
                     expiredProductIds,
-                    pharmacyEnabled
+                    pharmacyEnabled,
+                    sortOption
                 ) {
                     val cleanSearch = search.trim()
                     productStock.filter { product ->
@@ -1043,11 +1293,39 @@ fun InventoryScreen(
                         matchesSearch && matchesCategory && matchesUnit && matchesWarehouse && matchesStatus && matchesStockHealth && matchesExpiry
                     }.let { list ->
                         when {
+                            sortOption != null -> CatalogAndPartySortHelper.sortProducts(list, sortOption!!)
                             expiryFilter != "ALL" -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
                             stockHealthFilter != "ALL" -> list.sortedBy { lowStockOrder[it.id] ?: Int.MAX_VALUE }
                             pharmacyEnabled -> list.sortedBy { it.expiryDateIso.ifBlank { "9999-12-31" } }
                             else -> list
                         }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isSw) "Panga:" else "Sort:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                    InventorySortOption.entries.forEach { option ->
+                        val isSelected = sortOption == option
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sortOption = if (isSelected) null else option
+                            },
+                            label = { Text(option.label(isSw), style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("inventory_sort_${option.name.lowercase()}")
+                        )
                     }
                 }
                 Row(
@@ -1443,7 +1721,7 @@ fun InventoryScreen(
                     }
                     }
                 }
-            } else if (selectedTab == 1) {
+            } else if (activeTab == 1) {
                 val services = remember(state.products, search) {
                     val cleanSearch = search.trim()
                     state.products.filter { service ->
@@ -1508,7 +1786,7 @@ fun InventoryScreen(
                         }
                     }
                 }
-            } else if (selectedTab == 2) {
+            } else if (activeTab == 2) {
                 val movementTypes = remember(state.stockMovements) {
                     state.stockMovements.map { it.type }.filter { it.isNotBlank() }.distinct().sorted()
                 }
@@ -1590,24 +1868,25 @@ fun InventoryScreen(
                         }
                     }
                 }
-            } else if (selectedTab == 4) {
+            } else if (activeTab == 4) {
                 InventoryValuationPanel(
                     products = state.products.filterNot { it.isService },
                     warehouses = state.warehouses,
                     branches = state.branches,
                     currency = currency,
-                    isSwahili = state.language == "sw"
+                    isSwahili = isSw,
+                    hideAmounts = hideAmounts
                 )
-            } else if (selectedTab == 5) {
+            } else if (activeTab == 5) {
                 InventoryStocktakeQueue(
                     stocktakes = suiteState.inventoryStocktakes,
                     warehouses = state.warehouses,
-                    isSwahili = state.language == "sw",
+                    isSwahili = isSw,
                     canManage = canManage,
                     onSchedule = { showStockCountDialog = true },
                     onApprove = viewModel.suite::approveInventoryStocktake
                 )
-            } else if (selectedTab == 6) {
+            } else if (activeTab == 6) {
                 MultiBranchStockSyncPanel(
                     state = state,
                     currency = currency,
@@ -1625,6 +1904,9 @@ fun InventoryScreen(
                 )
             } else {
                 ProductListScreen(modifier = Modifier.fillMaxSize())
+            }
+            }
+            }
             }
         }
     }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import space.altavox.domain.finance.CartItem
 import space.altavox.domain.finance.PaymentMethod
 import space.altavox.domain.finance.SplitPaymentEntry
 import space.altavox.domain.model.Business
@@ -222,5 +223,123 @@ class PosTerminalScreenTest {
 
         val customer = Customer(id = "c1", name = "Amina", creditLimitMinor = 50_000L, outstandingBalanceMinor = 18_000L)
         assertEquals(32_000L, CheckoutValidationHelper.remainingCreditLimitMinor(customer))
+    }
+
+    @Test
+    fun cartLineCard_compactSwahili_showsStockWarningUnitToggleCallbacksAndOverflowMenu() {
+        var incCount = 0
+        var decCount = 0
+        var toggleUnitCount = 0
+        var discountCount = 0
+        var removeCount = 0
+        var editQtyCount = 0
+        val item = CartItem(
+            productId = "p_ream",
+            name = "Karatasi A4 Double A",
+            sku = "A4-DA",
+            unit = "rimu",
+            qty = 5L,
+            availableStock = 5L,
+            unitCostMinor = 11_000L,
+            unitPriceMinor = 14_000L,
+            secondaryUnitName = "karatasi",
+            unitConversionFactor = 500L,
+            taxEnabled = false
+        )
+        composeRule.setContent {
+            UniversalPosTheme {
+                CartLineCard(
+                    item = item,
+                    currency = "TZS",
+                    qtyDecimalPlaces = 0,
+                    allowNegativeStock = false,
+                    isSw = true,
+                    onInc = { incCount++ },
+                    onDec = { decCount++ },
+                    onToggleUnit = { toggleUnitCount++ },
+                    onEditQty = { editQtyCount++ },
+                    onEditPrice = {},
+                    onEditDiscount = { discountCount++ },
+                    onDuplicate = {},
+                    onRemove = { removeCount++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Karatasi A4 Double A").assertIsDisplayed()
+        composeRule.onNodeWithTag("cart_line_total_p_ream", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Itamaliza stoo yote", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("cart_line_unit_toggle_p_ream").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("cart_qty_inc_p_ream").performClick()
+        composeRule.onNodeWithTag("cart_qty_dec_p_ream").performClick()
+        composeRule.onNodeWithTag("cart_line_quick_discount_p_ream").performClick()
+        composeRule.onNodeWithTag("cart_line_remove_p_ream").performClick()
+
+        assertEquals(1, toggleUnitCount)
+        assertEquals(1, incCount)
+        assertEquals(1, decCount)
+        assertEquals(1, discountCount)
+        assertEquals(1, removeCount)
+
+        composeRule.onNodeWithTag("cart_line_menu_p_ream").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ondoa Bidhaa").assertIsDisplayed()
+        composeRule.onNodeWithText("Hariri Idadi").assertIsDisplayed().performClick()
+        assertEquals(1, editQtyCount)
+    }
+
+    @Test
+    fun cartSummaryFooter_compactSwahili_startsCollapsedAndExpandsOnTap() {
+        var checkoutClicked = false
+        composeRule.setContent {
+            UniversalPosTheme {
+                CartSummaryFooter(
+                    isCompact = true,
+                    isSw = true,
+                    currency = "TZS",
+                    itemCount = 2,
+                    totalUnitsFormatted = "3",
+                    subtotalLabel = "Jumla Ndogo",
+                    totalLabel = "Jumla Kuu",
+                    holdLabel = "Shikilia",
+                    subtotalMinor = 20_000L,
+                    lineDiscountsMinor = 1_000L,
+                    cartDiscountMinor = 2_000L,
+                    cartDiscountPercent = 10,
+                    discountAppliedBy = "",
+                    taxEnabled = true,
+                    taxInclusivePricing = false,
+                    taxMinor = 3_060L,
+                    additionalChargeLabel = "",
+                    additionalChargeMinor = 0L,
+                    roundOffMinor = 0L,
+                    activeRoundStep = 1L,
+                    totalMinor = 20_060L,
+                    showMarginGuard = true,
+                    estimatedCostMinor = 12_000L,
+                    canCreateSales = true,
+                    hasItems = true,
+                    onHold = {},
+                    onCheckout = { checkoutClicked = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Breakdown is collapsed by default on compact screens
+        composeRule.onNodeWithText("Punguzo la Bili", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("pos_grand_total").assertIsDisplayed()
+
+        // Tapping subtotal bar expands discount & tax breakdown
+        composeRule.onNodeWithTag("pos_sticky_subtotal_bar").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Punguzo la Bili (10%)").assertIsDisplayed()
+        composeRule.onNodeWithText("Kodi / VAT").assertIsDisplayed()
+
+        // Pay CTA displays Swahili label and triggers checkout
+        composeRule.onNodeWithTag("pos_checkout_button").assertIsEnabled().performClick()
+        composeRule.onNodeWithText("Lipa").assertIsDisplayed()
+        assertTrue(checkoutClicked)
     }
 }

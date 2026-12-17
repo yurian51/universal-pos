@@ -63,15 +63,15 @@ fun PlatformAdminCopilotSection(
     val presets = remember(isSw) {
         if (isSw) {
             listOf(
-                "Tathmini hali ya wapangaji na ni nani anahitaji kuboreshwa kwenda ENTERPRISE",
+                "Tathmini hali ya wapangaji na matumizi ya moduli za biashara",
                 "Andika tangazo fupi kwa Kiswahili kuhusu matengenezo ya saa 22:00",
-                "Ni biashara zipi bado hazijawasha HR, Mali za Kudumu au Bom?"
+                "Ni biashara zipi bado hazijakamilisha setup ya awali?"
             )
         } else {
             listOf(
-                "Summarize tenant tiers and recommend Enterprise ERP rollout candidates",
+                "Summarize tenant health and workspace module adoption",
                 "Draft a bilingual maintenance broadcast for TZ tenants at 22:00 EAT",
-                "Which active tenants have not enabled HR Payroll, Assets, or Manufacturing?"
+                "Which active tenants still need initial setup or BOM enabled?"
             )
         }
     }
@@ -472,47 +472,36 @@ fun TenantEntitlementDialog(
         bom: Boolean
     ) -> Unit
 ) {
-    var tier by remember(business.id) { mutableStateOf(business.subscriptionTier.ifBlank { "STANDARD" }) }
     var suspended by remember(business.id) { mutableStateOf(business.isSuspended) }
-    var hr by remember(business.id) { mutableStateOf(business.enableHrPayroll) }
-    var assets by remember(business.id) { mutableStateOf(business.enableAssets) }
-    var fleet by remember(business.id) { mutableStateOf(business.enableFleet) }
-    var projects by remember(business.id) { mutableStateOf(business.enableProjects) }
-    var quality by remember(business.id) { mutableStateOf(business.enableQuality) }
     var bom by remember(business.id) { mutableStateOf(business.enableManufacturingBom) }
+    val legacyTier = business.subscriptionTier.trim().uppercase()
+        .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "ENTERPRISE"
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${business.name} · ${if (isSw) "Moduli & Mpango" else "Tier & Entitlements"}") },
+        title = { Text("${business.name} · ${if (isSw) "Ufikiaji & Moduli" else "Access & Modules"}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (isSw) "Kiwango cha Usajili" else "Subscription Tier", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("FREE", "STANDARD", "ENTERPRISE").forEach { t ->
-                        FilterChip(
-                            selected = tier == t,
-                            onClick = { tier = t },
-                            label = { Text(t) },
-                            modifier = Modifier.testTag("tenant_tier_chip_$t")
-                        )
-                    }
-                }
+                Text(
+                    text = if (isSw) {
+                        "Moduli zote za Enterprise ERP (HR, Mali, Magari, Miradi & QC) zimefunguliwa kwa biashara zote."
+                    } else {
+                        "All Enterprise ERP modules (HR, Assets, Fleet, Projects & QC) are unlocked for every workspace."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (isSw) "Simamisha Mpangaji (Suspended)" else "Suspend Workspace", style = MaterialTheme.typography.bodySmall)
                     Switch(checked = suspended, onCheckedChange = { suspended = it })
                 }
-                EntitlementSwitch("HR & Tanzania Payroll", hr) { hr = it }
-                EntitlementSwitch("Fixed Assets & Depreciation", assets) { assets = it }
-                EntitlementSwitch("Fleet Management", fleet) { fleet = it }
-                EntitlementSwitch("Projects & Costing", projects) { projects = it }
-                EntitlementSwitch("Quality Control (QC)", quality) { quality = it }
                 EntitlementSwitch("Manufacturing BOM & WIP", bom) { bom = it }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(tier, suspended, hr, assets, fleet, projects, quality, bom)
+                    onSave(legacyTier, suspended, true, true, true, true, true, bom)
                     onDismiss()
                 },
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("save_tenant_entitlements_button")

@@ -223,11 +223,14 @@ class OfflineSaleSyncPolicyTest {
     @Test
     fun roomSchemaSnapshotIsExportedForCurrentVersion() {
         assertEquals(23, APP_DATABASE_VERSION)
-        assertTrue("Expected versionCode >= 3", BuildConfig.VERSION_CODE >= 3)
+        assertTrue("Expected versionCode >= 4", BuildConfig.VERSION_CODE >= 4)
         val semver = BuildConfig.VERSION_NAME.substringBefore('-').split('.').mapNotNull(String::toIntOrNull)
         assertTrue(
-            "Expected versionName >= 1.2.0, got ${BuildConfig.VERSION_NAME}",
-            semver.size >= 2 && (semver[0] > 1 || (semver[0] == 1 && semver[1] >= 2))
+            "Expected versionName >= 1.2.1, got ${BuildConfig.VERSION_NAME}",
+            semver.size >= 2 && (
+                semver[0] > 1 ||
+                    (semver[0] == 1 && (semver[1] > 2 || (semver[1] == 2 && (semver.getOrNull(2) ?: 0) >= 1)))
+                )
         )
         val schemaRoot = listOf(File("schemas"), File("app/schemas")).firstOrNull { it.isDirectory }
         assertTrue("Expected Room schemas directory to be exported by KSP", schemaRoot != null)

@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.InventoryStocktake
@@ -38,9 +39,12 @@ fun InventoryValuationPanel(
     warehouses: List<Warehouse>,
     branches: List<Branch>,
     currency: String,
-    isSwahili: Boolean
+    isSwahili: Boolean,
+    hideAmounts: Boolean = false
 ) {
     val posColors = LocalPosColors.current
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), hideAmounts)
     val activeProducts = remember(products) { products.filter { it.isActive && !it.isService && it.stockQty > 0L } }
     val defaultWarehouseNameByBranch = remember(warehouses) {
         warehouses.groupBy { it.branchId }.mapValues { (_, rows) ->
@@ -97,7 +101,7 @@ fun InventoryValuationPanel(
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(if (isSwahili) "Thamani ya stoku" else "Inventory value", style = MaterialTheme.typography.labelLarge)
-                Text(MoneyFormatter.format(totalValue, currency), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(displayMoney(totalValue), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
                     if (isSwahili) "Bidhaa ${activeProducts.size} • Vipande $totalUnits • Gharama ya kununua" else "${activeProducts.size} SKUs • $totalUnits units • At purchase cost",
                     style = MaterialTheme.typography.bodySmall,
@@ -122,7 +126,7 @@ fun InventoryValuationPanel(
                 }
             }
             items(byWarehouse, key = { "warehouse-${it.first}" }) { (warehouse, value) ->
-                ValueBreakdownRow(label = warehouse, value = MoneyFormatter.format(value, currency))
+                ValueBreakdownRow(label = warehouse, value = displayMoney(value))
             }
             item(key = "valuation_by_category_title") {
                 Text(
@@ -133,7 +137,7 @@ fun InventoryValuationPanel(
                 )
             }
             items(byCategory, key = { "category-${it.first}" }) { (category, value) ->
-                ValueBreakdownRow(label = category, value = MoneyFormatter.format(value, currency))
+                ValueBreakdownRow(label = category, value = displayMoney(value))
             }
         }
     }

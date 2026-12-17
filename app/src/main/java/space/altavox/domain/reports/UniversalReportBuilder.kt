@@ -19,7 +19,13 @@ import space.altavox.domain.model.Sale
 import space.altavox.domain.model.Supplier
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -31,6 +37,8 @@ enum class BusinessReportType(
     DAY_BOOK("Day Book", "Kitabu cha Siku", "Transaction"),
     ALL_TRANSACTIONS("All Transactions", "Miamala Yote", "Transaction"),
     SALE_SUMMARY("Sale Report", "Ripoti ya Mauzo", "Transaction"),
+    DAILY_SALES_DETAILED("Daily Sales (Detailed)", "Mauzo ya Kila Siku (Kina)", "Transaction"),
+    MONTHLY_SALES_DETAILED("Monthly Sales (Detailed)", "Mauzo ya Kila Mwezi (Kina)", "Transaction"),
     PURCHASE_SUMMARY("Purchase Report", "Ripoti ya Manunuzi", "Transaction"),
     RETURNS_CREDIT_DEBIT_NOTES("Credit & Debit Notes", "Hati za Marejesho", "Transaction"),
     PROFIT_AND_LOSS("Profit & Loss", "Faida na Hasara", "Transaction"),
@@ -92,6 +100,27 @@ data class AgeingBuckets(
 ) {
     val totalMinor: Long get() = days0To30Minor + days31To60Minor + days61To90Minor + days90PlusMinor
 }
+
+enum class SalesPeriodGranularity { DAILY, MONTHLY }
+
+data class SalesPeriodSummary(
+    val periodKey: String,
+    val label: String,
+    val receiptsCount: Int,
+    val unitsSold: Long,
+    val grossSalesMinor: Long,
+    val discountMinor: Long,
+    val taxMinor: Long,
+    val refundedMinor: Long,
+    val netSalesMinor: Long,
+    val collectedMinor: Long,
+    val creditUnpaidMinor: Long,
+    val cogsMinor: Long,
+    val grossProfitMinor: Long,
+    val avgBasketMinor: Long,
+    val marginBps: Int,
+    val changeBpsVsPrevious: Int?
+)
 
 object UniversalReportBuilder {
 
@@ -336,6 +365,28 @@ object UniversalReportBuilder {
                     printableLines = listOf("Total Sales: ${fmt(totalSales)} (${completedSales.size} receipts)") + rows.take(40).map { it.joinToString(" | ") }
                 )
             }
+
+            BusinessReportType.DAILY_SALES_DETAILED -> buildPeriodSalesReport(
+                type = type,
+                granularity = SalesPeriodGranularity.DAILY,
+                completedSales = completedSales,
+                refunds = state.refunds,
+                currency = currency,
+                timezoneId = tz,
+                dateFormat = dateFmt,
+                isSwahili = isSwahili
+            )
+
+            BusinessReportType.MONTHLY_SALES_DETAILED -> buildPeriodSalesReport(
+                type = type,
+                granularity = SalesPeriodGranularity.MONTHLY,
+                completedSales = completedSales,
+                refunds = state.refunds,
+                currency = currency,
+                timezoneId = tz,
+                dateFormat = dateFmt,
+                isSwahili = isSwahili
+            )
 
             BusinessReportType.PURCHASE_SUMMARY -> {
                 val totalPo = scopedPurchases.sumOf { it.totalCostMinor }
@@ -1527,6 +1578,344 @@ object UniversalReportBuilder {
             rows = rows,
             totalsRow = listOf("TOTAL", "${sorted.size}", "", "", "", "", fmt(totalTaxMinor), fmt(totalMinor)),
             rightAlignedColumns = setOf(6, 7)
+        )
+    }
+
+    private val shortMonthsEn = listOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    )
+    private val shortMonthsSw = listOf(
+        "Jan", "Feb", "Mac", "Apr", "Mei", "Jun",
+        "Jul", "Ago", "Sep", "Okt", "Nov", "Des"
+    )
+
+    private fun safeAddMinor(a: Long, b: Long): Long =
+        BigDecimal.valueOf(a).add(BigDecimal.valueOf(b))
+            .coerceIn(BigDecimal.valueOf(Long.MIN_VALUE / 2), BigDecimal.valueOf(Long.MAX_VALUE / 2))
+            .toLong()
+
+    private fun formatBpsPercent(bps: Int, showPlus: Boolean = false): String {
+        val absBps = kotlin.math.abs(bps)
+        val whole = absBps / 100
+        val tenth = (absBps % 100) / 10
+        val sign = when {
+            bps < 0 -> "-"
+            showPlus && bps > 0 -> "+"
+            else -> ""
+        }
+        return "$sign$whole.$tenth%"
+    }
+
+    /**
+     * Groups completed sales into calendar-day or calendar-month buckets in [timezoneId]
+     * using exact integer minor-unit arithmetic. Unpaid credit sales are tracked separately
+     * from collected revenue and returned sellable COGS is deducted from cost of goods sold.
+     * Results are returned newest-first, with unknown timestamps placed last.
+     */
+    fun aggregateSalesByPeriod(
+        sales: List<Sale>,
+        refunds: List<space.altavox.domain.model.RefundRecord>,
+        granularity: SalesPeriodGranularity,
+        timezoneId: String = "Africa/Dar_es_Salaam",
+        dateFormat: String = "DD/MM/YYYY",
+        isSwahili: Boolean = false
+    ): List<SalesPeriodSummary> {
+        val eligible = sales.filter { it.status in setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED") }
+        if (eligible.isEmpty()) return emptyList()
+
+        val zone = runCatching { ZoneId.of(timezoneId.ifBlank { "Africa/Dar_es_Salaam" }) }
+            .getOrElse { ZoneId.systemDefault() }
+        val dayPattern = when (dateFormat.uppercase(Locale.US)) {
+            "MM/DD/YYYY" -> "MM/dd/yyyy"
+            "YYYY-MM-DD" -> "yyyy-MM-dd"
+            else -> "dd/MM/yyyy"
+        }
+        val dayFormatter = DateTimeFormatter.ofPattern(dayPattern, Locale.US)
+
+        data class BucketKey(val key: String, val label: String)
+        val grouped = linkedMapOf<BucketKey, MutableList<Sale>>()
+        for (sale in eligible) {
+            val ts = sale.createdAt
+            val bucket = if (ts != null) {
+                val zdt = Instant.ofEpochSecond(ts.seconds, ts.nanoseconds.toLong()).atZone(zone)
+                when (granularity) {
+                    SalesPeriodGranularity.DAILY -> {
+                        val localDate = zdt.toLocalDate()
+                        BucketKey(localDate.toString(), localDate.format(dayFormatter))
+                    }
+                    SalesPeriodGranularity.MONTHLY -> {
+                        val ym = YearMonth.from(zdt)
+                        val monthName = if (isSwahili) shortMonthsSw[ym.monthValue - 1] else shortMonthsEn[ym.monthValue - 1]
+                        BucketKey(ym.toString(), "$monthName ${ym.year}")
+                    }
+                }
+            } else {
+                BucketKey("0000-00-00", if (isSwahili) "Haijulikani" else "Unknown")
+            }
+            grouped.getOrPut(bucket) { mutableListOf() }.add(sale)
+        }
+
+        // Compute ascending chronologically so changeBpsVsPrevious reflects the preceding active period.
+        val sortedAsc = grouped.entries.sortedBy { it.key.key }
+        var previousNetMinor: Long? = null
+        val summariesAsc = sortedAsc.map { (bucket, list) ->
+            var gross = 0L
+            var discount = 0L
+            var tax = 0L
+            var refunded = 0L
+            var net = 0L
+            var collected = 0L
+            var creditUnpaid = 0L
+            var rawCogs = 0L
+            var units = 0L
+            val saleIds = HashSet<String>(list.size)
+
+            for (s in list) {
+                if (s.id.isNotBlank()) saleIds.add(s.id)
+                gross = safeAddMinor(gross, s.totalMinor)
+                discount = safeAddMinor(discount, s.discountMinor.coerceAtLeast(0L))
+                tax = safeAddMinor(tax, s.taxMinor.coerceAtLeast(0L))
+                val saleRefunded = s.refundedMinor.coerceIn(0L, s.totalMinor.coerceAtLeast(0L))
+                refunded = safeAddMinor(refunded, saleRefunded)
+                val saleNet = (s.totalMinor - saleRefunded).coerceAtLeast(0L)
+                net = safeAddMinor(net, saleNet)
+                val saleUnpaid = CustomerDebtEngine.saleUnpaidMinor(s).coerceIn(0L, saleNet)
+                creditUnpaid = safeAddMinor(creditUnpaid, saleUnpaid)
+                collected = safeAddMinor(collected, (saleNet - saleUnpaid).coerceAtLeast(0L))
+                rawCogs = safeAddMinor(rawCogs, s.costOfGoodsMinor.coerceAtLeast(0L))
+                for (item in s.items) {
+                    val qtyLong = (item["qty"] as? Number)?.toLong()?.coerceAtLeast(0L)
+                        ?: (item["qtyDecimal"] as? String)?.toBigDecimalOrNull()
+                            ?.setScale(0, RoundingMode.HALF_UP)?.toLong()?.coerceAtLeast(0L)
+                        ?: 0L
+                    units = safeAddMinor(units, qtyLong)
+                }
+            }
+
+            val cogsReturned = if (saleIds.isEmpty()) 0L else PosCalculator.cogsReturnedMinor(refunds, saleIds)
+            val adjustedCogs = (rawCogs - cogsReturned).coerceAtLeast(0L)
+            val profit = PosCalculator.grossProfit(gross, rawCogs, refunded, cogsReturned)
+            val count = list.size
+            val avgBasket = if (count > 0) {
+                BigDecimal.valueOf(net)
+                    .divide(BigDecimal.valueOf(count.toLong()), 0, RoundingMode.HALF_UP)
+                    .toLong()
+            } else {
+                0L
+            }
+            val marginBps = if (net > 0L) {
+                BigDecimal.valueOf(profit)
+                    .multiply(BigDecimal(10_000L))
+                    .divide(BigDecimal.valueOf(net), 0, RoundingMode.HALF_UP)
+                    .coerceIn(BigDecimal(-100_000), BigDecimal(100_000))
+                    .toInt()
+            } else {
+                0
+            }
+            val changeBps = if (bucket.key != "0000-00-00" && previousNetMinor != null && previousNetMinor!! > 0L) {
+                BigDecimal.valueOf(net - previousNetMinor!!)
+                    .multiply(BigDecimal(10_000L))
+                    .divide(BigDecimal.valueOf(previousNetMinor!!), 0, RoundingMode.HALF_UP)
+                    .coerceIn(BigDecimal(-999_900), BigDecimal(999_900))
+                    .toInt()
+            } else {
+                null
+            }
+            if (bucket.key != "0000-00-00") {
+                previousNetMinor = net
+            }
+
+            SalesPeriodSummary(
+                periodKey = bucket.key,
+                label = bucket.label,
+                receiptsCount = count,
+                unitsSold = units,
+                grossSalesMinor = gross,
+                discountMinor = discount,
+                taxMinor = tax,
+                refundedMinor = refunded,
+                netSalesMinor = net,
+                collectedMinor = collected,
+                creditUnpaidMinor = creditUnpaid,
+                cogsMinor = adjustedCogs,
+                grossProfitMinor = profit,
+                avgBasketMinor = avgBasket,
+                marginBps = marginBps,
+                changeBpsVsPrevious = changeBps
+            )
+        }
+
+        return summariesAsc.sortedByDescending { it.periodKey }
+    }
+
+    private fun buildPeriodSalesReport(
+        type: BusinessReportType,
+        granularity: SalesPeriodGranularity,
+        completedSales: List<Sale>,
+        refunds: List<space.altavox.domain.model.RefundRecord>,
+        currency: String,
+        timezoneId: String,
+        dateFormat: String,
+        isSwahili: Boolean
+    ): BusinessReportResult {
+        val fmt = { minor: Long -> MoneyFormatter.format(minor, currency) }
+        val summaries = aggregateSalesByPeriod(
+            sales = completedSales,
+            refunds = refunds,
+            granularity = granularity,
+            timezoneId = timezoneId,
+            dateFormat = dateFormat,
+            isSwahili = isSwahili
+        )
+        val isDaily = granularity == SalesPeriodGranularity.DAILY
+        val totalBills = summaries.sumOf { it.receiptsCount }
+        val totalUnits = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.unitsSold) }
+        val totalGross = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.grossSalesMinor) }
+        val totalDiscount = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.discountMinor) }
+        val totalRefunds = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.refundedMinor) }
+        val totalNet = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.netSalesMinor) }
+        val totalCollected = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.collectedMinor) }
+        val totalCredit = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.creditUnpaidMinor) }
+        val totalTax = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.taxMinor) }
+        val totalProfit = summaries.fold(0L) { acc, s -> safeAddMinor(acc, s.grossProfitMinor) }
+        val overallAvgBill = if (totalBills > 0) {
+            BigDecimal.valueOf(totalNet).divide(BigDecimal.valueOf(totalBills.toLong()), 0, RoundingMode.HALF_UP).toLong()
+        } else 0L
+        val overallAvgPeriod = if (summaries.isNotEmpty()) {
+            BigDecimal.valueOf(totalNet).divide(BigDecimal.valueOf(summaries.size.toLong()), 0, RoundingMode.HALF_UP).toLong()
+        } else 0L
+        val overallMarginBps = if (totalNet > 0L) {
+            BigDecimal.valueOf(totalProfit)
+                .multiply(BigDecimal(10_000L))
+                .divide(BigDecimal.valueOf(totalNet), 0, RoundingMode.HALF_UP)
+                .coerceIn(BigDecimal(-100_000), BigDecimal(100_000))
+                .toInt()
+        } else 0
+        val bestPeriod = summaries.maxByOrNull { it.netSalesMinor }
+
+        val headers = if (isSwahili) {
+            listOf(
+                if (isDaily) "Tarehe" else "Mwezi",
+                "Risiti",
+                "Idadi",
+                "Mauzo Ghafi",
+                "Punguzo",
+                "Marejesho",
+                "Mauzo Halisi",
+                "Imekusanywa",
+                "Deni / Mkopo",
+                "Kodi / VAT",
+                "Faida Ghafi",
+                "Wastani/Bili",
+                "Mwelekeo"
+            )
+        } else {
+            listOf(
+                if (isDaily) "Date" else "Month",
+                "Bills",
+                "Units",
+                "Gross Sales",
+                "Discounts",
+                "Refunds",
+                "Net Sales",
+                "Collected",
+                "Credit Due",
+                "VAT / Tax",
+                "Gross Profit",
+                "Avg Bill",
+                "Trend"
+            )
+        }
+
+        val rows = summaries.map { s ->
+            val trendLabel = s.changeBpsVsPrevious?.let { formatBpsPercent(it, showPlus = true) } ?: "—"
+            listOf(
+                s.label,
+                s.receiptsCount.toString(),
+                s.unitsSold.toString(),
+                fmt(s.grossSalesMinor),
+                if (s.discountMinor > 0L) fmt(s.discountMinor) else "-",
+                if (s.refundedMinor > 0L) fmt(s.refundedMinor) else "-",
+                fmt(s.netSalesMinor),
+                fmt(s.collectedMinor),
+                if (s.creditUnpaidMinor > 0L) fmt(s.creditUnpaidMinor) else "-",
+                fmt(s.taxMinor),
+                fmt(s.grossProfitMinor),
+                fmt(s.avgBasketMinor),
+                trendLabel
+            )
+        }
+
+        val totalsRow = if (summaries.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                if (isSwahili) "JUMLA (${summaries.size})" else "TOTAL (${summaries.size})",
+                totalBills.toString(),
+                totalUnits.toString(),
+                fmt(totalGross),
+                fmt(totalDiscount),
+                fmt(totalRefunds),
+                fmt(totalNet),
+                fmt(totalCollected),
+                fmt(totalCredit),
+                fmt(totalTax),
+                fmt(totalProfit),
+                fmt(overallAvgBill),
+                formatBpsPercent(overallMarginBps)
+            )
+        }
+
+        val periodUnitEn = if (isDaily) "day(s)" else "month(s)"
+        val periodUnitSw = if (isDaily) "siku" else "mwezi/miezi"
+        val subtitle = if (isSwahili) {
+            "${summaries.size} $periodUnitSw • risiti $totalBills • idadi $totalUnits • Saa: $timezoneId"
+        } else {
+            "${summaries.size} $periodUnitEn • $totalBills receipts • $totalUnits units • TZ: $timezoneId"
+        }
+
+        val kpis = if (isSwahili) {
+            listOf(
+                "Mauzo Halisi" to fmt(totalNet),
+                "Zilizokusanywa" to fmt(totalCollected),
+                "Madeni ya Mauzo" to fmt(totalCredit),
+                "Faida Ghafi" to "${fmt(totalProfit)} (${formatBpsPercent(overallMarginBps)})",
+                (if (isDaily) "Wastani / Siku" else "Wastani / Mwezi") to fmt(overallAvgPeriod),
+                (if (isDaily) "Siku Bora" else "Mwezi Bora") to (bestPeriod?.let { "${it.label} • ${fmt(it.netSalesMinor)}" } ?: "—")
+            )
+        } else {
+            listOf(
+                "Net Sales" to fmt(totalNet),
+                "Collected" to fmt(totalCollected),
+                "Credit / Unpaid" to fmt(totalCredit),
+                "Gross Profit" to "${fmt(totalProfit)} (${formatBpsPercent(overallMarginBps)})",
+                (if (isDaily) "Avg / Day" else "Avg / Month") to fmt(overallAvgPeriod),
+                (if (isDaily) "Best Day" else "Best Month") to (bestPeriod?.let { "${it.label} • ${fmt(it.netSalesMinor)}" } ?: "—")
+            )
+        }
+
+        val printableHeader = if (isSwahili) {
+            "Mauzo Halisi: ${fmt(totalNet)} | Zilizokusanywa: ${fmt(totalCollected)} | Madeni: ${fmt(totalCredit)}"
+        } else {
+            "Net Sales: ${fmt(totalNet)} | Collected: ${fmt(totalCollected)} | Credit Due: ${fmt(totalCredit)}"
+        }
+        val printableLines = buildList {
+            add(printableHeader)
+            rows.take(40).forEach { add(it.joinToString(" | ")) }
+            if (totalsRow.isNotEmpty()) add(totalsRow.joinToString(" | "))
+        }
+
+        return BusinessReportResult(
+            type = type,
+            title = if (isSwahili) type.titleSw else type.titleEn,
+            subtitle = subtitle,
+            kpis = kpis,
+            headers = headers,
+            rows = rows,
+            totalsRow = totalsRow,
+            rightAlignedColumns = (1..12).toSet(),
+            printableLines = printableLines
         )
     }
 }

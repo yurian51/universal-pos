@@ -102,8 +102,12 @@ import space.altavox.ui.export.InvoiceShareFormat
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.export.UniversalInvoiceTemplateStyle
 import space.altavox.ui.hardware.rememberSeamlessReceiptPrinter
+import space.altavox.domain.finance.DashboardDisplayHelper
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import java.text.SimpleDateFormat
 import java.time.ZoneId
 import java.util.Date
@@ -276,10 +280,19 @@ fun HomeTransactionsScreen(
     }
 
     val sw = state.language == "sw"
+    val scope = rememberCoroutineScope()
+    var localHideOverride by remember(prefs.hideFinancialAmounts) { mutableStateOf<Boolean?>(null) }
+    val hideAmounts = localHideOverride ?: prefs.hideFinancialAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), hideAmounts)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            SecondaryTabRow(selectedTabIndex = selectedTab) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+            SecondaryTabRow(selectedTabIndex = selectedTab, modifier = Modifier.weight(1f)) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = {
@@ -298,6 +311,22 @@ fun HomeTransactionsScreen(
                     text = { Text(if (sw) "Wateja & Wauzaji" else "Party Details") },
                     modifier = Modifier.testTag("home_tab_parties")
                 )
+            }
+            PrivacyBalanceToggleButton(
+                hidden = hideAmounts,
+                isSw = sw,
+                onToggle = {
+                    val next = !hideAmounts
+                    localHideOverride = next
+                    if (prefsStore != null) {
+                        scope.launch { prefsStore.setHideFinancialAmounts(next) }
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                tag = "home_privacy_toggle_button",
+                modifier = Modifier.padding(end = 6.dp)
+            )
             }
 
             // Quick Links Bar
@@ -325,12 +354,12 @@ fun HomeTransactionsScreen(
                 }
                 item {
                     QuickActionTile(
-                        label = if (sw) "Mipango & Mipangilio" else "Plans & Settings",
+                        label = if (sw) "Mipangilio" else "Settings",
                         icon = Icons.Filled.Settings,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         tag = "home_quick_tx_settings"
-                    ) { onNavigateRoute("SETTINGS:PLAN") }
+                    ) { onNavigateRoute("SETTINGS") }
                 }
                 item {
                     QuickActionTile(
@@ -365,7 +394,7 @@ fun HomeTransactionsScreen(
                     item {
                         TransactionMetricCard(
                             label = if (sw) "Mauzo ghafi" else "Gross sales",
-                            value = MoneyFormatter.format(grossSalesMinor, currency),
+                            value = displayMoney(grossSalesMinor),
                             detail = if (sw) "ankara ${reportableSales.size}" else "${reportableSales.size} invoices",
                             accent = posColors.success,
                             modifier = Modifier.width(156.dp).testTag("home_metric_gross_sales")
@@ -374,7 +403,7 @@ fun HomeTransactionsScreen(
                     item {
                         TransactionMetricCard(
                             label = if (sw) "Matumizi" else "Expenses",
-                            value = MoneyFormatter.format(expensesMinor, currency),
+                            value = displayMoney(expensesMinor),
                             detail = if (sw) "kumbukumbu ${scopedExpenses.size}" else "${scopedExpenses.size} entries",
                             accent = posColors.warning,
                             modifier = Modifier.width(156.dp).testTag("home_metric_expenses")
@@ -383,7 +412,7 @@ fun HomeTransactionsScreen(
                     item {
                         TransactionMetricCard(
                             label = if (sw) "Salio halisi" else "Net cash",
-                            value = MoneyFormatter.format(netCashMinor, currency),
+                            value = displayMoney(netCashMinor),
                             detail = if (netCashMinor >= 0L) (if (sw) "Ziada" else "Surplus") else (if (sw) "Nakisi" else "Deficit"),
                             accent = if (netCashMinor >= 0L) posColors.success else posColors.danger,
                             modifier = Modifier.width(156.dp).testTag("home_metric_net_cash")
@@ -392,7 +421,7 @@ fun HomeTransactionsScreen(
                     item {
                         TransactionMetricCard(
                             label = if (sw) "Madeni (wateja)" else "Receivable",
-                            value = MoneyFormatter.format(receivableMinor, currency),
+                            value = displayMoney(receivableMinor),
                             detail = if (sw) "${receivableCount} wazi" else "$receivableCount open",
                             accent = posColors.accentBlue,
                             modifier = Modifier.width(156.dp).testTag("home_metric_receivables")

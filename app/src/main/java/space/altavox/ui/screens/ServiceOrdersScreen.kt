@@ -1,5 +1,7 @@
 package space.altavox.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,10 +13,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -23,12 +29,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,16 +46,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import space.altavox.data.local.PaperProductEntity
 import space.altavox.data.local.ServiceOrderEntity
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.finance.PhoneDialHelper
 import space.altavox.domain.model.Product
 import space.altavox.domain.paper.PaperCalculationEngine
 import space.altavox.domain.paper.PrintSides
+import space.altavox.ui.components.ClearSearchIconButton
+import space.altavox.ui.components.ContactPhonePickerIconButton
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.theme.LocalPosColors
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -63,8 +79,16 @@ fun ServiceOrdersScreen(
     paperProducts: List<PaperProductEntity> = emptyList(),
     onRecordOrderPaper: (ServiceOrderEntity, String, Long, Long?) -> Unit = { _, _, _, _ -> },
     onOpenPaperManagement: () -> Unit = {},
-    onChargeInPos: (ServiceOrderEntity) -> Unit = {}
+    onChargeInPos: (ServiceOrderEntity) -> Unit = {},
+    isSwahili: Boolean = false,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), effectiveHide)
     var selectedService by remember(services) { mutableStateOf(services.firstOrNull()) }
     var serviceMenu by remember { mutableStateOf(false) }
     var unitMenu by remember { mutableStateOf(false) }
@@ -103,11 +127,11 @@ fun ServiceOrdersScreen(
         filterServiceOrders(orders, orderSearchQuery, orderStatusFilter)
     }
     val orderStatusOptions = listOf(
-        "ALL" to "All",
-        "ACTIVE" to "Active",
-        "READY" to "Ready",
-        "DELIVERED" to "Delivered",
-        "CANCELLED" to "Cancelled"
+        "ALL" to if (isSwahili) "Zote" else "All",
+        "ACTIVE" to if (isSwahili) "Zinazoendelea" else "Active",
+        "READY" to if (isSwahili) "Tayari" else "Ready",
+        "DELIVERED" to if (isSwahili) "Zimekabidhiwa" else "Delivered",
+        "CANCELLED" to if (isSwahili) "Zimeghairiwa" else "Cancelled"
     )
     val unitOptions = remember(selectedService) {
         (listOfNotNull(selectedService?.unit?.takeIf { it.isNotBlank() }) +
@@ -119,44 +143,74 @@ fun ServiceOrdersScreen(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Service Orders", style = MaterialTheme.typography.headlineSmall)
-            OutlinedButton(
-                onClick = onOpenPaperManagement,
-                modifier = Modifier.testTag("service_orders_open_paper_button")
-            ) {
-                Text("Paper & Reams")
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (isSwahili) "Oda za Huduma" else "Service Orders",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrivacyBalanceToggleButton(
+                    hidden = effectiveHide,
+                    isSw = isSwahili,
+                    onToggle = {
+                        val next = !effectiveHide
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "service_orders_privacy_toggle_button"
+                )
+                OutlinedButton(
+                    onClick = onOpenPaperManagement,
+                    modifier = Modifier.testTag("service_orders_open_paper_button")
+                ) {
+                    Text(if (isSwahili) "Karatasi & Rimu" else "Paper & Reams")
+                }
             }
         }
-        Text("Receive service requests, quote customers and track work through delivery.", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            if (isSwahili) "Pokea oda za huduma, kadiria bei za wateja na fuatilia kazi hadi kukabidhiwa."
+            else "Receive service requests, quote customers and track work through delivery.",
+            style = MaterialTheme.typography.bodyMedium
+        )
         if (services.isEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("No service catalogue items yet", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Add printing, photocopying, binding, lamination, or custom stationery services in Items to quote and track orders.",
+                        if (isSwahili) "Hakuna huduma kwenye orodha bado" else "No service catalogue items yet",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        if (isSwahili) "Ongeza huduma za uchapishaji, fotokopi, binding, lamination au steshenari kwenye Bidhaa ili kukadiria na kufuatilia oda."
+                        else "Add printing, photocopying, binding, lamination, or custom stationery services in Items to quote and track orders.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedButton(
                         onClick = onOpenServiceCatalog,
                         modifier = Modifier.testTag("service_orders_open_catalog_button")
                     ) {
-                        Text("Open Service Catalog")
+                        Text(if (isSwahili) "Fungua Orodha ya Huduma" else "Open Service Catalog")
                     }
                 }
             }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("New service order", style = MaterialTheme.typography.titleMedium)
+                Text(if (isSwahili) "Oda mpya ya huduma" else "New service order", style = MaterialTheme.typography.titleMedium)
                 ExposedDropdownMenuBox(expanded = serviceMenu, onExpandedChange = { serviceMenu = it }) {
                     OutlinedTextField(
                         value = selectedService?.name.orEmpty(),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Service catalogue item") },
+                        label = { Text(if (isSwahili) "Huduma kutoka orodha" else "Service catalogue item") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = serviceMenu) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                        modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, true)
                     )
                     ExposedDropdownMenu(expanded = serviceMenu, onDismissRequest = { serviceMenu = false }) {
                         services.forEach { service ->
@@ -168,23 +222,46 @@ fun ServiceOrdersScreen(
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = customer,
+                    onValueChange = { customer = it.take(120) },
+                    label = { Text(if (isSwahili) "Jina la mteja" else "Customer name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.take(40) },
+                    label = { Text(if (isSwahili) "Simu (andika au chagua)" else "Phone (type or pick)") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            tag = "service_order_phone_book_button",
+                            onContactPicked = { picked ->
+                                phone = picked.phone.take(40)
+                                if (customer.isBlank() && picked.displayName.isNotBlank()) {
+                                    customer = picked.displayName.take(120)
+                                }
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("service_order_phone_input")
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(customer, { customer = it }, label = { Text("Customer name") }, modifier = Modifier.weight(1f))
-                    OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, modifier = Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit) }, label = { Text("Quantity") }, modifier = Modifier.weight(1f))
+                    OutlinedTextField(quantity, { quantity = it.filter(Char::isDigit) }, label = { Text(if (isSwahili) "Idadi" else "Quantity") }, modifier = Modifier.weight(1f))
                     Box(modifier = Modifier.weight(1f)) {
                         ExposedDropdownMenuBox(expanded = unitMenu, onExpandedChange = { unitMenu = it }) {
                             OutlinedTextField(
                                 value = unit,
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text("Unit") },
+                                label = { Text(if (isSwahili) "Kipimo" else "Unit") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = unitMenu) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .menuAnchor()
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, true)
                                     .testTag("service_order_unit_dropdown")
                             )
                             ExposedDropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
@@ -226,23 +303,45 @@ fun ServiceOrdersScreen(
                     OutlinedTextField(
                         quote,
                         { quote = it },
-                        label = { Text("Quoted amount ($currency)") },
+                        label = { Text(if (isSwahili) "Bei iliyokadiriwa ($currency)" else "Quoted amount ($currency)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         deposit,
                         { deposit = it },
-                        label = { Text("Deposit ($currency)") },
+                        label = { Text(if (isSwahili) "Amana / Malipo ya awali ($currency)" else "Deposit ($currency)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                 }
+                if (quotedAmountMinor > 0L && depositAmountMinor <= quotedAmountMinor) {
+                    val remainingOrderMinor = (quotedAmountMinor - depositAmountMinor).coerceAtLeast(0L)
+                    Text(
+                        text = if (isSwahili) {
+                            "Baki (deni la oda): ${MoneyFormatter.format(remainingOrderMinor, currency)}"
+                        } else {
+                            "Remaining balance: ${MoneyFormatter.format(remainingOrderMinor, currency)}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (remainingOrderMinor > 0L) LocalPosColors.current.warning else LocalPosColors.current.success,
+                        modifier = Modifier.testTag("service_order_remaining_balance")
+                    )
+                }
                 if (quote.isNotBlank() && quotedAmountMinor <= 0L) {
-                    Text("Enter a quote greater than zero.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (isSwahili) "Ingiza makadirio ya bei yanayozidi sifuri." else "Enter a quote greater than zero.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 if (depositAmountMinor > quotedAmountMinor) {
-                    Text("Deposit cannot be greater than the quote.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (isSwahili) "Amana haiwezi kuzidi bei iliyokadiriwa." else "Deposit cannot be greater than the quote.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 Button(
                     enabled = canSaveOrder,
@@ -275,14 +374,27 @@ fun ServiceOrdersScreen(
                         deposit = "0"
                     },
                     modifier = Modifier.fillMaxWidth().testTag("service_order_save_button")
-                ) { Text("Save service order offline") }
+                ) { Text(if (isSwahili) "Hifadhi oda ya huduma nje ya mtandao" else "Save service order offline") }
             }
         }
-        Text("Service queue (${visibleOrders.size} of ${orders.size})", style = MaterialTheme.typography.titleLarge)
+        Text(
+            if (isSwahili) "Foleni ya huduma (${visibleOrders.size} kati ya ${orders.size})"
+            else "Service queue (${visibleOrders.size} of ${orders.size})",
+            style = MaterialTheme.typography.titleLarge
+        )
         OutlinedTextField(
             value = orderSearchQuery,
             onValueChange = { orderSearchQuery = it },
-            label = { Text("Search order, service, customer or phone") },
+            label = { Text(if (isSwahili) "Tafuta oda, huduma, mteja au simu" else "Search order, service, customer or phone") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                ClearSearchIconButton(
+                    query = orderSearchQuery,
+                    isSw = isSwahili,
+                    onClear = { orderSearchQuery = "" },
+                    tag = "service_order_search_clear_button"
+                )
+            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("service_order_search_input")
         )
@@ -297,17 +409,20 @@ fun ServiceOrdersScreen(
             }
         }
         if (orders.isEmpty()) {
-            Text("No service orders yet.")
+            Text(if (isSwahili) "Hakuna oda za huduma bado." else "No service orders yet.")
         } else if (visibleOrders.isEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("No service orders match these filters.", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (isSwahili) "Hakuna oda zinazolingana na vichujio hivi." else "No service orders match these filters.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 TextButton(
                     onClick = {
                         orderSearchQuery = ""
                         orderStatusFilter = "ALL"
                     },
                     modifier = Modifier.testTag("service_order_clear_filters_button")
-                ) { Text("Clear search and filters") }
+                ) { Text(if (isSwahili) "Futa utafutaji na vichujio" else "Clear search and filters") }
             }
         }
         visibleOrders.forEach { order ->
@@ -340,7 +455,34 @@ fun ServiceOrdersScreen(
                             )
                         }
                     }
-                    Text("${order.customerName} • ${order.customerPhone}")
+                    val dialablePhone = PhoneDialHelper.sanitizeForDialer(order.customerPhone)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${order.customerName} • ${order.customerPhone}", modifier = Modifier.weight(1f))
+                        if (dialablePhone.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialablePhone, null))
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("service_order_call_${order.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Call,
+                                    contentDescription = if (isSwahili) "Piga simu mteja" else "Call customer",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                     Text(
                         if (printOrder) {
                             "${order.quantity} ${order.unit} • ${order.paperSize} • ${order.colourMode}"
@@ -349,14 +491,14 @@ fun ServiceOrdersScreen(
                         }
                     )
                     Text(
-                        "Due: ${order.dueDateIso.ifBlank { "Not set" }}",
+                        "${if (isSwahili) "Tarehe ya mwisho" else "Due"}: ${order.dueDateIso.ifBlank { if (isSwahili) "Haijawekwa" else "Not set" }}",
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
                     )
                     Text(
-                        "Quote: ${MoneyFormatter.format(order.quotedAmountMinor, currency)} • " +
-                            "Deposit: ${MoneyFormatter.format(order.depositAmountMinor, currency)} • " +
-                            "Balance: ${MoneyFormatter.format(order.balanceAmountMinor, currency)}",
+                        "${if (isSwahili) "Makadirio" else "Quote"}: ${displayMoney(order.quotedAmountMinor)} • " +
+                            "${if (isSwahili) "Amana" else "Deposit"}: ${displayMoney(order.depositAmountMinor)} • " +
+                            "${if (isSwahili) "Salio" else "Balance"}: ${displayMoney(order.balanceAmountMinor)}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
@@ -375,14 +517,14 @@ fun ServiceOrdersScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (next != null) Button(onClick = { onUpdateStatus(order, next, "") }) {
-                            Text("Move to ${serviceStatusLabel(next, printOrder)}")
+                            Text("${if (isSwahili) "Hamisha kwenda" else "Move to"} ${serviceStatusLabel(next, printOrder)}")
                         }
                         if (!order.status.equals("CANCELLED", ignoreCase = true) && payableMinor > 0L) {
                             OutlinedButton(
                                 onClick = { onChargeInPos(order) },
                                 modifier = Modifier.testTag("service_order_pos_${order.id}")
                             ) {
-                                Text("Pay in POS")
+                                Text(if (isSwahili) "Lipa POS" else "Pay in POS")
                             }
                         }
                         if (printOrder && paperProducts.isNotEmpty() && !order.status.equals("CANCELLED", ignoreCase = true)) {
@@ -390,11 +532,13 @@ fun ServiceOrdersScreen(
                                 onClick = { pendingPaperOrder = order },
                                 modifier = Modifier.testTag("service_order_deduct_paper_${order.id}")
                             ) {
-                                Text("Deduct Paper")
+                                Text(if (isSwahili) "Punguza Karatasi" else "Deduct Paper")
                             }
                         }
                         if (order.status !in listOf("DELIVERED", "CANCELLED")) {
-                            TextButton(onClick = { onUpdateStatus(order, "CANCELLED", "Cancelled by operator") }) { Text("Cancel") }
+                            TextButton(onClick = { onUpdateStatus(order, "CANCELLED", "Cancelled by operator") }) {
+                                Text(if (isSwahili) "Ghairi" else "Cancel")
+                            }
                         }
                     }
                 }
@@ -458,7 +602,7 @@ private fun ServiceOrderPaperDeductionDialog(
                         readOnly = true,
                         label = { Text("Paper Stock Item") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = paperDropdownExpanded) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor().testTag("service_order_paper_product_dropdown")
+                        modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, true).testTag("service_order_paper_product_dropdown")
                     )
                     ExposedDropdownMenu(
                         expanded = paperDropdownExpanded,

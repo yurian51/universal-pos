@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,10 +45,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,18 +67,26 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.data.export.FirestoreExportSummary
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PosCalculator
 import space.altavox.domain.model.Business
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.Supplier
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.draw.clip
+import space.altavox.domain.reports.SalesPeriodGranularity
+import space.altavox.domain.reports.SalesPeriodSummary
 import space.altavox.domain.reports.UniversalReportBuilder
 import space.altavox.domain.reports.BusinessReportType
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.HybridExportToolbar
 import space.altavox.ui.components.PosPageHeader
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.components.ProfessionalLedgerTable
 import space.altavox.ui.export.ExcelSheetData
 import space.altavox.ui.export.ExcelWorkbookExporter
@@ -81,21 +94,28 @@ import space.altavox.ui.export.ExportReportSelection
 import space.altavox.ui.export.FinancialStatementExportModule
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.export.StoredTransactionsSnapshot
+import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.util.Calendar
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsScreen(
     state: PosUiState,
     suiteState: BusinessSuiteUiState = BusinessSuiteUiState(),
     initialReportKey: String? = null,
     onExportFirestoreWorkbook: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null,
-    onExportFinancialStatementsPdf: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null
+    onExportFinancialStatementsPdf: ((Uri, ExportReportSelection, String?, (Result<FirestoreExportSummary>) -> Unit) -> Unit)? = null,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val posColors = LocalPosColors.current
     val isSwahili = state.language == "sw"
+    val haptic = LocalHapticFeedback.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val amountsHidden = localHideOverride ?: hideAmounts
     if (!state.hasPermission(PosPermission.VIEW_REPORTS)) {
         Column(
             Modifier.fillMaxSize().padding(24.dp),
@@ -117,7 +137,7 @@ fun ReportsScreen(
         state.activeBusiness?.vatNumber?.takeIf { it.isNotBlank() }?.let { append(" | VAT: $it") }
     }
 
-    var dateRange by remember { mutableStateOf("MONTH") } // TODAY, 7D, MONTH, ALL
+    var dateRange by remember { mutableStateOf("MONTH") } // TODAY, 7D, MONTH, YEAR, ALL
     var branchFilter by remember { mutableStateOf("ALL") }
     var methodFilter by remember { mutableStateOf("ALL") }
     var partyFilterKey by remember { mutableStateOf("ALL") }
@@ -133,6 +153,8 @@ fun ReportsScreen(
             val match = BusinessReportType.entries.firstOrNull { it.name.equals(initialReportKey, ignoreCase = true) }
                 ?: when (initialReportKey.uppercase()) {
                     "SALE", "SALES" -> BusinessReportType.SALE_SUMMARY
+                    "DAILY", "DAILY_SALES" -> BusinessReportType.DAILY_SALES_DETAILED
+                    "MONTHLY", "MONTHLY_SALES" -> BusinessReportType.MONTHLY_SALES_DETAILED
                     "PURCHASE", "PURCHASES" -> BusinessReportType.PURCHASE_SUMMARY
                     "PROFIT_AND_LOSS", "PNL" -> BusinessReportType.PROFIT_AND_LOSS
                     "STOCK_SUMMARY" -> BusinessReportType.STOCK_VALUATION
@@ -140,7 +162,12 @@ fun ReportsScreen(
                     "TRIAL_BALANCE" -> BusinessReportType.TRIAL_BALANCE
                     else -> null
                 }
-            if (match != null) selectedReportType = match
+            if (match != null) {
+                selectedReportType = match
+                if (match == BusinessReportType.MONTHLY_SALES_DETAILED && dateRange in setOf("TODAY", "7D", "MONTH")) {
+                    dateRange = "YEAR"
+                }
+            }
         }
     }
     var selectedCustomer by remember { mutableStateOf<Customer?>(state.customers.firstOrNull()) }
@@ -166,10 +193,18 @@ fun ReportsScreen(
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
             }.timeInMillis
+            "YEAR" -> Calendar.getInstance().apply {
+                set(Calendar.MONTH, Calendar.JANUARY)
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
             else -> 0L
         }
     }
-    val reportEndMillis = remember(dateRange) { System.currentTimeMillis() }
+    val reportEndMillis = remember(dateRange, state.sales.size) { System.currentTimeMillis() }
     val filteredSales = remember(state.sales, reportStartMillis, reportEndMillis, branchFilter, methodFilter) {
         state.sales.filter { sale ->
             val timestamp = sale.createdAt?.toDate()?.time
@@ -184,6 +219,7 @@ fun ReportsScreen(
         "TODAY" -> if (isSwahili) "Leo" else "Today"
         "7D" -> if (isSwahili) "Siku 7 zilizopita" else "Last 7 days"
         "MONTH" -> if (isSwahili) "Mwezi huu" else "This month"
+        "YEAR" -> if (isSwahili) "Mwaka huu" else "This year"
         else -> if (isSwahili) "Muda wote" else "All time"
     }
     val reportBranchLabel = if (branchFilter == "ALL") {
@@ -223,6 +259,47 @@ fun ReportsScreen(
             filterCategory = itemCategoryFilter,
             isSwahili = isSwahili
         )
+    }
+
+    val activePeriodGranularity = when (selectedReportType) {
+        BusinessReportType.DAILY_SALES_DETAILED -> SalesPeriodGranularity.DAILY
+        BusinessReportType.MONTHLY_SALES_DETAILED -> SalesPeriodGranularity.MONTHLY
+        else -> null
+    }
+    val periodSummaries = remember(
+        activePeriodGranularity, filteredSales, state.refunds, state.products,
+        partyFilterKey, productFilterId, itemCategoryFilter,
+        state.activeBusiness?.timezone, state.activeBusiness?.dateFormat, isSwahili
+    ) {
+        if (activePeriodGranularity == null) {
+            emptyList()
+        } else {
+            val productById = state.products.associateBy { it.id }
+            val custFilterId = partyFilterKey.takeIf { it.startsWith("CUST:") }?.removePrefix("CUST:")
+            val supFilterId = partyFilterKey.takeIf { it.startsWith("SUP:") }?.removePrefix("SUP:")
+            val scopedSales = filteredSales.filter { s ->
+                val matchParty = when {
+                    custFilterId != null -> s.customerId == custFilterId
+                    supFilterId != null -> false
+                    else -> true
+                }
+                val matchItem = productFilterId == "ALL" || s.items.any { (it["productId"] as? String) == productFilterId }
+                val matchCat = itemCategoryFilter == "ALL" || s.items.any { m ->
+                    val pid = m["productId"] as? String
+                    val cat = (m["category"] as? String) ?: productById[pid]?.category.orEmpty()
+                    cat.equals(itemCategoryFilter, ignoreCase = true)
+                }
+                matchParty && matchItem && matchCat
+            }
+            UniversalReportBuilder.aggregateSalesByPeriod(
+                sales = scopedSales,
+                refunds = state.refunds,
+                granularity = activePeriodGranularity,
+                timezoneId = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam",
+                dateFormat = state.activeBusiness?.dateFormat ?: "DD/MM/YYYY",
+                isSwahili = isSwahili
+            )
+        }
     }
 
     val displayedRows = remember(rawActiveReport, searchQuery, selectedReportType, balanceSheetTab) {
@@ -476,6 +553,11 @@ fun ReportsScreen(
         }
     }
 
+    PullToRefreshBox(
+        isRefreshing = state.isDashboardRefreshing,
+        onRefresh = { onRefresh?.invoke() },
+        modifier = Modifier.fillMaxSize()
+    ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -484,7 +566,20 @@ fun ReportsScreen(
             PosPageHeader(
                 title = state.strings.reports,
                 subtitle = if (isSwahili) "${filteredSales.size} mauzo • ${filteredExpenses.size} matumizi • $currency" else "${filteredSales.size} sales • ${filteredExpenses.size} expenses • $currency"
-            )
+            ) {
+                PrivacyBalanceToggleButton(
+                    hidden = amountsHidden,
+                    isSw = isSwahili,
+                    onToggle = {
+                        val next = !amountsHidden
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "reports_privacy_toggle_button"
+                )
+            }
         }
         item {
             HybridExportToolbar(
@@ -642,6 +737,35 @@ fun ReportsScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedReportType == BusinessReportType.DAILY_SALES_DETAILED,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedCategory = "Transaction"
+                                selectedReportType = BusinessReportType.DAILY_SALES_DETAILED
+                                if (dateRange == "TODAY") dateRange = "MONTH"
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Today, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(if (isSwahili) "Mauzo ya Kila Siku" else "Daily Sales") },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("report_quick_daily_sales")
+                        )
+                        FilterChip(
+                            selected = selectedReportType == BusinessReportType.MONTHLY_SALES_DETAILED,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedCategory = "Transaction"
+                                selectedReportType = BusinessReportType.MONTHLY_SALES_DETAILED
+                                if (dateRange in setOf("TODAY", "7D", "MONTH")) dateRange = "YEAR"
+                            },
+                            leadingIcon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(if (isSwahili) "Mauzo ya Kila Mwezi" else "Monthly Sales") },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("report_quick_monthly_sales")
+                        )
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().selectableGroup(),
@@ -896,15 +1020,32 @@ fun ReportsScreen(
                     )
                     OutlinedButton(
                         onClick = { showReportFilters = !showReportFilters },
-                        modifier = Modifier.testTag("reports_toggle_filters_btn")
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("reports_toggle_filters_btn")
                     ) {
-                        Text(if (showReportFilters) "Hide Filters" else "Filters ($dateRange)")
+                        Text(
+                            if (showReportFilters) {
+                                if (isSwahili) "Ficha" else "Hide Filters"
+                            } else {
+                                if (isSwahili) "Vichujio ($reportPeriodLabel)" else "Filters ($reportPeriodLabel)"
+                            }
+                        )
                     }
                 }
                 if (showReportFilters) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("TODAY" to "Today", "7D" to "7 Days", "MONTH" to "This Month", "ALL" to "All Time").forEach { (k, label) ->
-                            FilterChip(selected = dateRange == k, onClick = { dateRange = k }, label = { Text(label) })
+                        listOf(
+                            "TODAY" to (if (isSwahili) "Leo" else "Today"),
+                            "7D" to (if (isSwahili) "Siku 7" else "7 Days"),
+                            "MONTH" to (if (isSwahili) "Mwezi huu" else "This Month"),
+                            "YEAR" to (if (isSwahili) "Mwaka huu" else "This Year"),
+                            "ALL" to (if (isSwahili) "Muda wote" else "All Time")
+                        ).forEach { (k, label) ->
+                            FilterChip(
+                                selected = dateRange == k,
+                                onClick = { dateRange = k },
+                                label = { Text(label) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("reports_range_$k")
+                            )
                         }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1059,20 +1200,20 @@ fun ReportsScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     if (selectedReportType == BusinessReportType.BALANCE_SHEET) {
-                        TabRow(selectedTabIndex = balanceSheetTab, modifier = Modifier.testTag("balance_sheet_tabs")) {
+                        SecondaryTabRow(selectedTabIndex = balanceSheetTab, modifier = Modifier.testTag("balance_sheet_tabs")) {
                             Tab(
                                 selected = balanceSheetTab == 0,
-                                onClick = { balanceSheetTab = 0 },
+                                onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); balanceSheetTab = 0 },
                                 text = { Text(if (isSwahili) "Zote" else "All") }
                             )
                             Tab(
                                 selected = balanceSheetTab == 1,
-                                onClick = { balanceSheetTab = 1 },
+                                onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); balanceSheetTab = 1 },
                                 text = { Text(if (isSwahili) "Mali" else "Assets") }
                             )
                             Tab(
                                 selected = balanceSheetTab == 2,
-                                onClick = { balanceSheetTab = 2 },
+                                onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); balanceSheetTab = 2 },
                                 text = { Text(if (isSwahili) "Madeni na Mtaji" else "Liabilities & Equity") }
                             )
                         }
@@ -1101,11 +1242,39 @@ fun ReportsScreen(
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 2)
-                                        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2)
+                                        Text(
+                                            text = DashboardDisplayHelper.maskIfHidden(value, amountsHidden),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2
+                                        )
                                     }
                                 }
                             }
                         }
+                    }
+                    if (selectedReportType == BusinessReportType.MONTHLY_SALES_DETAILED && dateRange in setOf("TODAY", "7D", "MONTH")) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { dateRange = "YEAR" },
+                            leadingIcon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = {
+                                Text(
+                                    if (isSwahili) "Onyesha mwaka mzima kulinganisha miezi"
+                                    else "Switch to This Year to compare months"
+                                )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("report_expand_year_chip")
+                        )
+                    }
+                    if (activePeriodGranularity != null && periodSummaries.isNotEmpty()) {
+                        SalesPeriodBreakdownCard(
+                            granularity = activePeriodGranularity,
+                            summaries = periodSummaries,
+                            currency = currency,
+                            isSwahili = isSwahili,
+                            amountsHidden = amountsHidden
+                        )
                     }
                     ProfessionalLedgerTable(
                         headers = activeReport.headers,
@@ -1218,5 +1387,165 @@ fun ReportsScreen(
                 }
             }
         }
+    }
+    }
+}
+
+@Composable
+internal fun SalesPeriodBreakdownCard(
+    granularity: SalesPeriodGranularity,
+    summaries: List<SalesPeriodSummary>,
+    currency: String,
+    isSwahili: Boolean,
+    amountsHidden: Boolean
+) {
+    val posColors = LocalPosColors.current
+    val isDaily = granularity == SalesPeriodGranularity.DAILY
+    val defaultLimit = if (isDaily) 10 else 12
+    var showAll by remember(granularity, summaries.size) { mutableStateOf(false) }
+    val visible = if (showAll) summaries else summaries.take(defaultLimit)
+    val maxNetMinor = remember(visible) { visible.maxOfOrNull { it.netSalesMinor.coerceAtLeast(0L) } ?: 0L }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier.fillMaxWidth().testTag("sales_period_breakdown_card")
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isSwahili) {
+                        if (isDaily) "Mchanganuo wa Mauzo ya Kila Siku" else "Mchanganuo wa Mauzo ya Kila Mwezi"
+                    } else {
+                        if (isDaily) "Daily Sales Breakdown" else "Monthly Sales Breakdown"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BreakdownLegendDot(
+                        color = MaterialTheme.colorScheme.primary,
+                        label = if (isSwahili) "Imelipwa" else "Collected"
+                    )
+                    BreakdownLegendDot(
+                        color = posColors.warning,
+                        label = if (isSwahili) "Mkopo" else "Credit"
+                    )
+                }
+            }
+            visible.forEach { period ->
+                val collectedFraction = if (maxNetMinor > 0L) {
+                    (period.collectedMinor.toFloat() / maxNetMinor.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                val creditFraction = if (maxNetMinor > 0L) {
+                    (period.creditUnpaidMinor.toFloat() / maxNetMinor.toFloat()).coerceIn(0f, 1f - collectedFraction)
+                } else 0f
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = period.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (isSwahili) "${period.receiptsCount} risiti" else "${period.receiptsCount} bills",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText,
+                                maxLines = 1
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            period.changeBpsVsPrevious?.let { bps ->
+                                val whole = kotlin.math.abs(bps) / 100
+                                val trendColor = when {
+                                    bps > 0 -> posColors.success
+                                    bps < 0 -> posColors.danger
+                                    else -> posColors.mutedText
+                                }
+                                Text(
+                                    text = "${if (bps > 0) "+" else if (bps < 0) "-" else ""}$whole%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = trendColor
+                                )
+                            }
+                            Text(
+                                text = DashboardDisplayHelper.maskIfHidden(
+                                    MoneyFormatter.format(period.netSalesMinor, currency),
+                                    amountsHidden
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    ) {
+                        if (collectedFraction > 0f) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(collectedFraction).fillMaxSize()
+                            ) {}
+                        }
+                        if (creditFraction > 0f) {
+                            Surface(
+                                color = posColors.warning,
+                                modifier = Modifier.weight(creditFraction).fillMaxSize()
+                            ) {}
+                        }
+                        val remaining = (1f - collectedFraction - creditFraction).coerceAtLeast(0f)
+                        if (remaining > 0.0001f) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.weight(remaining).fillMaxSize()
+                            ) {}
+                        }
+                    }
+                }
+            }
+            if (summaries.size > defaultLimit) {
+                OutlinedButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("sales_period_toggle_all_button")
+                ) {
+                    Text(
+                        if (showAll) {
+                            if (isSwahili) "Onyesha machache" else "Show fewer"
+                        } else {
+                            if (isSwahili) "Onyesha yote (${summaries.size})" else "Show all (${summaries.size})"
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreakdownLegendDot(color: androidx.compose.ui.graphics.Color, label: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(color = color, shape = RoundedCornerShape(50), modifier = Modifier.size(8.dp)) {}
+        Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText)
     }
 }

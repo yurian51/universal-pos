@@ -95,9 +95,29 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var lazyFirestoreExportService: Lazy<FirestoreDataExportService>
 
+    private val pendingNotificationRoute = mutableStateOf<String?>(null)
+
+    private fun extractNotificationRoute(intent: Intent?): String? {
+        if (intent == null) return null
+        val target = intent.getStringExtra(
+            space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.EXTRA_TARGET_DESTINATION
+        )?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val filter = intent.getStringExtra(
+            space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.EXTRA_INVENTORY_FILTER
+        )?.trim()?.takeIf { it.isNotEmpty() }
+        intent.removeExtra(space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.EXTRA_TARGET_DESTINATION)
+        intent.removeExtra(space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.EXTRA_INVENTORY_FILTER)
+        return if (filter != null && target.equals("INVENTORY", ignoreCase = true)) {
+            "INVENTORY:${filter.uppercase()}"
+        } else {
+            target.uppercase()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        extractNotificationRoute(intent)?.let { pendingNotificationRoute.value = it }
         AppCheckCoordinator.configureAppCheckAsync(this, intent)
         enableEdgeToEdge()
 
@@ -108,6 +128,7 @@ class MainActivity : ComponentActivity() {
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PosLocalPreferences())
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = prefs.darkTheme ?: systemDark
+            val notificationRoute by pendingNotificationRoute
 
             UniversalPosTheme(darkTheme = isDarkTheme) {
                 Surface(
@@ -118,6 +139,8 @@ class MainActivity : ComponentActivity() {
                         isDarkTheme = isDarkTheme,
                         prefs = prefs,
                         prefsStore = prefsStore,
+                        pendingNotificationRoute = notificationRoute,
+                        onConsumeNotificationRoute = { pendingNotificationRoute.value = null },
                         onWarmWorkspaceServices = {
                             lazyPosRepository.get()
                             lazyFirestoreExportService.get()
@@ -134,6 +157,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        extractNotificationRoute(intent)?.let { pendingNotificationRoute.value = it }
         AppCheckCoordinator.configureAppCheckAsync(this, intent)
     }
 }
@@ -146,6 +170,8 @@ fun AppNavigation(
     onToggleDarkTheme: () -> Unit = {},
     hasInternet: Boolean = false,
     isFirebaseInitialized: Boolean? = null,
+    pendingNotificationRoute: String? = null,
+    onConsumeNotificationRoute: () -> Unit = {},
     onWarmWorkspaceServices: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -268,6 +294,8 @@ fun AppNavigation(
                             onToggleDarkTheme = onToggleDarkTheme,
                             prefs = prefs,
                             prefsStore = prefsStore,
+                            pendingNotificationRoute = pendingNotificationRoute,
+                            onConsumeNotificationRoute = onConsumeNotificationRoute,
                             onSignOut = {
                                 authViewModel.signOut(credentialManager = CredentialManager.create(context))
                             }

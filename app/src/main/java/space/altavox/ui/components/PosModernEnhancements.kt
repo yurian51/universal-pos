@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
@@ -141,7 +142,8 @@ fun PrivacyBalanceToggleButton(
     onToggle: () -> Unit,
     containerColor: Color,
     contentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tag: String = "dashboard_privacy_toggle_button"
 ) {
     val haptic = LocalHapticFeedback.current
     IconButton(
@@ -151,7 +153,7 @@ fun PrivacyBalanceToggleButton(
         },
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .testTag("dashboard_privacy_toggle_button"),
+            .testTag(tag),
         colors = IconButtonDefaults.iconButtonColors(
             containerColor = containerColor,
             contentColor = contentColor
@@ -166,6 +168,36 @@ fun PrivacyBalanceToggleButton(
                 else -> "Hide financial amounts"
             },
             modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+/**
+ * Reusable 48dp accessible clear ('X') button for search fields.
+ */
+@Composable
+fun ClearSearchIconButton(
+    query: String,
+    isSw: Boolean,
+    onClear: () -> Unit,
+    tag: String,
+    modifier: Modifier = Modifier
+) {
+    if (query.isEmpty()) return
+    val haptic = LocalHapticFeedback.current
+    IconButton(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClear()
+        },
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .testTag(tag)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Close,
+            contentDescription = if (isSw) "Futa utafutaji" else "Clear search",
+            modifier = Modifier.size(18.dp)
         )
     }
 }

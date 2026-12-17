@@ -17,23 +17,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Insights
-import androidx.compose.material.icons.filled.TrendingDown
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,15 +46,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.ui.components.PosPageHeader
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.domain.ai.CsvDatasetParser
 import space.altavox.domain.ai.CsvDatasetAnalyzer
 import space.altavox.data.local.AppDatabase
 import space.altavox.data.local.CsvDatasetEntity
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.BankAccount
 import space.altavox.domain.model.NotificationSeverity
@@ -84,20 +89,29 @@ private fun buildCsvAiContext(content: String): Pair<String, Int> {
     return safeContext to dataset.rowCount
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IntelligenceScreen(
     posState: PosUiState,
     engineState: EngineUiState,
     engineDelegate: EngineViewModelDelegate,
-    bankAccounts: List<BankAccount> = emptyList()
+    bankAccounts: List<BankAccount> = emptyList(),
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val isSw = posState.language == "sw"
     val coroutineScope = rememberCoroutineScope()
     val database = remember(context) { AppDatabase.getInstance(context) }
     val businessId = posState.activeBusiness?.id.orEmpty()
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val snap = engineState.biSnapshot
     val posColors = LocalPosColors.current
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), effectiveHide)
     var activeTab by remember { mutableIntStateOf(0) }
     var queryInput by remember { mutableStateOf("") }
     var csvContext by remember { mutableStateOf<String?>(null) }
@@ -190,17 +204,23 @@ fun IntelligenceScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = activeTab) {
+        SecondaryTabRow(selectedTabIndex = activeTab) {
             Tab(
                 selected = activeTab == 0,
-                onClick = { activeTab = 0 },
-                text = { Text(if (posState.language == "sw") "Akili ya Biashara" else "BI & KPIs") },
+                onClick = {
+                    if (activeTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeTab = 0
+                },
+                text = { Text(if (isSw) "Akili ya Biashara" else "BI & KPIs") },
                 modifier = Modifier.testTag("intelligence_tab_bi")
             )
             Tab(
                 selected = activeTab == 1,
-                onClick = { activeTab = 1 },
-                text = { Text(if (posState.language == "sw") "Mchambuzi wa CSV & AI" else "CSV & AI Analyst") },
+                onClick = {
+                    if (activeTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeTab = 1
+                },
+                text = { Text(if (isSw) "Mchambuzi wa CSV & AI" else "CSV & AI Analyst") },
                 modifier = Modifier.testTag("intelligence_tab_csv_analyst")
             )
         }
@@ -221,8 +241,22 @@ fun IntelligenceScreen(
             ) {
         item {
             PosPageHeader(
-                title = if (posState.language == "sw") "Uchambuzi wa Biashara" else "Business Intelligence",
-                subtitle = if (posState.language == "sw") "Uchambuzi unaotegemea ledger na takwimu halisi" else "Ledger-grounded analytics and business intelligence"
+                title = if (isSw) "Uchambuzi wa Biashara" else "Business Intelligence",
+                subtitle = if (isSw) "Uchambuzi unaotegemea ledger na takwimu halisi" else "Ledger-grounded analytics and business intelligence",
+                actions = {
+                    PrivacyBalanceToggleButton(
+                        hidden = effectiveHide,
+                        isSw = isSw,
+                        onToggle = {
+                            val next = !effectiveHide
+                            localHideOverride = next
+                            onToggleHideAmounts?.invoke(next)
+                        },
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tag = "intelligence_privacy_toggle_button"
+                    )
+                }
             )
         }
 
@@ -230,30 +264,30 @@ fun IntelligenceScreen(
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BiKpiCard(
-                    title = "Net Revenue",
-                    value = MoneyFormatter.format(snap.totalRevenueMinor, currency),
-                    subtitle = "${snap.completedSalesCount} sales • AOV ${MoneyFormatter.format(snap.averageOrderValueMinor, currency)}",
+                    title = if (isSw) "Mapato Halisi" else "Net Revenue",
+                    value = displayMoney(snap.totalRevenueMinor),
+                    subtitle = "${snap.completedSalesCount} ${if (isSw) "mauzo" else "sales"} • AOV ${displayMoney(snap.averageOrderValueMinor)}",
                     modifier = Modifier.weight(1f)
                 )
                 BiKpiCard(
-                    title = "Net Profit",
-                    value = MoneyFormatter.format(snap.netProfitMinor, currency),
-                    subtitle = "Gross ${String.format("%.1f", snap.grossMarginPct)}% • Net ${String.format("%.1f", snap.netMarginPct)}%",
+                    title = if (isSw) "Faida Halisi" else "Net Profit",
+                    value = displayMoney(snap.netProfitMinor),
+                    subtitle = "${if (isSw) "Ghafi" else "Gross"} ${String.format("%.1f", snap.grossMarginPct)}% • ${if (isSw) "Halisi" else "Net"} ${String.format("%.1f", snap.netMarginPct)}%",
                     modifier = Modifier.weight(1f)
                 )
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BiKpiCard(
-                    title = "Working Capital",
-                    value = MoneyFormatter.format(snap.workingCapitalEstimateMinor, currency),
-                    subtitle = "Stock ${MoneyFormatter.format(snap.inventoryValuationCostMinor, currency)}",
+                    title = if (isSw) "Mtaji wa Uendeshaji" else "Working Capital",
+                    value = displayMoney(snap.workingCapitalEstimateMinor),
+                    subtitle = "${if (isSw) "Stoo" else "Stock"} ${displayMoney(snap.inventoryValuationCostMinor)}",
                     modifier = Modifier.weight(1f)
                 )
                 BiKpiCard(
-                    title = "AR / AP Exposure",
-                    value = MoneyFormatter.format(snap.accountsReceivableMinor, currency),
-                    subtitle = "AP Owed: ${MoneyFormatter.format(snap.accountsPayableMinor, currency)}",
+                    title = if (isSw) "Madai / Madeni (AR/AP)" else "AR / AP Exposure",
+                    value = displayMoney(snap.accountsReceivableMinor),
+                    subtitle = "${if (isSw) "Madeni (AP)" else "AP Owed"}: ${displayMoney(snap.accountsPayableMinor)}",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -438,15 +472,15 @@ fun IntelligenceScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.TrendingUp, contentDescription = null, tint = posColors.success)
+                        Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = null, tint = posColors.success)
                         Column {
                             Text(item.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                            Text("${item.unitsSold} sold • Stock ${item.currentStock}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                            Text("${item.unitsSold} ${if (isSw) "zimeuzwa" else "sold"} • ${if (isSw) "Stoo" else "Stock"} ${item.currentStock}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                         }
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(MoneyFormatter.format(item.grossProfitMinor, currency), fontWeight = FontWeight.Bold, color = posColors.success)
-                        Text("${String.format("%.1f", item.marginPct)}% margin", style = MaterialTheme.typography.labelSmall)
+                        Text(displayMoney(item.grossProfitMinor), fontWeight = FontWeight.Bold, color = posColors.success)
+                        Text("${String.format("%.1f", item.marginPct)}% ${if (isSw) "faida" else "margin"}", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -454,7 +488,7 @@ fun IntelligenceScreen(
 
         if (snap.slowMovingProducts.isNotEmpty()) {
             item {
-                Text("Slow-Moving / Dead Stock Candidates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(if (isSw) "Bidhaa Zinazoenda Taratibu / Stoo Iliyolala" else "Slow-Moving / Dead Stock Candidates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
             items(snap.slowMovingProducts.take(5), key = { "slow_${it.productId}" }) { item ->
                 Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -464,7 +498,7 @@ fun IntelligenceScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Filled.TrendingDown, contentDescription = null, tint = posColors.warning)
+                            Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null, tint = posColors.warning)
                             Column {
                                 Text(item.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                                 Text("SKU ${item.sku} • ${item.daysSinceMovement}d since movement", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)

@@ -1,11 +1,9 @@
 package space.altavox.ui.screens
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
@@ -17,11 +15,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import space.altavox.domain.model.Business
-import space.altavox.domain.model.SubscriptionPlanCatalog
-import space.altavox.domain.model.SubscriptionTierCode
+import space.altavox.domain.model.BusinessMember
+import space.altavox.domain.model.PosRole
 import space.altavox.ui.PosUiState
-import space.altavox.ui.components.LockedEnterpriseModuleScreen
-import space.altavox.ui.components.SubscriptionPlanComparisonCard
+import space.altavox.ui.screens.engines.canAccessCommandRoute
 import space.altavox.ui.theme.UniversalPosTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -32,125 +29,76 @@ class MerchantTierVisibilityTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun subscriptionPlanCatalog_resolvesTiersAndErpEntitlements() {
-        val standardBiz = Business(
-            id = "b1",
-            name = "Kariakoo Shop",
-            subscriptionTier = "STANDARD",
-            enableHrPayroll = false,
-            enableAssets = false,
-            enableFleet = false,
-            enableProjects = true
-        )
-        assertEquals(SubscriptionTierCode.STANDARD, SubscriptionPlanCatalog.tierOf(standardBiz))
-        assertFalse(SubscriptionPlanCatalog.isErpRouteEntitled(standardBiz, "HR_PAYROLL"))
-        assertFalse(SubscriptionPlanCatalog.isErpRouteEntitled(standardBiz, "FIXED_ASSETS"))
-        assertTrue(SubscriptionPlanCatalog.isErpRouteEntitled(standardBiz, "FLEET_PROJECTS"))
-
-        val freeBiz = Business(id = "b2", subscriptionTier = "free")
-        assertEquals(SubscriptionTierCode.FREE, SubscriptionPlanCatalog.tierOf(freeBiz))
-
-        val blankBiz = Business(id = "b3", subscriptionTier = "")
-        assertEquals(SubscriptionTierCode.STANDARD, SubscriptionPlanCatalog.tierOf(blankBiz))
+    fun businessDefaults_unlockAllEnterpriseErpModulesWithoutTiers() {
+        val defaultBiz = Business(id = "b1", name = "Kariakoo Shop")
+        assertTrue(defaultBiz.enableHrPayroll)
+        assertTrue(defaultBiz.enableAssets)
+        assertTrue(defaultBiz.enableFleet)
+        assertTrue(defaultBiz.enableProjects)
+        assertTrue(defaultBiz.enableQuality)
+        assertEquals("ENTERPRISE", defaultBiz.subscriptionTier)
     }
 
     @Test
-    fun regularMerchant_seesTierBadgeAndLockedErpTilesInMenuHub() {
-        var navigatedRoute: String? = null
-        val merchantState = PosUiState(
+    fun regularMerchant_seesNoTierBadgesOrLocks_andCanOpenAllErpTilesInMenuHub() {
+        val navigatedRoutes = mutableListOf<String>()
+        val legacyFreeMerchantState = PosUiState(
             isPlatformAdmin = false,
             language = "en",
             activeBusiness = Business(
-                id = "biz-1",
+                id = "biz-legacy-free",
                 name = "Mlimani Mini Mart",
-                subscriptionTier = "STANDARD",
+                subscriptionTier = "FREE",
                 enableHrPayroll = false,
-                enableAssets = true,
+                enableAssets = false,
                 enableFleet = false,
-                enableProjects = false
+                enableProjects = false,
+                enableQuality = false
             )
         )
 
         composeRule.setContent {
             UniversalPosTheme {
                 MenuHubScreen(
-                    state = merchantState,
+                    state = legacyFreeMerchantState,
                     unreadNotifications = 0,
-                    onNavigateRoute = { navigatedRoute = it },
+                    onNavigateRoute = { navigatedRoutes.add(it) },
                     onOpenNotifications = {}
                 )
             }
         }
 
-        composeRule.onNodeWithTag("menu_tier_badge").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu_view_plan_button").performClick()
-        assertEquals("SETTINGS:PLAN", navigatedRoute)
+        composeRule.onNodeWithTag("menu_tier_badge").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_view_plan_button").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("menu_hub_screen").performScrollToNode(hasTestTag("menu_tile_HR_PAYROLL"))
-        composeRule.onNodeWithTag("menu_tile_HR_PAYROLL").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu_hub_screen").performScrollToNode(hasTestTag("menu_tile_FIXED_ASSETS"))
-        composeRule.onNodeWithTag("menu_tile_FIXED_ASSETS").assertIsDisplayed()
-        composeRule.onNodeWithTag("menu_hub_screen").performScrollToNode(hasTestTag("menu_tile_FLEET_PROJECTS"))
-        composeRule.onNodeWithTag("menu_tile_FLEET_PROJECTS").assertIsDisplayed()
+        listOf("HR_PAYROLL", "FIXED_ASSETS", "FLEET_PROJECTS").forEach { route ->
+            composeRule.onNodeWithTag("menu_hub_screen").performScrollToNode(hasTestTag("menu_tile_$route"))
+            composeRule.onNodeWithTag("menu_tile_$route").assertIsDisplayed()
+            composeRule.onNodeWithTag("menu_tile_lock_$route").assertDoesNotExist()
+            composeRule.onNodeWithTag("menu_tile_$route").performClick()
+        }
+
+        assertEquals(listOf("HR_PAYROLL", "FIXED_ASSETS", "FLEET_PROJECTS"), navigatedRoutes)
     }
 
     @Test
-    fun subscriptionPlanComparisonCard_allowsInspectingAllThreeTiersAndEntitlements() {
-        val enterpriseBiz = Business(
-            id = "biz-ent",
-            name = "Apex Logistics",
-            subscriptionTier = "ENTERPRISE",
-            enableHrPayroll = true,
-            enableAssets = true,
-            enableFleet = true,
-            enableProjects = false,
-            enableQuality = true,
-            enableManufacturingBom = true,
-            enableRestaurantModule = false,
-            enablePharmacyModule = false
+    fun unlockedErpRoutes_preserveRbacInGlobalCommandSearch() {
+        val salesperson = PosUiState(
+            activeBusiness = Business(id = "b1", subscriptionTier = "FREE", enableHrPayroll = false),
+            activeMember = BusinessMember(role = PosRole.SALESPERSON.name, isActive = true)
         )
+        assertFalse(salesperson.canAccessCommandRoute("HR_PAYROLL"))
+        assertFalse(salesperson.canAccessCommandRoute("FIXED_ASSETS"))
+        assertFalse(salesperson.canAccessCommandRoute("FLEET_PROJECTS"))
+        assertFalse(salesperson.canAccessCommandRoute("OPERATIONS_HUB"))
 
-        composeRule.setContent {
-            UniversalPosTheme {
-                SubscriptionPlanComparisonCard(
-                    business = enterpriseBiz,
-                    isSw = false
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("settings_active_tier_badge").assertIsDisplayed()
-        composeRule.onNodeWithTag("subscription_tier_tab_FREE").assertIsDisplayed()
-        composeRule.onNodeWithTag("subscription_tier_tab_STANDARD").assertIsDisplayed()
-        composeRule.onNodeWithTag("subscription_tier_tab_ENTERPRISE").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("subscription_tier_tab_FREE").performClick()
-        composeRule.onNodeWithTag("subscription_tier_detail_FREE").assertIsDisplayed()
-        composeRule.onNodeWithText("Free Starter").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("module_entitlement_chip_HR_PAYROLL").assertTextContains("ACTIVE", substring = true)
-        composeRule.onNodeWithTag("module_entitlement_chip_PROJECTS").assertTextContains("LOCKED", substring = true)
-    }
-
-    @Test
-    fun lockedEnterpriseModuleScreen_showsPlansButtonAndNavigates() {
-        var openedPlans = false
-        composeRule.setContent {
-            UniversalPosTheme {
-                LockedEnterpriseModuleScreen(
-                    moduleTitle = "HR & Tanzania Payroll",
-                    moduleDescription = "Automated statutory payroll",
-                    highlights = listOf("PAYE, NSSF, SDL & WCF"),
-                    currentTier = SubscriptionTierCode.FREE,
-                    isSw = false,
-                    onViewPlans = { openedPlans = true },
-                    onBackToMenu = {}
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("locked_enterprise_module_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("locked_module_view_plans_button").performClick()
-        assertTrue(openedPlans)
+        val owner = PosUiState(
+            activeBusiness = Business(id = "b1", subscriptionTier = "FREE", enableHrPayroll = false),
+            activeMember = BusinessMember(role = PosRole.BUSINESS_OWNER.name, isActive = true)
+        )
+        assertTrue(owner.canAccessCommandRoute("HR_PAYROLL"))
+        assertTrue(owner.canAccessCommandRoute("FIXED_ASSETS"))
+        assertTrue(owner.canAccessCommandRoute("FLEET_PROJECTS"))
+        assertTrue(owner.canAccessCommandRoute("OPERATIONS_HUB"))
     }
 }

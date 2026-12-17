@@ -1,7 +1,15 @@
 package space.altavox.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,11 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.AssignmentReturn
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Upload
@@ -44,12 +54,17 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,8 +79,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.domain.finance.CatalogAndPartySortHelper
 import space.altavox.domain.finance.CustomerDebtEngine
+import space.altavox.domain.finance.CustomerFilterOption
+import space.altavox.domain.finance.CustomerSortOption
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.finance.PhoneDialHelper
 import space.altavox.domain.model.Customer
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.PurchaseOrder
@@ -73,6 +93,9 @@ import space.altavox.domain.model.Supplier
 import space.altavox.domain.reports.UniversalReportBuilder
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.components.ClearSearchIconButton
+import space.altavox.ui.components.ContactPhonePickerIconButton
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.components.PurchaseReceiptConfirmationDialog
 import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.components.PosStatusBadge
@@ -80,11 +103,13 @@ import space.altavox.ui.export.ExcelWorkbookEngine
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.theme.LocalPosColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CrmSupplyScreen(
     state: PosUiState,
-    viewModel: PosViewModel
+    viewModel: PosViewModel,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -114,6 +139,13 @@ fun CrmSupplyScreen(
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
     val posColors = LocalPosColors.current
     val isSwahili = state.language == "sw"
+    val haptic = LocalHapticFeedback.current
+    var customerFilter by remember { mutableStateOf(CustomerFilterOption.ALL) }
+    var customerSort by remember { mutableStateOf<CustomerSortOption?>(null) }
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val amountsHidden = localHideOverride ?: hideAmounts
+    fun displayMoney(amountMinor: Long): String =
+        DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), amountsHidden)
 
     val partiesExcelLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
@@ -281,18 +313,59 @@ fun CrmSupplyScreen(
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Import")
+                        Text(if (isSwahili) "Ingiza" else "Import")
                     }
                 }
             }
             val debtorCount = remember(state.customers) {
                 state.customers.count { it.outstandingBalanceMinor > 0L || it.isDisputed || it.status == "ON_HOLD" }
             }
-            TabRow(selectedTabIndex = selectedTab) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("${state.strings.customers} (${state.customers.size})") }, modifier = Modifier.testTag("crm_tab_customers"))
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("${state.strings.suppliers} (${state.suppliers.size})") }, modifier = Modifier.testTag("crm_tab_suppliers"))
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("${state.strings.purchases} (${state.purchases.size})") }, modifier = Modifier.testTag("crm_tab_purchases"))
-                Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text(if (isSwahili) "Madeni ($debtorCount)" else "Debts ($debtorCount)") }, modifier = Modifier.testTag("crm_tab_debts"))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SecondaryScrollableTabRow(
+                    selectedTabIndex = selectedTab,
+                    edgePadding = 0.dp,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 0 },
+                        text = { Text("${state.strings.customers} (${state.customers.size})", maxLines = 1) },
+                        modifier = Modifier.testTag("crm_tab_customers")
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 1 },
+                        text = { Text("${state.strings.suppliers} (${state.suppliers.size})", maxLines = 1) },
+                        modifier = Modifier.testTag("crm_tab_suppliers")
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 2 },
+                        text = { Text("${state.strings.purchases} (${state.purchases.size})", maxLines = 1) },
+                        modifier = Modifier.testTag("crm_tab_purchases")
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); selectedTab = 3 },
+                        text = { Text(if (isSwahili) "Madeni ($debtorCount)" else "Debts ($debtorCount)", maxLines = 1) },
+                        modifier = Modifier.testTag("crm_tab_debts")
+                    )
+                }
+                PrivacyBalanceToggleButton(
+                    hidden = amountsHidden,
+                    isSw = isSwahili,
+                    onToggle = {
+                        val next = !amountsHidden
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "crm_privacy_toggle_button"
+                )
             }
 
             Row(
@@ -304,23 +377,33 @@ fun CrmSupplyScreen(
                     value = search,
                     onValueChange = { search = it },
                     label = { Text(if (isSwahili) "Tafuta jina, simu, PO#..." else "Search name, phone, PO#...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        ClearSearchIconButton(
+                            query = search,
+                            isSw = isSwahili,
+                            onClear = { search = "" },
+                            tag = "crm_search_clear_button"
+                        )
+                    },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 )
                 if (selectedTab in 0..1 && (state.customers.isNotEmpty() || state.suppliers.isNotEmpty())) {
                     OutlinedButton(
                         onClick = { showPartyTransferDialog = true },
-                        modifier = Modifier.testTag("open_party_transfer_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("open_party_transfer_button")
                     ) {
                         Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Transfer")
+                        Text(if (isSwahili) "Hamisha" else "Transfer")
                     }
                 }
                 if (selectedTab == 0) {
                     OutlinedButton(
                         onClick = { showRemindersDialog = true },
-                        modifier = Modifier.testTag("open_reminders_button")
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("open_reminders_button")
                     ) {
                         Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -329,31 +412,135 @@ fun CrmSupplyScreen(
                 }
             }
 
-            when (selectedTab) {
+            PullToRefreshBox(
+                isRefreshing = state.isDashboardRefreshing,
+                onRefresh = { viewModel.refreshDashboardFromFirestore() },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                label = "crm_tab_content"
+            ) { activeTab ->
+            when (activeTab) {
                 0 -> {
-                    val filtered = state.customers.filter {
-                        search.isBlank() || it.name.contains(search, true) || it.phone.contains(search, true)
+                    val filterCounts = remember(state.customers) {
+                        CatalogAndPartySortHelper.countCustomersByFilter(state.customers)
                     }
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val filtered = remember(state.customers, search, customerFilter, customerSort) {
+                        val searchMatched = state.customers.filter {
+                            search.isBlank() || it.name.contains(search, true) || it.phone.contains(search, true)
+                        }
+                        val activeSort = customerSort
+                        if (activeSort != null) {
+                            CatalogAndPartySortHelper.filterAndSortCustomers(searchMatched, customerFilter, activeSort)
+                        } else if (customerFilter == CustomerFilterOption.ALL) {
+                            searchMatched
+                        } else {
+                            searchMatched.filter { CatalogAndPartySortHelper.matchesCustomerFilter(it, customerFilter) }
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CustomerFilterOption.entries.forEach { opt ->
+                                val count = filterCounts[opt] ?: 0
+                                FilterChip(
+                                    selected = customerFilter == opt,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        customerFilter = opt
+                                    },
+                                    label = { Text("${opt.label(isSwahili)} ($count)", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("crm_customer_filter_${opt.name.lowercase()}")
+                                )
+                            }
+                            Text(
+                                text = "·",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = posColors.mutedText
+                            )
+                            CustomerSortOption.entries.forEach { sortOpt ->
+                                val selected = customerSort == sortOpt
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        customerSort = if (selected) null else sortOpt
+                                    },
+                                    label = { Text(sortOpt.label(isSwahili), style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("crm_customer_sort_${sortOpt.name.lowercase()}")
+                                )
+                            }
+                        }
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (filtered.isEmpty()) {
+                            item(key = "crm_customers_empty") {
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            if (isSwahili) "Hakuna mteja anayelingana" else "No matching customers",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        if (search.isNotBlank() || customerFilter != CustomerFilterOption.ALL) {
+                                            OutlinedButton(
+                                                onClick = { search = ""; customerFilter = CustomerFilterOption.ALL },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("crm_clear_customer_filters_button")
+                                            ) {
+                                                Text(if (isSwahili) "Safisha vichujio" else "Clear filters")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         items(filtered, key = { it.id }) { cust ->
                             val ageing = remember(cust, state.sales) {
                                 UniversalReportBuilder.computeCustomerAgeing(cust, state.sales)
                             }
+                            val dialNumber = remember(cust.phone) { PhoneDialHelper.sanitizeForDialer(cust.phone) }
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
                                             Text(cust.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                            Text("${cust.phone.ifBlank { "No phone" }} • ${cust.category} • ${cust.priceTier} pricing", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                            val phoneLabel = cust.phone.ifBlank { if (isSwahili) "Hakuna simu" else "No phone" }
+                                            val tierSuffix = if (isSwahili) "" else " pricing"
+                                            Text("$phoneLabel • ${cust.category} • ${cust.priceTier}$tierSuffix", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                         }
                                         Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                                             Text("${cust.loyaltyPoints} pts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Spent: ${MoneyFormatter.format(cust.totalSpentMinor, currency)}", style = MaterialTheme.typography.bodySmall)
                                         Text(
-                                            text = "Credit Due: ${MoneyFormatter.format(cust.outstandingBalanceMinor, currency)} / ${MoneyFormatter.format(cust.creditLimitMinor, currency)}",
+                                            (if (isSwahili) "Manunuzi: " else "Spent: ") + displayMoney(cust.totalSpentMinor),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = (if (isSwahili) "Deni: " else "Credit Due: ") + "${displayMoney(cust.outstandingBalanceMinor)} / ${displayMoney(cust.creditLimitMinor)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (cust.outstandingBalanceMinor > 0) posColors.warning else posColors.mutedText
                                         )
@@ -368,7 +555,7 @@ fun CrmSupplyScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                             Text(
-                                                text = "Credit limit utilized: $pct%",
+                                                text = if (isSwahili) "Kikomo kilichotumika: $pct%" else "Credit limit utilized: $pct%",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (pct >= 90) posColors.danger else posColors.mutedText
                                             )
@@ -376,17 +563,69 @@ fun CrmSupplyScreen(
                                     }
                                     if (cust.outstandingBalanceMinor > 0L) {
                                         Text(
-                                            text = "Ageing: 0-30d ${MoneyFormatter.format(ageing.days0To30Minor, currency)} | 31-60d ${MoneyFormatter.format(ageing.days31To60Minor, currency)} | 61+d ${MoneyFormatter.format(ageing.days61To90Minor + ageing.days90PlusMinor, currency)}",
+                                            text = (if (isSwahili) "Umri wa deni: " else "Ageing: ") + "0-30d ${displayMoney(ageing.days0To30Minor)} | 31-60d ${displayMoney(ageing.days31To60Minor)} | 61+d ${displayMoney(ageing.days61To90Minor + ageing.days90PlusMinor)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (ageing.days61To90Minor + ageing.days90PlusMinor > 0L) posColors.danger else posColors.warning
                                         )
                                     }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         IconButton(onClick = { editingCustomer = cust; showCustomerDialog = true }) {
-                                            Icon(Icons.Filled.Edit, contentDescription = "Edit customer")
+                                            Icon(Icons.Filled.Edit, contentDescription = if (isSwahili) "Hariri mteja" else "Edit customer")
                                         }
                                         IconButton(onClick = { deleteCustomerTarget = cust }) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete customer", tint = posColors.danger)
+                                            Icon(Icons.Filled.Delete, contentDescription = if (isSwahili) "Futa mteja" else "Delete customer", tint = posColors.danger)
+                                        }
+                                        if (dialNumber.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialNumber, null))
+                                                        )
+                                                    }.onFailure {
+                                                        viewModel.notify(if (isSwahili) "Haiwezi kufungua kipiga simu." else "Unable to open phone dialer.")
+                                                    }
+                                                },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("crm_call_customer_${cust.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Call,
+                                                    contentDescription = if (isSwahili) "Piga simu ${cust.name}" else "Call ${cust.name}",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val biz = state.activeBusiness
+                                                    val message = if (cust.outstandingBalanceMinor > 0L && biz != null) {
+                                                        CustomerDebtEngine.renderReminderMessage(
+                                                            business = biz,
+                                                            customer = cust,
+                                                            amountDueMinor = cust.outstandingBalanceMinor,
+                                                            dueDateIso = "",
+                                                            invoiceRef = "",
+                                                            isSwahili = isSwahili
+                                                        )
+                                                    } else if (isSwahili) {
+                                                        "Habari ${cust.name}, asante kwa kufanya biashara na ${biz?.name ?: "Universal POS"}."
+                                                    } else {
+                                                        "Hello ${cust.name}, thank you for doing business with ${biz?.name ?: "Universal POS"}."
+                                                    }
+                                                    ReceiptAndExportHelper.shareWhatsAppOrReminder(
+                                                        context = context,
+                                                        phone = dialNumber,
+                                                        subject = if (isSwahili) "Ujumbe - ${cust.name}" else "Message - ${cust.name}",
+                                                        message = message
+                                                    )
+                                                },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("crm_remind_customer_${cust.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Share,
+                                                    contentDescription = if (isSwahili) "Tuma ujumbe WhatsApp kwa ${cust.name}" else "Send WhatsApp message to ${cust.name}",
+                                                    tint = posColors.success
+                                                )
+                                            }
                                         }
                                         OutlinedButton(onClick = { statementTarget = cust }) {
                                             Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -410,6 +649,7 @@ fun CrmSupplyScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
                 1 -> {
@@ -449,9 +689,12 @@ fun CrmSupplyScreen(
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Purchased: ${MoneyFormatter.format(sup.totalPurchasedMinor, currency)}", style = MaterialTheme.typography.bodySmall)
                                         Text(
-                                            text = "Payable: ${MoneyFormatter.format(sup.outstandingBalanceMinor, currency)}",
+                                            (if (isSwahili) "Ununuzi: " else "Purchased: ") + displayMoney(sup.totalPurchasedMinor),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = (if (isSwahili) "Tunadaiwa: " else "Payable: ") + displayMoney(sup.outstandingBalanceMinor),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (sup.outstandingBalanceMinor > 0) posColors.danger else posColors.mutedText
                                         )
@@ -472,7 +715,7 @@ fun CrmSupplyScreen(
                                     }
                                     if (sup.outstandingBalanceMinor > 0L) {
                                         Text(
-                                            text = "Ageing: 0-30d ${MoneyFormatter.format(ageing.days0To30Minor, currency)} | 31+d ${MoneyFormatter.format(ageing.days31To60Minor + ageing.days61To90Minor + ageing.days90PlusMinor, currency)}",
+                                            text = (if (isSwahili) "Umri wa deni: " else "Ageing: ") + "0-30d ${displayMoney(ageing.days0To30Minor)} | 31+d ${displayMoney(ageing.days31To60Minor + ageing.days61To90Minor + ageing.days90PlusMinor)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = posColors.warning
                                         )
@@ -637,6 +880,8 @@ fun CrmSupplyScreen(
                     )
                 }
             }
+            }
+            }
         }
     }
 
@@ -787,7 +1032,8 @@ fun CrmSupplyScreen(
             },
             onLogFollowUp = { followUp -> viewModel.suite.logDebtFollowUp(followUp) },
             onNotify = { viewModel.notify(it) },
-            onDismiss = { ledgerTarget = null }
+            onDismiss = { ledgerTarget = null },
+            hideAmounts = amountsHidden
         )
     }
 
@@ -814,6 +1060,7 @@ fun CrmSupplyScreen(
         SupplierEditorDialog(
             existing = editingSupplier,
             currency = currency,
+            isSwahili = isSwahili,
             onDismiss = { showSupplierDialog = false },
             onSave = { viewModel.saveSupplier(it); showSupplierDialog = false }
         )
@@ -972,22 +1219,44 @@ private fun CustomerEditorDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Customer Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("customer_name_input"))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it; allowSharedPhone = false },
-                        label = { Text("Phone 1 (+255 / 07...)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("customer_phone_input")
-                    )
-                    OutlinedTextField(
-                        value = secondaryPhone,
-                        onValueChange = { secondaryPhone = it },
-                        label = { Text("Phone 2") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.take(40); allowSharedPhone = false },
+                    label = { Text(if (isSwahili) "Simu 1 (+255 / 07...)" else "Phone 1 (+255 / 07...)") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            tag = "customer_phone_book_button",
+                            onContactPicked = { picked ->
+                                phone = picked.phone.take(40)
+                                allowSharedPhone = false
+                                if (name.isBlank() && picked.displayName.isNotBlank()) {
+                                    name = picked.displayName.take(120)
+                                }
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("customer_phone_input")
+                )
+                OutlinedTextField(
+                    value = secondaryPhone,
+                    onValueChange = { secondaryPhone = it.take(40) },
+                    label = { Text(if (isSwahili) "Simu 2 / Namba ya Malipo (SIM)" else "Phone 2 / Payment SIM") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            tag = "customer_phone2_book_button",
+                            onContactPicked = { picked ->
+                                secondaryPhone = picked.phone.take(40)
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("customer_secondary_phone_input")
+                )
                 if (normPhone.isNotBlank() && displayPhone != phone.trim()) {
                     Text(
                         "Normalized TZ: $displayPhone",
@@ -1132,7 +1401,13 @@ private fun CustomerEditorDialog(
 }
 
 @Composable
-private fun SupplierEditorDialog(existing: Supplier?, currency: String, onDismiss: () -> Unit, onSave: (Supplier) -> Unit) {
+private fun SupplierEditorDialog(
+    existing: Supplier?,
+    currency: String,
+    isSwahili: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (Supplier) -> Unit
+) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var contact by remember { mutableStateOf(existing?.contactPerson ?: "") }
     var phone by remember { mutableStateOf(existing?.phone ?: "") }
@@ -1149,10 +1424,45 @@ private fun SupplierEditorDialog(existing: Supplier?, currency: String, onDismis
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Supplier Name*") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = contact, onValueChange = { contact = it }, label = { Text("Contact Person") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone 1") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = secondaryPhone, onValueChange = { secondaryPhone = it }, label = { Text("Phone 2") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it.take(40) },
+                    label = { Text(if (isSwahili) "Simu 1" else "Phone 1") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            tag = "supplier_phone_book_button",
+                            onContactPicked = { picked ->
+                                phone = picked.phone.take(40)
+                                if (name.isBlank() && picked.displayName.isNotBlank()) {
+                                    name = picked.displayName.take(120)
+                                } else if (contact.isBlank() && picked.displayName.isNotBlank()) {
+                                    contact = picked.displayName.take(120)
+                                }
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_phone_input")
+                )
+                OutlinedTextField(
+                    value = secondaryPhone,
+                    onValueChange = { secondaryPhone = it.take(40) },
+                    label = { Text(if (isSwahili) "Simu 2" else "Phone 2") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            tag = "supplier_phone2_book_button",
+                            onContactPicked = { picked ->
+                                secondaryPhone = picked.phone.take(40)
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("supplier_secondary_phone_input")
+                )
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = gstinOrTin, onValueChange = { gstinOrTin = it }, label = { Text("TIN / VAT Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())

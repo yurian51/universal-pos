@@ -41,18 +41,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,14 +66,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.MpesaBusinessEngine
 import space.altavox.domain.model.BankAccount
@@ -80,28 +85,36 @@ import space.altavox.domain.model.PosPermission
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
+import space.altavox.ui.components.ClearSearchIconButton
 import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.components.PosStatusBadge
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.screens.engines.QrMatrixCanvas
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.util.Calendar
 import java.util.TimeZone
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MpesaBusinessHubScreen(
     state: PosUiState,
     suiteState: BusinessSuiteUiState,
     viewModel: PosViewModel,
-    onNavigateRoute: (String) -> Unit
+    onNavigateRoute: (String) -> Unit,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val sw = state.language == "sw"
     val posColors = LocalPosColors.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val biz = state.activeBusiness
     val currency = biz?.currency ?: "TZS"
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun maskMoney(minor: Long): String = DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(minor, currency), effectiveHide)
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var qrAmountInput by remember { mutableStateOf("") }
@@ -188,6 +201,18 @@ fun MpesaBusinessHubScreen(
                 "Lipa Namba QR, SMS Reconciler, Business Vaults (Tax/Rent) & Float Contra"
             },
             actions = {
+                PrivacyBalanceToggleButton(
+                    hidden = effectiveHide,
+                    isSw = sw,
+                    onToggle = {
+                        val next = !effectiveHide
+                        localHideOverride = next
+                        onToggleHideAmounts?.invoke(next)
+                    },
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tag = "mpesa_privacy_toggle_button"
+                )
                 if (canEditSettings && biz != null) {
                     FilledTonalButton(
                         onClick = { showEditLipaDialog = true },
@@ -201,16 +226,22 @@ fun MpesaBusinessHubScreen(
             }
         )
 
-        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
+        SecondaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 0.dp) {
             Tab(
                 selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
+                onClick = {
+                    if (selectedTab != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 0
+                },
                 modifier = Modifier.testTag("mpesa_tab_collect"),
                 text = { Text(if (sw) "Pokea & QR" else "Collect & QR") }
             )
             Tab(
                 selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
+                onClick = {
+                    if (selectedTab != 1) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 1
+                },
                 modifier = Modifier.testTag("mpesa_tab_reconcile"),
                 text = {
                     val pendingLabel = if (hubSummary.pendingReconciliationCount > 0) " (${hubSummary.pendingReconciliationCount})" else ""
@@ -219,18 +250,29 @@ fun MpesaBusinessHubScreen(
             )
             Tab(
                 selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
+                onClick = {
+                    if (selectedTab != 2) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 2
+                },
                 modifier = Modifier.testTag("mpesa_tab_vaults"),
                 text = { Text(if (sw) "Kibubu (Vault)" else "PesaLock Vaults") }
             )
             Tab(
                 selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
+                onClick = {
+                    if (selectedTab != 3) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    selectedTab = 3
+                },
                 modifier = Modifier.testTag("mpesa_tab_float"),
                 text = { Text(if (sw) "Float & USSD" else "Float & USSD") }
             )
         }
 
+        PullToRefreshBox(
+            isRefreshing = state.isDashboardRefreshing,
+            onRefresh = { viewModel.refreshDashboardFromFirestore() },
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -378,6 +420,9 @@ fun MpesaBusinessHubScreen(
                                         value = qrAmountInput,
                                         onValueChange = { qrAmountInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
                                         label = { Text(if (sw) "Kiasi kwenye QR (hiari, $currency)" else "Optional QR request amount ($currency)") },
+                                        trailingIcon = {
+                                            ClearSearchIconButton(qrAmountInput, sw, { qrAmountInput = "" }, "mpesa_qr_amount_clear")
+                                        },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         modifier = Modifier.fillMaxWidth().testTag("mpesa_qr_amount_input")
@@ -424,13 +469,13 @@ fun MpesaBusinessHubScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             HubMetricTile(
                                 title = if (sw) "Leo (Imethibitishwa)" else "Today Confirmed",
-                                value = MoneyFormatter.format(hubSummary.todayConfirmedMinor, currency),
+                                value = maskMoney(hubSummary.todayConfirmedMinor),
                                 accent = posColors.success,
                                 modifier = Modifier.weight(1f)
                             )
                             HubMetricTile(
                                 title = if (sw) "Inasubiri Uhakiki" else "Pending Verify",
-                                value = MoneyFormatter.format(hubSummary.pendingReconciliationMinor, currency),
+                                value = maskMoney(hubSummary.pendingReconciliationMinor),
                                 accent = if (hubSummary.pendingReconciliationCount > 0) posColors.warning else posColors.mutedText,
                                 modifier = Modifier.weight(1f)
                             )
@@ -480,7 +525,7 @@ fun MpesaBusinessHubScreen(
                                         )
                                     }
                                     Text(
-                                        text = MoneyFormatter.format(row.confirmedTotalMinor, currency),
+                                        text = maskMoney(row.confirmedTotalMinor),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold,
@@ -519,6 +564,9 @@ fun MpesaBusinessHubScreen(
                                     value = smsInput,
                                     onValueChange = { smsInput = it.take(500) },
                                     label = { Text(if (sw) "Mfano: SJK48F91AB Confirmed. Tsh25,000.00..." else "e.g. SJK48F91AB Confirmed. Tsh25,000.00 received from...") },
+                                    trailingIcon = {
+                                        ClearSearchIconButton(smsInput, sw, { smsInput = "" }, "mpesa_sms_clear")
+                                    },
                                     minLines = 3,
                                     maxLines = 5,
                                     modifier = Modifier.fillMaxWidth().testTag("mpesa_sms_paste_input")
@@ -539,7 +587,7 @@ fun MpesaBusinessHubScreen(
                                             )
                                             if (parsedSms.amountMinor > 0L) {
                                                 Text(
-                                                    (if (sw) "Kiasi: " else "Amount: ") + MoneyFormatter.format(parsedSms.amountMinor, currency),
+                                                    (if (sw) "Kiasi: " else "Amount: ") + maskMoney(parsedSms.amountMinor),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     fontFamily = JetBrainsMonoFamily
                                                 )
@@ -590,7 +638,7 @@ fun MpesaBusinessHubScreen(
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${pay.method} • ${MoneyFormatter.format(pay.amountMinor, currency)}", style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
+                                        Text("${pay.method} • ${maskMoney(pay.amountMinor)}", style = MaterialTheme.typography.titleSmall, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
                                         PosStatusBadge(
                                             label = if (isExactRefMatch) "REF MATCH" else if (isAmountMatch) "AMOUNT MATCH" else pay.status,
                                             foreground = if (isExactRefMatch || isAmountMatch) posColors.success else posColors.warning,
@@ -640,9 +688,9 @@ fun MpesaBusinessHubScreen(
                                 )
                                 Text(
                                     if (sw) {
-                                        "Kodi iliyokusanywa: ${MoneyFormatter.format(hubSummary.taxCollectedMinor, currency)} • Imehifadhiwa kwenye kibubu: ${MoneyFormatter.format(hubSummary.taxVaultSavedMinor, currency)}"
+                                        "Kodi iliyokusanywa: ${maskMoney(hubSummary.taxCollectedMinor)} • Imehifadhiwa kwenye kibubu: ${maskMoney(hubSummary.taxVaultSavedMinor)}"
                                     } else {
-                                        "VAT collected on sales: ${MoneyFormatter.format(hubSummary.taxCollectedMinor, currency)} • Reserved in Tax Vaults: ${MoneyFormatter.format(hubSummary.taxVaultSavedMinor, currency)}"
+                                        "VAT collected on sales: ${maskMoney(hubSummary.taxCollectedMinor)} • Reserved in Tax Vaults: ${maskMoney(hubSummary.taxVaultSavedMinor)}"
                                     },
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -723,14 +771,14 @@ fun MpesaBusinessHubScreen(
                                     )
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(
-                                            MoneyFormatter.format(goal.savedAmountMinor, currency),
+                                            maskMoney(goal.savedAmountMinor),
                                             style = MaterialTheme.typography.titleMedium,
                                             fontFamily = JetBrainsMonoFamily,
                                             fontWeight = FontWeight.Bold,
                                             color = posColors.success
                                         )
                                         Text(
-                                            "/ ${MoneyFormatter.format(goal.targetAmountMinor, currency)}",
+                                            "/ ${maskMoney(goal.targetAmountMinor)}",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontFamily = JetBrainsMonoFamily,
                                             color = posColors.mutedText
@@ -777,7 +825,7 @@ fun MpesaBusinessHubScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            MoneyFormatter.format(hubSummary.totalFloatBalanceMinor, currency),
+                                            maskMoney(hubSummary.totalFloatBalanceMinor),
                                             style = MaterialTheme.typography.headlineSmall,
                                             fontFamily = JetBrainsMonoFamily,
                                             fontWeight = FontWeight.ExtraBold,
@@ -796,7 +844,7 @@ fun MpesaBusinessHubScreen(
                                     )
                                     Text(
                                         (if (sw) "Lengo la Float: " else "Float Target: ") +
-                                            MoneyFormatter.format(floatTarget, currency) +
+                                            maskMoney(floatTarget) +
                                             " (${(floatRatio * 100).toInt()}%)",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = posColors.mutedText
@@ -840,7 +888,7 @@ fun MpesaBusinessHubScreen(
                                     Text("${acc.bankName} • ${acc.accountNumber}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(
-                                    MoneyFormatter.format(acc.balanceMinor, currency),
+                                    maskMoney(acc.balanceMinor),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold
@@ -894,6 +942,7 @@ fun MpesaBusinessHubScreen(
                     }
                 }
             }
+        }
         }
     }
 

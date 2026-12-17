@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,8 +53,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Discount
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
@@ -66,7 +70,9 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -115,6 +121,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,6 +156,10 @@ import space.altavox.ui.hardware.ReceiptPrinterUtilityDialog
 import space.altavox.ui.hardware.SeamlessReceiptPrinterController
 import space.altavox.ui.hardware.rememberCameraPermissionForScanner
 import space.altavox.ui.hardware.rememberSeamlessReceiptPrinter
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import java.math.BigDecimal
@@ -209,6 +220,15 @@ fun PosTerminalScreen(
     )
 
     val searchFocus = remember { FocusRequester() }
+    val posScope = rememberCoroutineScope()
+    var localListViewOverride by remember(prefs.posCatalogListView) { mutableStateOf<Boolean?>(null) }
+    val catalogIsListView = localListViewOverride ?: prefs.posCatalogListView
+    val onToggleCatalogListView: (Boolean) -> Unit = { next ->
+        localListViewOverride = next
+        if (prefsStore != null) {
+            posScope.launch { prefsStore.setPosCatalogListView(next) }
+        }
+    }
     val posColors = LocalPosColors.current
     val currency = state.activeBusiness?.currency?.ifBlank { "TZS" } ?: "TZS"
     val branchId = state.activeBranch?.id
@@ -374,7 +394,9 @@ fun PosTerminalScreen(
                         viewModel.addProductToCart(it)
                     },
                     cartQtyByProductId = cartQtyByProductId,
-                    categoryCounts = categoryCounts
+                    categoryCounts = categoryCounts,
+                    isListView = catalogIsListView,
+                    onToggleListView = onToggleCatalogListView
                 )
                 CartPane(
                     modifier = Modifier.weight(0.45f).fillMaxHeight(),
@@ -479,7 +501,9 @@ fun PosTerminalScreen(
                                     viewModel.addProductToCart(it)
                                 },
                                 cartQtyByProductId = cartQtyByProductId,
-                                categoryCounts = categoryCounts
+                                categoryCounts = categoryCounts,
+                                isListView = catalogIsListView,
+                                onToggleListView = onToggleCatalogListView
                             )
                             AnimatedVisibility(
                                 visible = state.cartItems.isNotEmpty(),
@@ -492,7 +516,7 @@ fun PosTerminalScreen(
                                     shape = RoundedCornerShape(18.dp),
                                     border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.35f)),
                                     shadowElevation = 6.dp,
-                                    modifier = Modifier.fillMaxWidth().testTag("pos_compact_sticky_bar")
+                                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("pos_compact_sticky_bar")
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -564,6 +588,7 @@ fun PosTerminalScreen(
                             restaurantEnabled = restaurantEnabled,
                             allowNegativeStock = allowNegativeStock,
                             qtyDecimalPlaces = qtyDecimalPlaces,
+                            isCompact = true,
                             onOpenCustomer = { showCustomerDialog = true },
                             onOpenDiscount = { showBillDiscountDialog = true },
                             onOpenParked = { showParkedDialog = true },
@@ -574,6 +599,7 @@ fun PosTerminalScreen(
                             onOpenPrinterUtility = { showPrinterUtilityDialog = true },
                             onOpenTillDrawer = { showTillDrawerSheet = true },
                             onOpenHoldPrompt = { showHoldDialog = true },
+                            onBrowseCatalog = { compactTab = 0 },
                             onScanOrSearch = {
                                 compactTab = 0
                                 launchBarcodeScanner()
@@ -1045,12 +1071,15 @@ internal fun CatalogPane(
     onOpenScanCheckout: () -> Unit,
     onProductTap: (Product) -> Unit,
     cartQtyByProductId: Map<String, Long> = emptyMap(),
-    categoryCounts: Map<String, Int> = emptyMap()
+    categoryCounts: Map<String, Int> = emptyMap(),
+    isListView: Boolean? = null,
+    onToggleListView: ((Boolean) -> Unit)? = null
 ) {
     val posColors = LocalPosColors.current
     val haptic = LocalHapticFeedback.current
     var categoryMenuExpanded by remember { mutableStateOf(false) }
-    var isListView by remember { mutableStateOf(false) }
+    var internalListView by remember { mutableStateOf(false) }
+    val activeListView = isListView ?: internalListView
     var inStockOnly by remember { mutableStateOf(false) }
     val displayedProducts = remember(products, inStockOnly) {
         if (!inStockOnly) products else products.filter { it.isService || it.stockQty > 0L }
@@ -1080,17 +1109,22 @@ internal fun CatalogPane(
             IconButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    isListView = !isListView
+                    val next = !activeListView
+                    if (onToggleListView != null) {
+                        onToggleListView(next)
+                    } else {
+                        internalListView = next
+                    }
                 },
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("pos_catalog_view_toggle")
             ) {
                 Icon(
-                    imageVector = if (isListView) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
+                    imageVector = if (activeListView) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
                     contentDescription = when {
-                        isListView && isSw -> "Onyesha kama gridi"
-                        isListView -> "Switch to grid view"
+                        activeListView && isSw -> "Onyesha kama gridi"
+                        activeListView -> "Switch to grid view"
                         isSw -> "Onyesha kama orodha"
                         else -> "Switch to list view"
                     },
@@ -1401,7 +1435,7 @@ internal fun CatalogPane(
                     }
                 }
             }
-        } else if (isListView) {
+        } else if (activeListView) {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 8.dp),
@@ -1759,6 +1793,7 @@ private fun CartPane(
     restaurantEnabled: Boolean,
     allowNegativeStock: Boolean,
     qtyDecimalPlaces: Int,
+    isCompact: Boolean = false,
     onOpenCustomer: () -> Unit,
     onOpenDiscount: () -> Unit,
     onOpenParked: () -> Unit,
@@ -1769,6 +1804,7 @@ private fun CartPane(
     onOpenPrinterUtility: () -> Unit,
     onOpenTillDrawer: () -> Unit,
     onOpenHoldPrompt: () -> Unit,
+    onBrowseCatalog: () -> Unit = {},
     onScanOrSearch: () -> Unit,
     onEditQty: (CartItem) -> Unit,
     onEditPrice: (CartItem) -> Unit,
@@ -1780,145 +1816,419 @@ private fun CartPane(
     val posColors = LocalPosColors.current
     val activePrefix = state.invoicePrefixOverride.ifBlank { state.activeBusiness?.prefixFor("SALE") ?: "INV" }
     val activeRoundStep = state.selectedRoundOffStepMinor ?: state.activeBusiness?.roundOffStepMinor ?: 0L
-    val totalUnitsQty = state.cartItems.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.effectiveQty) }
+    val totalUnitsQty = remember(state.cartItems) {
+        state.cartItems.fold(BigDecimal.ZERO) { acc, item -> acc.add(item.effectiveQty) }
+    }
+    val cartIsSw = state.language == "sw"
+    val cartHaptic = LocalHapticFeedback.current
+    var showClearCartConfirm by remember { mutableStateOf(false) }
+
+    if (showClearCartConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearCartConfirm = false },
+            title = { Text(if (cartIsSw) "Futa kikapu chote?" else "Clear entire cart?") },
+            text = {
+                Text(
+                    if (cartIsSw) {
+                        "Bidhaa zote (${state.cartItems.size}) zitaondolewa kwenye kikapu hiki. Unaweza kuendelea?"
+                    } else {
+                        "All ${state.cartItems.size} item(s) will be removed from the current cart."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        cartHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.clearCart()
+                        viewModel.notify(if (cartIsSw) "Kikapu kimesafishwa." else "Cart cleared.")
+                        showClearCartConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = posColors.danger),
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_clear_cart_confirm_button")
+                ) {
+                    Text(if (cartIsSw) "Futa" else "Clear")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { showClearCartConfirm = false },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_clear_cart_cancel_button")
+                ) {
+                    Text(if (cartIsSw) "Ghairi" else "Cancel")
+                }
+            }
+        )
+    }
 
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(if (isCompact) 18.dp else 22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, posColors.border)
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(state.strings.cart, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = if (isCompact) 10.dp else 14.dp, vertical = if (isCompact) 8.dp else 14.dp)) {
+            if (isCompact) {
+                // Clean, thumb-friendly compact phone header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
-                            text = "${state.cartItems.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            text = state.strings.cart,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
+                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(
+                                text = "${state.cartItems.size} · ${MoneyFormatter.formatQuantity(totalUnitsQty, qtyDecimalPlaces)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
-                }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (restaurantEnabled) {
-                        item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onBrowseCatalog,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_cart_add_more_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = if (cartIsSw) "Ongeza bidhaa" else "Add item",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (state.cartItems.isNotEmpty()) {
                             IconButton(
-                                onClick = onOpenTables,
-                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tables_kds_button")
+                                onClick = {
+                                    cartHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showClearCartConfirm = true
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_clear_cart_button")
                             ) {
-                                Icon(Icons.Filled.Restaurant, contentDescription = "Dining Tables & KDS")
+                                Icon(
+                                    Icons.Filled.DeleteSweep,
+                                    contentDescription = if (cartIsSw) "Futa kikapu" else "Clear cart",
+                                    tint = posColors.danger
+                                )
                             }
                         }
                     }
+                }
+
+                // Single scrollable labeled action strip (saves vertical height; till/printer stay pinned above)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     item {
-                        IconButton(
-                            onClick = onOpenQuotations,
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_quotations_button")
-                        ) {
-                            Icon(Icons.Filled.Description, contentDescription = "Quotations")
-                        }
+                        FilterChip(
+                            selected = state.selectedCustomer != null,
+                            onClick = onOpenCustomer,
+                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = {
+                                Text(
+                                    text = state.selectedCustomer?.name?.take(14) ?: if (cartIsSw) "Mteja" else "Customer",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_customer_button")
+                        )
                     }
                     item {
-                        IconButton(onClick = onOpenCustomer, modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_customer_button")) {
-                            Icon(Icons.Filled.Person, contentDescription = "Select Customer (F2)")
-                        }
-                    }
-                    item {
-                        IconButton(
+                        FilterChip(
+                            selected = state.cartTotals.cartDiscountMinor > 0L,
                             enabled = state.cartItems.isNotEmpty(),
                             onClick = onOpenDiscount,
+                            leadingIcon = { Icon(Icons.Filled.Discount, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = {
+                                Text(
+                                    text = if (state.cartDiscountPercent > 0) "${state.cartDiscountPercent}%"
+                                    else if (cartIsSw) "Punguzo" else "Discount",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_discount_button")
-                        ) {
-                            Icon(Icons.Filled.Discount, contentDescription = "Bill Discount (F3)")
-                        }
+                        )
                     }
                     item {
-                        IconButton(onClick = onOpenParked, modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_parked_button")) {
-                            Icon(Icons.Filled.Restore, contentDescription = "Parked Bills (${state.parkedCarts.size})")
-                        }
+                        FilterChip(
+                            selected = state.taxEnabled,
+                            onClick = { viewModel.setTaxEnabled(!state.taxEnabled) },
+                            label = {
+                                val taxLabel = when {
+                                    !state.taxEnabled -> if (cartIsSw) "Bila Kodi" else "Tax Off"
+                                    state.activeBusiness?.taxInclusivePricing == true -> if (cartIsSw) "VAT Ndani" else "VAT Incl."
+                                    else -> "VAT"
+                                }
+                                Text(taxLabel, style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tax_toggle_chip")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = state.parkedCarts.isNotEmpty(),
+                            onClick = onOpenParked,
+                            leadingIcon = { Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = {
+                                val countSuffix = if (state.parkedCarts.isNotEmpty()) " (${state.parkedCarts.size})" else ""
+                                Text((if (cartIsSw) "Zilizoshikiliwa" else "Parked") + countSuffix, style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_parked_button")
+                        )
                     }
                     if (state.hasPermission(PosPermission.VIEW_SALES)) {
                         item {
-                            IconButton(onClick = onOpenHistory, modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_history_button")) {
-                                Icon(Icons.Filled.Receipt, contentDescription = "Sales History & Void")
-                            }
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenHistory,
+                                leadingIcon = { Icon(Icons.Filled.Receipt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text(if (cartIsSw) "Historia" else "History", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_history_button")
+                            )
                         }
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenQuotations,
+                            leadingIcon = { Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(if (cartIsSw) "Nukuu" else "Quotes", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_quotations_button")
+                        )
+                    }
+                    if (restaurantEnabled) {
+                        item {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenTables,
+                                leadingIcon = { Icon(Icons.Filled.Restaurant, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text(if (cartIsSw) "Meza" else "Tables", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tables_kds_button")
+                            )
+                        }
+                    }
+                    item {
+                        FilterChip(
+                            selected = state.selectedAdditionalChargeMinor > 0L || state.selectedDueDateIso.isNotBlank(),
+                            onClick = onOpenInvoiceOptions,
+                            leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = {
+                                val chg = if (state.selectedAdditionalChargeMinor > 0L) " · +${MoneyFormatter.format(state.selectedAdditionalChargeMinor, currency)}" else ""
+                                Text("#$activePrefix$chg", style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_invoice_meta_chip")
+                        )
                     }
                     item {
                         IconButton(
                             onClick = onOpenInvoiceOptions,
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_invoice_options_button")
                         ) {
-                            Icon(Icons.Filled.Tune, contentDescription = "Invoice tax, charges & round-off options")
+                            Icon(
+                                Icons.Filled.Tune,
+                                contentDescription = if (cartIsSw) "Chaguo za ankara" else "Invoice options"
+                            )
                         }
+                    }
+                }
+            } else {
+                // Wide tablet/desktop header preserving full dense controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(state.strings.cart, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(
+                                text = "${state.cartItems.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (restaurantEnabled) {
+                            item {
+                                IconButton(
+                                    onClick = onOpenTables,
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tables_kds_button")
+                                ) {
+                                    Icon(Icons.Filled.Restaurant, contentDescription = if (cartIsSw) "Meza & Jikoni" else "Dining Tables & KDS")
+                                }
+                            }
+                        }
+                        item {
+                            IconButton(
+                                onClick = onOpenQuotations,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_quotations_button")
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = if (cartIsSw) "Nukuu" else "Quotations")
+                            }
+                        }
+                        item {
+                            IconButton(onClick = onOpenCustomer, modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_customer_button")) {
+                                Icon(Icons.Filled.Person, contentDescription = if (cartIsSw) "Chagua Mteja (F2)" else "Select Customer (F2)")
+                            }
+                        }
+                        item {
+                            IconButton(
+                                enabled = state.cartItems.isNotEmpty(),
+                                onClick = onOpenDiscount,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_discount_button")
+                            ) {
+                                Icon(Icons.Filled.Discount, contentDescription = if (cartIsSw) "Punguzo la Bili (F3)" else "Bill Discount (F3)")
+                            }
+                        }
+                        item {
+                            IconButton(onClick = onOpenParked, modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_parked_button")) {
+                                Icon(Icons.Filled.Restore, contentDescription = if (cartIsSw) "Bili Zilizoshikiliwa (${state.parkedCarts.size})" else "Parked Bills (${state.parkedCarts.size})")
+                            }
+                        }
+                        if (state.hasPermission(PosPermission.VIEW_SALES)) {
+                            item {
+                                IconButton(onClick = onOpenHistory, modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_history_button")) {
+                                    Icon(Icons.Filled.Receipt, contentDescription = if (cartIsSw) "Historia ya Mauzo" else "Sales History & Void")
+                                }
+                            }
+                        }
+                        if (state.cartItems.isNotEmpty()) {
+                            item {
+                                IconButton(
+                                    onClick = {
+                                        cartHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showClearCartConfirm = true
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_clear_cart_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.DeleteSweep,
+                                        contentDescription = if (cartIsSw) "Futa kikapu" else "Clear cart",
+                                        tint = posColors.danger
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            IconButton(
+                                onClick = onOpenInvoiceOptions,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_invoice_options_button")
+                            ) {
+                                Icon(Icons.Filled.Tune, contentDescription = if (cartIsSw) "Chaguo za kodi na ankara" else "Invoice tax, charges & round-off options")
+                            }
+                        }
+                    }
+                }
+
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = state.taxEnabled,
+                            onClick = { viewModel.setTaxEnabled(!state.taxEnabled) },
+                            label = {
+                                val taxLabel = when {
+                                    !state.taxEnabled -> if (cartIsSw) "Bila Kodi" else "Tax Off"
+                                    state.activeBusiness?.taxInclusivePricing == true -> if (cartIsSw) "VAT Imejumuishwa" else "VAT Included"
+                                    else -> if (cartIsSw) "VAT Imeongezwa" else "VAT Added"
+                                }
+                                Text(taxLabel, style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tax_toggle_chip")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = onOpenInvoiceOptions,
+                            label = {
+                                val chg = if (state.selectedAdditionalChargeMinor > 0L) " · +${MoneyFormatter.format(state.selectedAdditionalChargeMinor, currency)}" else ""
+                                val due = if (state.selectedDueDateIso.isNotBlank()) " · ${if (cartIsSw) "Mwisho" else "Due"} ${state.selectedDueDateIso}" else ""
+                                Text("#$activePrefix$chg$due", style = MaterialTheme.typography.labelSmall)
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_invoice_meta_chip")
+                        )
+                    }
+                    item {
+                        LiveTillDrawerPill(
+                            openSession = state.openCashSession,
+                            currency = currency,
+                            isSw = cartIsSw,
+                            onClick = onOpenTillDrawer
+                        )
+                    }
+                    item {
+                        ReceiptPrinterStatusPill(
+                            controller = printerController,
+                            onClick = onOpenPrinterUtility
+                        )
                     }
                 }
             }
 
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = state.taxEnabled,
-                        onClick = { viewModel.setTaxEnabled(!state.taxEnabled) },
-                        label = {
-                            val taxLabel = when {
-                                !state.taxEnabled -> "Tax Off"
-                                state.activeBusiness?.taxInclusivePricing == true -> "VAT Included"
-                                else -> "VAT Added"
-                            }
-                            Text(taxLabel, style = MaterialTheme.typography.labelSmall)
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_tax_toggle_chip")
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = onOpenInvoiceOptions,
-                        label = {
-                            val chg = if (state.selectedAdditionalChargeMinor > 0L) " · +${MoneyFormatter.format(state.selectedAdditionalChargeMinor, currency)}" else ""
-                            val due = if (state.selectedDueDateIso.isNotBlank()) " · Due ${state.selectedDueDateIso}" else ""
-                            Text("#$activePrefix$chg$due", style = MaterialTheme.typography.labelSmall)
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_invoice_meta_chip")
-                    )
-                }
-                item {
-                    LiveTillDrawerPill(
-                        openSession = state.openCashSession,
-                        currency = currency,
-                        isSw = state.language == "sw",
-                        onClick = onOpenTillDrawer
-                    )
-                }
-                item {
-                    ReceiptPrinterStatusPill(
-                        controller = printerController,
-                        onClick = onOpenPrinterUtility
-                    )
-                }
-            }
-
             if (state.selectedCustomer != null) {
+                val cust = state.selectedCustomer
                 Surface(
+                    onClick = onOpenCustomer,
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).testTag("pos_cart_customer_banner")
                 ) {
-                    Text(
-                        text = "${state.selectedCustomer.name} (${state.selectedCustomer.priceTier})",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Person,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "${cust.name} · ${cust.priceTier}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.selectCustomer(null) },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_cart_clear_customer_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = if (cartIsSw) "Ondoa mteja" else "Remove customer",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1946,19 +2256,36 @@ private fun CartPane(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "Scan a barcode or search catalog to begin a sale.",
+                        text = if (cartIsSw) {
+                            "Kikapu hakina bidhaa. Skani barkodi au chagua kutoka katalogi."
+                        } else {
+                            "Scan a barcode or pick items from the catalog to begin a sale."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = posColors.mutedText,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.testTag("pos_empty_cart_instruction")
                     )
                     Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = onScanOrSearch,
-                        modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_empty_scan_search_button")
-                    ) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Scan or search item")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onScanOrSearch,
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_empty_scan_search_button")
+                        ) {
+                            Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (cartIsSw) "Skani barkodi" else "Scan or search item")
+                        }
+                        if (isCompact) {
+                            OutlinedButton(
+                                onClick = onBrowseCatalog,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_empty_browse_catalog_button")
+                            ) {
+                                Icon(Icons.Filled.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (cartIsSw) "Katalogi" else "Catalog")
+                            }
+                        }
                     }
                 }
             } else {
@@ -1973,6 +2300,7 @@ private fun CartPane(
                             currency = currency,
                             qtyDecimalPlaces = qtyDecimalPlaces,
                             allowNegativeStock = allowNegativeStock,
+                            isSw = cartIsSw,
                             onInc = { viewModel.updateCartQuantity(item.lineId, 1) },
                             onDec = { viewModel.updateCartQuantity(item.lineId, -1) },
                             onToggleUnit = { viewModel.toggleCartItemUnit(item.lineId) },
@@ -1986,190 +2314,331 @@ private fun CartPane(
                 }
             }
 
-            // Sticky Running Count, Live Margin Telemetry, Subtotal, Discount, Tax, Charges, Explicit Round-off, and Grand Total
-            HorizontalDivider(color = posColors.border)
-            Spacer(Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (state.cartItems.isNotEmpty() &&
-                    (state.hasPermission(PosPermission.ACCESS_FINANCIALS) || state.hasPermission(PosPermission.APPLY_DISCOUNTS))
-                ) {
-                    val estCostMinor = state.cartItems.sumOf { line ->
-                        if (line.isService) 0L else (line.effectiveStockUnitsForDeduction * line.unitCostMinor)
-                    }
-                    val netExclTaxMinor = (state.cartTotals.totalMinor - state.cartTotals.taxMinor).coerceAtLeast(0L)
-                    val estProfitMinor = netExclTaxMinor - estCostMinor
-                    val marginPct = if (netExclTaxMinor > 0L) {
-                        ((estProfitMinor.toDouble() / netExclTaxMinor.toDouble()) * 100.0).toInt()
-                    } else 0
-                    val isNegative = estProfitMinor < 0L
-                    val isLowMargin = marginPct in 0..14 && estCostMinor > 0L
-                    val marginFg = when {
-                        isNegative -> posColors.danger
-                        isLowMargin -> posColors.warning
-                        else -> posColors.success
-                    }
-                    val marginBg = when {
-                        isNegative -> posColors.dangerContainer
-                        isLowMargin -> posColors.warningContainer
-                        else -> posColors.successContainer.copy(alpha = 0.72f)
-                    }
-                    Surface(
-                        color = marginBg,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("pos_cart_margin_guard_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = when {
-                                    isNegative -> if (state.language == "sw") "Tahadhari: Hasara!" else "Loss Alert!"
-                                    isLowMargin -> if (state.language == "sw") "Faida Ndogo ($marginPct%)" else "Thin Margin ($marginPct%)"
-                                    else -> if (state.language == "sw") "Faida ya Kikapu ($marginPct%)" else "Cart Margin ($marginPct%)"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = marginFg
-                            )
-                            Text(
-                                text = (if (estProfitMinor >= 0L) "+" else "-") +
-                                    MoneyFormatter.format(kotlin.math.abs(estProfitMinor), currency),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = marginFg
-                            )
-                        }
-                    }
+            val showMarginGuard = state.cartItems.isNotEmpty() &&
+                (state.hasPermission(PosPermission.ACCESS_FINANCIALS) || state.hasPermission(PosPermission.APPLY_DISCOUNTS))
+            val estCostMinor = remember(state.cartItems, showMarginGuard) {
+                if (!showMarginGuard) 0L else state.cartItems.sumOf { line ->
+                    if (line.isService) 0L else (line.effectiveStockUnitsForDeduction * line.unitCostMinor)
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("pos_sticky_subtotal_bar")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "${state.cartItems.size} items (${MoneyFormatter.formatQuantity(totalUnitsQty, qtyDecimalPlaces)} units)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${state.strings.subtotal}: ${MoneyFormatter.format(state.cartTotals.subtotalMinor, currency)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+            }
+            CartSummaryFooter(
+                isCompact = isCompact,
+                isSw = cartIsSw,
+                currency = currency,
+                itemCount = state.cartItems.size,
+                totalUnitsFormatted = MoneyFormatter.formatQuantity(totalUnitsQty, qtyDecimalPlaces),
+                subtotalLabel = state.strings.subtotal,
+                totalLabel = state.strings.total,
+                holdLabel = state.strings.holdSale,
+                subtotalMinor = state.cartTotals.subtotalMinor,
+                lineDiscountsMinor = state.cartTotals.lineDiscountsMinor,
+                cartDiscountMinor = state.cartTotals.cartDiscountMinor,
+                cartDiscountPercent = state.cartDiscountPercent,
+                discountAppliedBy = state.discountAppliedBy,
+                taxEnabled = state.taxEnabled,
+                taxInclusivePricing = state.activeBusiness?.taxInclusivePricing == true,
+                taxMinor = state.cartTotals.taxMinor,
+                additionalChargeLabel = state.cartTotals.additionalChargeLabel,
+                additionalChargeMinor = state.cartTotals.additionalChargeMinor,
+                roundOffMinor = state.cartTotals.roundOffMinor,
+                activeRoundStep = activeRoundStep,
+                totalMinor = state.cartTotals.totalMinor,
+                showMarginGuard = showMarginGuard,
+                estimatedCostMinor = estCostMinor,
+                canCreateSales = state.hasPermission(PosPermission.CREATE_SALES),
+                hasItems = state.cartItems.isNotEmpty(),
+                onHold = onOpenHoldPrompt,
+                onCheckout = onCheckout
+            )
+        }
+    }
+}
 
-                if (state.cartTotals.lineDiscountsMinor > 0L) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Item Discounts", style = MaterialTheme.typography.bodySmall, color = posColors.warning)
-                        Text("-${MoneyFormatter.format(state.cartTotals.lineDiscountsMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily, color = posColors.warning)
+@Composable
+internal fun CartSummaryFooter(
+    isCompact: Boolean,
+    isSw: Boolean,
+    currency: String,
+    itemCount: Int,
+    totalUnitsFormatted: String,
+    subtotalLabel: String,
+    totalLabel: String,
+    holdLabel: String,
+    subtotalMinor: Long,
+    lineDiscountsMinor: Long,
+    cartDiscountMinor: Long,
+    cartDiscountPercent: Int,
+    discountAppliedBy: String,
+    taxEnabled: Boolean,
+    taxInclusivePricing: Boolean,
+    taxMinor: Long,
+    additionalChargeLabel: String,
+    additionalChargeMinor: Long,
+    roundOffMinor: Long,
+    activeRoundStep: Long,
+    totalMinor: Long,
+    showMarginGuard: Boolean,
+    estimatedCostMinor: Long,
+    canCreateSales: Boolean,
+    hasItems: Boolean,
+    onHold: () -> Unit,
+    onCheckout: () -> Unit
+) {
+    val posColors = LocalPosColors.current
+    val haptic = LocalHapticFeedback.current
+    var breakdownExpanded by remember(isCompact) { mutableStateOf(!isCompact) }
+    val hasBreakdownExtras = lineDiscountsMinor > 0L || cartDiscountMinor > 0L ||
+        taxMinor > 0L || additionalChargeMinor > 0L || roundOffMinor != 0L || activeRoundStep > 1L
+
+    Column(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+        verticalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 6.dp)
+    ) {
+        HorizontalDivider(color = posColors.border)
+
+        if (showMarginGuard && (!isCompact || breakdownExpanded || (totalMinor - taxMinor) - estimatedCostMinor < 0L)) {
+            val netExclTaxMinor = (totalMinor - taxMinor).coerceAtLeast(0L)
+            val estProfitMinor = netExclTaxMinor - estimatedCostMinor
+            val marginPct = if (netExclTaxMinor > 0L) {
+                ((estProfitMinor.toDouble() / netExclTaxMinor.toDouble()) * 100.0).toInt()
+            } else 0
+            val isNegative = estProfitMinor < 0L
+            val isLowMargin = marginPct in 0..14 && estimatedCostMinor > 0L
+            val marginFg = when {
+                isNegative -> posColors.danger
+                isLowMargin -> posColors.warning
+                else -> posColors.success
+            }
+            val marginBg = when {
+                isNegative -> posColors.dangerContainer
+                isLowMargin -> posColors.warningContainer
+                else -> posColors.successContainer.copy(alpha = 0.72f)
+            }
+            Surface(
+                color = marginBg,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth().testTag("pos_cart_margin_guard_pill")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when {
+                            isNegative -> if (isSw) "Tahadhari: Hasara!" else "Loss Alert!"
+                            isLowMargin -> if (isSw) "Faida Ndogo ($marginPct%)" else "Thin Margin ($marginPct%)"
+                            else -> if (isSw) "Faida ya Kikapu ($marginPct%)" else "Cart Margin ($marginPct%)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = marginFg
+                    )
+                    Text(
+                        text = (if (estProfitMinor >= 0L) "+" else "-") +
+                            MoneyFormatter.format(kotlin.math.abs(estProfitMinor), currency),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = marginFg
+                    )
+                }
+            }
+        }
+
+        // Subtotal bar (tappable on compact phones to expand/collapse tax, discounts & margin details)
+        Surface(
+            onClick = { if (isCompact) breakdownExpanded = !breakdownExpanded },
+            enabled = isCompact,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (isCompact) Modifier.minimumInteractiveComponentSize() else Modifier)
+                .testTag("pos_sticky_subtotal_bar")
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (isSw) {
+                            "$itemCount bidhaa ($totalUnitsFormatted)"
+                        } else {
+                            "$itemCount items ($totalUnitsFormatted units)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isCompact && (hasBreakdownExtras || showMarginGuard)) {
+                        Icon(
+                            imageVector = if (breakdownExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (breakdownExpanded) {
+                                if (isSw) "Ficha maelezo" else "Hide breakdown"
+                            } else {
+                                if (isSw) "Onyesha maelezo" else "Show breakdown"
+                            },
+                            modifier = Modifier.size(18.dp).testTag("pos_cart_breakdown_toggle"),
+                            tint = posColors.mutedText
+                        )
                     }
                 }
-                if (state.cartTotals.cartDiscountMinor > 0L) {
+                Text(
+                    text = "$subtotalLabel: ${MoneyFormatter.format(subtotalMinor, currency)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = breakdownExpanded,
+            enter = expandVertically(tween(150)) + fadeIn(tween(120)),
+            exit = shrinkVertically(tween(120)) + fadeOut(tween(100))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (lineDiscountsMinor > 0L) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (isSw) "Punguzo la Bidhaa" else "Item Discounts", style = MaterialTheme.typography.bodySmall, color = posColors.warning)
+                        Text("-${MoneyFormatter.format(lineDiscountsMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily, color = posColors.warning)
+                    }
+                }
+                if (cartDiscountMinor > 0L) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         val billLabel = buildString {
-                            append("Bill Discount")
-                            if (state.cartDiscountPercent > 0) append(" (${state.cartDiscountPercent}%)")
-                            if (state.discountAppliedBy.isNotBlank()) append(" · ${state.discountAppliedBy}")
+                            append(if (isSw) "Punguzo la Bili" else "Bill Discount")
+                            if (cartDiscountPercent > 0) append(" ($cartDiscountPercent%)")
+                            if (discountAppliedBy.isNotBlank()) append(" · $discountAppliedBy")
                         }
                         Text(billLabel, style = MaterialTheme.typography.bodySmall, color = posColors.warning)
-                        Text("-${MoneyFormatter.format(state.cartTotals.cartDiscountMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily, color = posColors.warning)
+                        Text("-${MoneyFormatter.format(cartDiscountMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily, color = posColors.warning)
                     }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val taxLabel = if (!state.taxEnabled) "Tax (Off)" else if (state.activeBusiness?.taxInclusivePricing == true) "Tax (Included)" else "Tax / VAT"
-                    Text(taxLabel, style = MaterialTheme.typography.bodySmall)
-                    Text(MoneyFormatter.format(state.cartTotals.taxMinor, currency), style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily)
-                }
-                if (state.cartTotals.additionalChargeMinor > 0L) {
+                if (!isCompact || taxEnabled || taxMinor > 0L) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(state.cartTotals.additionalChargeLabel.ifBlank { "Charges" }, style = MaterialTheme.typography.bodySmall)
-                        Text("+${MoneyFormatter.format(state.cartTotals.additionalChargeMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily)
+                        val taxLabel = when {
+                            !taxEnabled -> if (isSw) "Kodi (Bila)" else "Tax (Off)"
+                            taxInclusivePricing -> if (isSw) "Kodi (Imejumuishwa)" else "Tax (Included)"
+                            else -> if (isSw) "Kodi / VAT" else "Tax / VAT"
+                        }
+                        Text(taxLabel, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        Text(MoneyFormatter.format(taxMinor, currency), style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily)
                     }
                 }
-                if (state.cartTotals.roundOffMinor != 0L || activeRoundStep > 1L) {
+                if (additionalChargeMinor > 0L) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(additionalChargeLabel.ifBlank { if (isSw) "Tozo za Ziada" else "Charges" }, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        Text("+${MoneyFormatter.format(additionalChargeMinor, currency)}", style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily)
+                    }
+                }
+                if (roundOffMinor != 0L || activeRoundStep > 1L) {
                     Row(
                         modifier = Modifier.fillMaxWidth().testTag("pos_round_off_row"),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Round off", style = MaterialTheme.typography.bodySmall)
-                        val r = state.cartTotals.roundOffMinor
+                        Text(if (isSw) "Kukadiria" else "Round off", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
                         val formattedRound = when {
-                            r > 0L -> "+${MoneyFormatter.format(r, currency)}"
-                            r < 0L -> "-${MoneyFormatter.format(-r, currency)}"
+                            roundOffMinor > 0L -> "+${MoneyFormatter.format(roundOffMinor, currency)}"
+                            roundOffMinor < 0L -> "-${MoneyFormatter.format(-roundOffMinor, currency)}"
                             else -> MoneyFormatter.format(0L, currency)
                         }
                         Text(formattedRound, style = MaterialTheme.typography.labelMedium, fontFamily = JetBrainsMonoFamily)
                     }
                 }
-
-                Surface(
-                    color = Color.Transparent,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primaryContainer,
-                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
-                                    )
-                                )
-                            )
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = state.strings.total,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = MoneyFormatter.format(state.cartTotals.totalMinor, currency),
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.testTag("pos_grand_total")
-                        )
-                    }
-                }
             }
+        }
 
-            Spacer(Modifier.height(8.dp))
-            val canCreateSales = state.hasPermission(PosPermission.CREATE_SALES)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    enabled = canCreateSales && state.cartItems.isNotEmpty(),
-                    onClick = onOpenHoldPrompt,
-                    modifier = Modifier.weight(0.38f).minimumInteractiveComponentSize().testTag("pos_hold_button")
-                ) {
-                    Icon(Icons.Filled.Pause, contentDescription = "Hold bill", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(state.strings.holdSale, maxLines = 1)
-                }
-                Button(
-                    enabled = canCreateSales && state.cartItems.isNotEmpty(),
-                    onClick = onCheckout,
-                    modifier = Modifier.weight(0.62f).minimumInteractiveComponentSize().testTag("pos_checkout_button")
-                ) {
-                    Text("Pay", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = if (isCompact) 9.dp else 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = totalLabel,
+                    style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Text(
+                    text = MoneyFormatter.format(totalMinor, currency),
+                    style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("pos_grand_total")
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                enabled = canCreateSales && hasItems,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onHold()
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(if (isCompact) 0.34f else 0.38f)
+                    .heightIn(min = 50.dp)
+                    .testTag("pos_hold_button")
+            ) {
+                Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(holdLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+                enabled = canCreateSales && hasItems,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCheckout()
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = if (isCompact) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
+                modifier = Modifier
+                    .weight(if (isCompact) 0.66f else 0.62f)
+                    .heightIn(min = 50.dp)
+                    .testTag("pos_checkout_button")
+            ) {
+                Text(
+                    text = if (isSw) "Lipa" else "Pay",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
             }
         }
     }
@@ -2177,11 +2646,12 @@ private fun CartPane(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CartLineCard(
+internal fun CartLineCard(
     item: CartItem,
     currency: String,
     qtyDecimalPlaces: Int,
     allowNegativeStock: Boolean,
+    isSw: Boolean = false,
     onInc: () -> Unit,
     onDec: () -> Unit,
     onToggleUnit: () -> Unit,
@@ -2192,14 +2662,25 @@ private fun CartLineCard(
     onRemove: () -> Unit
 ) {
     val posColors = LocalPosColors.current
+    val haptic = LocalHapticFeedback.current
     var showMenu by remember { mutableStateOf(false) }
     val activeUnitLabel = if (item.isSecondaryUnit && item.secondaryUnitName.isNotBlank()) item.secondaryUnitName else item.unit
     val qtyFormatted = MoneyFormatter.formatQuantity(item.effectiveQty, qtyDecimalPlaces)
+    val isSingleWholeUnit = item.fractionalQty == null && item.qty <= 1L
+    val exceedsStock = !item.isService && allowNegativeStock && item.effectiveStockUnitsForDeduction > item.availableStock
+    val depletesStock = !item.isService && !exceedsStock && item.availableStock > 0L && item.effectiveStockUnitsForDeduction >= item.availableStock
+
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when (value) {
-                SwipeToDismissBoxValue.EndToStart -> onRemove()
-                SwipeToDismissBoxValue.StartToEnd -> showMenu = true
+                SwipeToDismissBoxValue.EndToStart -> {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onRemove()
+                }
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    showMenu = true
+                }
                 SwipeToDismissBoxValue.Settled -> Unit
             }
             false
@@ -2208,12 +2689,62 @@ private fun CartLineCard(
 
     SwipeToDismissBox(
         state = dismissState,
-        backgroundContent = { Box(Modifier.fillMaxSize()) }
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            val bgColor = when (direction) {
+                SwipeToDismissBoxValue.EndToStart -> posColors.dangerContainer
+                SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primaryContainer
+                else -> Color.Transparent
+            }
+            val align = when (direction) {
+                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                else -> Alignment.CenterStart
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 18.dp),
+                contentAlignment = align
+            ) {
+                when (direction) {
+                    SwipeToDismissBoxValue.EndToStart -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            if (isSw) "Ondoa" else "Remove",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = posColors.danger
+                        )
+                        Icon(Icons.Filled.Delete, contentDescription = null, tint = posColors.danger)
+                    }
+                    SwipeToDismissBoxValue.StartToEnd -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            if (isSw) "Chaguo" else "Options",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, posColors.border),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (exceedsStock) posColors.warning.copy(alpha = 0.65f) else posColors.border
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
@@ -2222,159 +2753,282 @@ private fun CartLineCard(
                 )
                 .testTag("cart_line_${item.productId}")
         ) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(
+                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Top row: Name + unit price on left, bold line total + overflow menu on right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val codeMeta = buildString {
-                            if (item.sku.isNotBlank()) append("SKU: ${item.sku}")
-                            if (item.barcode.isNotBlank()) {
-                                if (isNotEmpty()) append(" • ")
-                                append(item.barcode)
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${MoneyFormatter.format(item.unitPriceMinor, currency)} / $activeUnitLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = posColors.mutedText
+                            )
+                            if (item.isPriceOverridden && item.originalUnitPriceMinor != item.unitPriceMinor) {
+                                Text(
+                                    text = MoneyFormatter.format(item.originalUnitPriceMinor, currency),
+                                    style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                                    color = posColors.mutedText
+                                )
+                            }
+                            if (item.taxEnabled && item.lineTaxMinor > 0L) {
+                                Text(
+                                    text = "${if (isSw) "Kodi" else "Tax"} ${MoneyFormatter.format(item.lineTaxMinor, currency)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.accentBlue
+                                )
                             }
                         }
-                        if (codeMeta.isNotBlank()) {
-                            Text(codeMeta, fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = MoneyFormatter.format(item.netLineMinor, currency),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("cart_line_total_${item.productId}")
+                        )
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .semantics {
+                                        contentDescription = if (isSw) "Chaguo za ${item.name}" else "Line actions for ${item.name}"
+                                    }
+                                    .testTag("cart_line_menu_${item.productId}")
+                            ) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isSw) "Hariri Idadi" else "Edit Quantity") },
+                                    onClick = { showMenu = false; onEditQty() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isSw) "Hariri Bei" else "Edit Unit Price") },
+                                    onClick = { showMenu = false; onEditPrice() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isSw) "Punguzo la Bidhaa" else "Line Discount") },
+                                    onClick = { showMenu = false; onEditDiscount() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isSw) "Nakili Mstari" else "Duplicate Line") },
+                                    onClick = { showMenu = false; onDuplicate() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isSw) "Ondoa Bidhaa" else "Remove Line", color = posColors.danger) },
+                                    onClick = { showMenu = false; onRemove() }
+                                )
+                            }
                         }
                     }
-                    Box {
-                        IconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .semantics { contentDescription = "Line actions for ${item.name}" }
-                                .testTag("cart_line_menu_${item.productId}")
+                }
+
+                // Conditional metadata pills (discount, stock warning, unit conversion)
+                if (item.effectiveLineDiscountMinor > 0L) {
+                    Surface(
+                        color = posColors.successContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.testTag("cart_line_discount_${item.productId}")
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(if (isSw) "Punguzo " else "Disc ")
+                                if (item.lineDiscountPercent > 0) append("${item.lineDiscountPercent}% ")
+                                append("· -${MoneyFormatter.format(item.effectiveLineDiscountMinor, currency)}")
+                                if (item.discountAppliedBy.isNotBlank()) append(" (${item.discountAppliedBy})")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.success,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                if (exceedsStock || depletesStock) {
+                    Surface(
+                        color = posColors.warningContainer.copy(alpha = 0.75f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Item actions")
-                        }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            DropdownMenuItem(text = { Text("Edit Quantity") }, onClick = { showMenu = false; onEditQty() })
-                            DropdownMenuItem(text = { Text("Edit Unit Price") }, onClick = { showMenu = false; onEditPrice() })
-                            DropdownMenuItem(text = { Text("Line Discount") }, onClick = { showMenu = false; onEditDiscount() })
-                            DropdownMenuItem(text = { Text("Duplicate Line") }, onClick = { showMenu = false; onDuplicate() })
-                            DropdownMenuItem(
-                                text = { Text("Remove Line", color = posColors.danger) },
-                                onClick = { showMenu = false; onRemove() }
+                            Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(13.dp), tint = posColors.warning)
+                            Text(
+                                text = when {
+                                    exceedsStock && isSw -> "Inazidi stoo (${item.availableStock} ${item.unit} zipo)"
+                                    exceedsStock -> "Exceeds stock (${item.availableStock} ${item.unit} available)"
+                                    isSw -> "Itamaliza stoo yote (${item.availableStock} ${item.unit})"
+                                    else -> "Uses all remaining stock (${item.availableStock} ${item.unit})"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.warning,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
-                }
-
-                // Price + Discount + Line Tax info row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${MoneyFormatter.format(item.unitPriceMinor, currency)} / $activeUnitLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.mutedText
-                    )
-                    if (item.isPriceOverridden && item.originalUnitPriceMinor != item.unitPriceMinor) {
-                        Text(
-                            text = MoneyFormatter.format(item.originalUnitPriceMinor, currency),
-                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
-                            color = posColors.mutedText
-                        )
-                    }
-                    if (item.taxEnabled && item.lineTaxMinor > 0L) {
-                        Text(
-                            text = "Tax ${MoneyFormatter.format(item.lineTaxMinor, currency)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = posColors.accentBlue
-                        )
-                    }
-                }
-
-                if (item.effectiveLineDiscountMinor > 0L) {
-                    Text(
-                        text = buildString {
-                            append("Line Disc ")
-                            if (item.lineDiscountPercent > 0) append("${item.lineDiscountPercent}% ")
-                            append("· Saved ${MoneyFormatter.format(item.effectiveLineDiscountMinor, currency)}")
-                            if (item.discountAppliedBy.isNotBlank()) append(" (${item.discountAppliedBy})")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.success,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("cart_line_discount_${item.productId}")
-                    )
-                }
-
-                if (!item.isService && allowNegativeStock && item.effectiveStockUnitsForDeduction > item.availableStock) {
-                    Text(
-                        text = "Exceeds stock (${item.availableStock} ${item.unit} available)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = posColors.warning
-                    )
                 }
 
                 if (item.secondaryUnitName.isNotBlank() && item.unitConversionFactor > 1L) {
-                    TextButton(
-                        onClick = onToggleUnit,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleUnit()
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("cart_line_unit_toggle_${item.productId}")
                     ) {
-                        Text("Unit: $activeUnitLabel ⇄ (${item.unitConversionFactor} ${item.secondaryUnitName}/${item.unit})", style = MaterialTheme.typography.labelSmall)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Text(
+                                text = "${if (isSw) "Kipimo" else "Unit"}: $activeUnitLabel (${item.unitConversionFactor} ${item.secondaryUnitName}/${item.unit})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
 
-                // 48dp Qty Controls + Line Total
+                // Bottom thumb-friendly controls row: unified 48dp stepper pill + quick discount/remove
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(end = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(
-                            onClick = onDec,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .semantics { contentDescription = "Decrease quantity for ${item.name}" }
-                                .testTag("cart_qty_dec_${item.productId}")
-                        ) {
-                            Icon(Icons.Filled.Remove, contentDescription = "Decrease quantity", modifier = Modifier.size(18.dp))
-                        }
-                        Surface(
-                            onClick = onEditQty,
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .semantics { contentDescription = "Type quantity for ${item.name}" }
-                                .testTag("cart_qty_val_${item.productId}")
-                        ) {
-                            Text(
-                                text = qtyFormatted,
-                                fontFamily = JetBrainsMonoFamily,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onInc,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .semantics { contentDescription = "Increase quantity for ${item.name}" }
-                                .testTag("cart_qty_inc_${item.productId}")
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Increase quantity", modifier = Modifier.size(18.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, posColors.border.copy(alpha = 0.7f))
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onDec()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .semantics {
+                                        contentDescription = if (isSw) "Punguza idadi ya ${item.name}" else "Decrease quantity for ${item.name}"
+                                    }
+                                    .testTag("cart_qty_dec_${item.productId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSingleWholeUnit) Icons.Filled.Delete else Icons.Filled.Remove,
+                                    contentDescription = null,
+                                    tint = if (isSingleWholeUnit) posColors.danger else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = onEditQty,
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .semantics {
+                                        contentDescription = if (isSw) "Andika idadi ya ${item.name}" else "Type quantity for ${item.name}"
+                                    }
+                                    .testTag("cart_qty_val_${item.productId}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = qtyFormatted,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onInc()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .semantics {
+                                        contentDescription = if (isSw) "Ongeza idadi ya ${item.name}" else "Increase quantity for ${item.name}"
+                                    }
+                                    .testTag("cart_qty_inc_${item.productId}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
-                    Text(
-                        text = MoneyFormatter.format(item.netLineMinor, currency),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.testTag("cart_line_total_${item.productId}")
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onEditDiscount,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cart_line_quick_discount_${item.productId}")
+                        ) {
+                            Icon(
+                                Icons.Filled.Discount,
+                                contentDescription = if (isSw) "Weka punguzo" else "Line discount",
+                                tint = if (item.effectiveLineDiscountMinor > 0L) posColors.success else posColors.mutedText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRemove()
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("cart_line_remove_${item.productId}")
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = if (isSw) "Ondoa ${item.name}" else "Remove ${item.name}",
+                                tint = posColors.danger,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1,5 +1,8 @@
 package space.altavox.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,7 +21,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
@@ -30,14 +35,18 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -46,39 +55,58 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import space.altavox.domain.finance.DashboardDisplayHelper
+import space.altavox.domain.finance.DocumentAndOrderFilterHelper
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.finance.PhoneDialHelper
+import space.altavox.domain.finance.StoreOrderStatusFilter
 import space.altavox.domain.model.AppBrand
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.StoreOrder
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.BusinessSuiteUiState
+import space.altavox.ui.components.ClearSearchIconButton
+import space.altavox.ui.components.ContactPhonePickerIconButton
 import space.altavox.ui.components.PosPageHeader
 import space.altavox.ui.components.PosStatusBadge
+import space.altavox.ui.components.PrivacyBalanceToggleButton
 import space.altavox.ui.export.ReceiptAndExportHelper
 import space.altavox.ui.screens.engines.QrMatrixCanvas
 import space.altavox.ui.theme.LocalPosColors
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnlineStoreScreen(
     state: PosUiState,
     suiteState: BusinessSuiteUiState,
     viewModel: PosViewModel,
-    onNavigateToPos: () -> Unit
+    onNavigateToPos: () -> Unit,
+    hideAmounts: Boolean = false,
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null
 ) {
     val isSw = state.language == "sw"
     val biz = state.activeBusiness
     val currency = biz?.currency ?: "TZS"
     val posColors = LocalPosColors.current
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+
+    var localHideOverride by remember(hideAmounts) { mutableStateOf<Boolean?>(null) }
+    val effectiveHide = localHideOverride ?: hideAmounts
+    fun maskMoney(minor: Long): String = DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(minor, currency), effectiveHide)
 
     var showNewOrderDialog by remember { mutableStateOf(false) }
     var catalogInStockOnly by remember { mutableStateOf(true) }
+    var orderSearchQuery by remember { mutableStateOf("") }
+    var orderStatusFilter by remember { mutableStateOf(StoreOrderStatusFilter.ALL) }
 
     val catalogProducts = remember(state.products, catalogInStockOnly) {
         if (catalogInStockOnly) state.products.filter { it.stockQty > 0L && !it.isQuarantined }
@@ -102,8 +130,20 @@ fun OnlineStoreScreen(
                 "Share your live product catalog via WhatsApp/QR & fulfil customer delivery or pickup orders"
             }
         ) {
+            PrivacyBalanceToggleButton(
+                hidden = effectiveHide,
+                isSw = isSw,
+                onToggle = {
+                    val next = !effectiveHide
+                    localHideOverride = next
+                    onToggleHideAmounts?.invoke(next)
+                },
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                tag = "online_store_privacy_toggle_button"
+            )
             PosStatusBadge(
-                label = "${suiteState.storeOrders.count { it.status !in setOf("CONVERTED", "CANCELLED") }} open",
+                label = "${suiteState.storeOrders.count { it.status !in setOf("CONVERTED", "CANCELLED") }} ${if (isSw) "wazi" else "open"}",
                 foreground = posColors.success,
                 container = posColors.successContainer
             )
@@ -172,6 +212,62 @@ fun OnlineStoreScreen(
             }
         }
 
+        val orderCounts = remember(suiteState.storeOrders, orderSearchQuery) {
+            DocumentAndOrderFilterHelper.countStoreOrdersByStatus(suiteState.storeOrders, orderSearchQuery)
+        }
+        val visibleOrders = remember(suiteState.storeOrders, orderSearchQuery, orderStatusFilter) {
+            DocumentAndOrderFilterHelper.filterStoreOrders(suiteState.storeOrders, orderSearchQuery, orderStatusFilter)
+        }
+        val hasActiveFilters = orderSearchQuery.isNotBlank() || orderStatusFilter != StoreOrderStatusFilter.ALL
+
+        if (suiteState.storeOrders.isNotEmpty()) {
+            OutlinedTextField(
+                value = orderSearchQuery,
+                onValueChange = { orderSearchQuery = it },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    ClearSearchIconButton(
+                        query = orderSearchQuery,
+                        isSw = isSw,
+                        onClear = { orderSearchQuery = "" },
+                        tag = "online_store_search_clear_button"
+                    )
+                },
+                placeholder = {
+                    Text(if (isSw) "Tafuta oda, mteja, simu au anwani" else "Search order #, customer, phone or address")
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("online_store_search_input")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StoreOrderStatusFilter.entries.forEach { option ->
+                    val count = orderCounts[option] ?: 0
+                    FilterChip(
+                        selected = orderStatusFilter == option,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            orderStatusFilter = if (orderStatusFilter == option && option != StoreOrderStatusFilter.ALL) {
+                                StoreOrderStatusFilter.ALL
+                            } else {
+                                option
+                            }
+                        },
+                        label = { Text("${option.label(isSw)} ($count)") },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("online_store_filter_${option.name.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = state.isDashboardRefreshing,
+            onRefresh = { viewModel.refreshDashboardFromFirestore() },
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
         if (suiteState.storeOrders.isEmpty()) {
             Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -186,12 +282,33 @@ fun OnlineStoreScreen(
                     )
                 }
             }
+        } else if (visibleOrders.isEmpty() && hasActiveFilters) {
+            Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(32.dp), tint = posColors.mutedText)
+                    Text(
+                        text = if (isSw) "Hakuna oda zinazolingana na vichujio." else "No orders match the current filters.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(
+                        onClick = { orderSearchQuery = ""; orderStatusFilter = StoreOrderStatusFilter.ALL },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("online_store_clear_filters_button")
+                    ) {
+                        Text(if (isSw) "Safisha vichujio" else "Clear filters")
+                    }
+                }
+            }
         } else {
             LazyColumn(
+                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(suiteState.storeOrders, key = { it.id }) { order ->
+                items(visibleOrders, key = { it.id }) { order ->
                     val (color, bg) = when (order.status) {
                         "CONVERTED", "DELIVERED" -> posColors.success to posColors.successContainer
                         "CANCELLED" -> posColors.danger to posColors.dangerContainer
@@ -216,10 +333,13 @@ fun OnlineStoreScreen(
                                 PosStatusBadge(order.status, color, bg)
                             }
                             Text(
-                                text = "${order.items.size} items • ${MoneyFormatter.format(order.totalMinor, currency)}",
+                                text = "${order.items.size} ${if (isSw) "bidhaa" else "items"} • ${maskMoney(order.totalMinor)}",
                                 fontWeight = FontWeight.SemiBold
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 when (order.status) {
                                     "NEW" -> FilledTonalButton(onClick = { viewModel.suite.updateStoreOrderStatus(order.id, "CONFIRMED") }) {
                                         Text(if (isSw) "Thibitisha" else "Confirm")
@@ -247,6 +367,28 @@ fun OnlineStoreScreen(
                                         Text(if (isSw) "Maliza POS" else "Bill in POS")
                                     }
                                 }
+                                val dialNumber = remember(order.customerPhone) {
+                                    PhoneDialHelper.sanitizeForDialer(order.customerPhone)
+                                }
+                                if (dialNumber.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", dialNumber, null)))
+                                            }.onFailure {
+                                                viewModel.notify(if (isSw) "Haiwezekani kufungua simu" else "No phone dialer available")
+                                            }
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("online_store_call_${order.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Call,
+                                            contentDescription = if (isSw) "Piga simu kwa ${order.customerName}" else "Call ${order.customerName}",
+                                            tint = posColors.success,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 OutlinedButton(onClick = {
                                     ReceiptAndExportHelper.shareWhatsAppOrReminder(
                                         context,
@@ -255,13 +397,14 @@ fun OnlineStoreScreen(
                                         "Order ${order.orderNumber} (${order.status}) from ${biz?.name}: Total ${MoneyFormatter.format(order.totalMinor, currency)}"
                                     )
                                 }) {
-                                    Icon(Icons.Filled.Share, contentDescription = "Share order", modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Filled.Share, contentDescription = if (isSw) "Shiriki oda" else "Share order", modifier = Modifier.size(15.dp))
                                 }
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 
@@ -314,9 +457,23 @@ private fun NewStoreOrderDialog(
                 )
                 OutlinedTextField(
                     value = customerPhone,
-                    onValueChange = { customerPhone = it },
-                    label = { Text(if (isSw) "Simu / WhatsApp" else "Phone / WhatsApp") },
-                    modifier = Modifier.fillMaxWidth()
+                    onValueChange = { customerPhone = it.take(40) },
+                    label = { Text(if (isSw) "Simu / WhatsApp (andika au chagua)" else "Phone / WhatsApp (type or pick)") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSw,
+                            tag = "online_store_phone_book_button",
+                            onContactPicked = { picked ->
+                                customerPhone = picked.phone.take(40)
+                                if (customerName.isBlank() && picked.displayName.isNotBlank()) {
+                                    customerName = picked.displayName.take(120)
+                                }
+                            }
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("online_store_customer_phone_input")
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("DELIVERY", "PICKUP").forEach { mode ->
