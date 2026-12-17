@@ -1751,6 +1751,35 @@ service cloud.firestore {
     // /businesses/{businessId}
     // -------------------------------------------------------------------------
     match /businesses/{businessId} {
+      // Universal Trust records contain sensitive identity and business data.
+      // All writes and verification decisions are handled by authenticated callable functions.
+      match /trust_kyc_cases/{caseId} {
+        allow get: if isValidId(caseId) && isSignedIn() && (
+          resource.data.subjectUid == request.auth.uid ||
+          hasPermission(businessId, 'MANAGE_SETTINGS')
+        );
+        allow list: if isValidId(businessId) && hasPermission(businessId, 'MANAGE_SETTINGS');
+        allow create, update, delete: if false;
+      }
+
+      match /trust_kyb_cases/{caseId} {
+        allow get, list: if isValidId(caseId) &&
+          hasPermission(businessId, 'MANAGE_SETTINGS');
+        allow create, update, delete: if false;
+      }
+
+      match /trust_verification_events/{eventId} {
+        allow get, list: if isValidId(eventId) &&
+          hasPermission(businessId, 'MANAGE_SETTINGS');
+        allow create, update, delete: if false;
+      }
+
+      match /trust_verification_evidence/{evidenceId} {
+        allow get, list: if isValidId(evidenceId) &&
+          hasPermission(businessId, 'MANAGE_SETTINGS');
+        allow create, update, delete: if false;
+      }
+
       allow get: if isPlatformAdmin() || (isValidId(businessId) && isActiveMember(businessId));
       allow list: if isPlatformAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
       allow create: if isSignedIn() &&

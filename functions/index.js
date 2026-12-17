@@ -1,4 +1,5 @@
 const { initializeApp } = require("firebase-admin/app");
+const { getStorage } = require("firebase-admin/storage");
 const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
 const {
@@ -374,10 +375,54 @@ exports.previewCheckout = onCall({ region: "us-central1" }, async (request) => {
 });
 
 const { completeCashSale } = require("./complete-cash-sale");
+const { createTrustVerificationHandlers } = require("./trust-verification");
 
 exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => {
   return completeCashSale(db, request.auth, request.data);
 });
+
+const trustVerificationHandlers = createTrustVerificationHandlers({
+  db,
+  FieldValue,
+  HttpsError,
+  requireBusinessMember,
+  storage: getStorage(),
+});
+
+exports.submitTrustKycCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.submitTrustKycCase
+);
+
+exports.submitTrustKybCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.submitTrustKybCase
+);
+
+exports.resubmitTrustKycCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.resubmitTrustKycCase
+);
+
+exports.resubmitTrustKybCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.resubmitTrustKybCase
+);
+
+exports.recordTrustVerificationEvidence = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.recordTrustVerificationEvidence
+);
+
+exports.reviewTrustVerificationCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.reviewTrustVerificationCase
+);
+
+exports.getTrustDocumentAccess = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.getTrustDocumentAccess
+);
 
 exports.__test = {
   businessToday,

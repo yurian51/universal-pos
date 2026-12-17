@@ -172,6 +172,7 @@ import space.altavox.ui.hardware.rememberCameraPermissionForScanner
 import space.altavox.ui.screens.AboutScreen
 import space.altavox.ui.screens.BarcodeTransactionScreen
 import space.altavox.ui.screens.BusinessProfileScreen
+import space.altavox.ui.screens.UniversalTrustScreen
 import space.altavox.ui.screens.CrmSupplyScreen
 import space.altavox.ui.screens.DashboardScreen
 import space.altavox.ui.screens.DesktopAppScreen
@@ -274,6 +275,7 @@ enum class PosNavDestination(
     CERTIFICATE_STUDIO(Icons.Filled.CheckCircle, NavGroup.PLATFORM, "Certificate Studio"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     BUSINESS_PROFILE(Icons.Filled.Business, NavGroup.PLATFORM, "Business Profile"),
+    UNIVERSAL_TRUST(Icons.Filled.Shield, NavGroup.PLATFORM, "Universal Trust"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
     INVOICE_TEMPLATES(Icons.AutoMirrored.Filled.ReceiptLong, NavGroup.PLATFORM, "Invoice Themes"),
     ABOUT(Icons.Filled.Info, NavGroup.PLATFORM, "About")
@@ -458,6 +460,7 @@ fun PosAppScaffold(
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
         PosNavDestination.PULSE_STUDIO -> if (state.language == "sw") "Mdundo wa Biashara" else "Pulse Studio"
+        PosNavDestination.UNIVERSAL_TRUST -> if (state.language == "sw") "Uthibitisho wa KYC/KYB" else "Universal Trust"
         PosNavDestination.SETTINGS -> state.strings.settings
         PosNavDestination.INVOICE_TEMPLATES -> if (state.language == "sw") "Muundo wa Ankara" else "Invoice Themes"
         else -> dest.shortTitle
@@ -506,6 +509,7 @@ fun PosAppScaffold(
             "MENU" -> PosNavDestination.MENU
             "DESKTOP_APP" -> PosNavDestination.DESKTOP_APP
             "BUSINESS_PROFILE" -> PosNavDestination.BUSINESS_PROFILE
+            "UNIVERSAL_TRUST", "KYC", "KYB", "TRUST_CENTER" -> PosNavDestination.UNIVERSAL_TRUST
             "POS" -> PosNavDestination.POS
             "SCAN_CHECKOUT", "BARCODE_CHECKOUT" -> PosNavDestination.SCAN_CHECKOUT
             "DOCUMENTS", "SALE_ORDERS", "BILLS" -> PosNavDestination.DOCUMENTS
@@ -1584,6 +1588,12 @@ fun PosAppScaffold(
                             PosNavDestination.BUSINESS_PROFILE -> BusinessProfileScreen(
                                 state = state,
                                 onSaveBusiness = { updated, onResult -> viewModel.updateBusinessProfile(updated, onResult) },
+                                onBack = { activeDest = PosNavDestination.MENU }
+                            )
+                            PosNavDestination.UNIVERSAL_TRUST -> UniversalTrustScreen(
+                                businessId = state.activeBusiness?.id.orEmpty(),
+                                isSwahili = state.language == "sw",
+                                isBusinessOwner = state.activeBusiness?.ownerId == state.userProfile?.userId,
                                 onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
