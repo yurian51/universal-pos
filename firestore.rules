@@ -1776,7 +1776,7 @@ service cloud.firestore {
         data.nationalityCode is string &&
         data.nationalityCode.matches('^[A-Za-z]{2}$') &&
         data.phoneE164 is string &&
-        data.phoneE164.matches('^\+[1-9][0-9]{7,14}$') &&
+        data.phoneE164.matches('^\\+[1-9][0-9]{7,14}$') &&
         sRange(data.residentialAddress, 4, 300) &&
         data.documentRefs is list &&
         data.documentRefs.size() <= 5 &&
