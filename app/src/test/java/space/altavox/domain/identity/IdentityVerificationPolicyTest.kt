@@ -19,7 +19,7 @@ class IdentityVerificationPolicyTest {
             document = IdentityDocumentReference(
                 documentId = "doc-1",
                 type = IdentityDocumentType.NATIONAL_ID,
-                storagePath = "businesses/business-1/trust/kyc/user-1/doc-1",
+                storagePath = "users/user-1/businesses/business-1/trust/kyc/user-1/doc-1",
                 contentType = "image/jpeg",
                 sha256Hex = "a".repeat(64),
                 uploadedByUid = "user-1",
@@ -43,7 +43,7 @@ class IdentityVerificationPolicyTest {
             document = IdentityDocumentReference(
                 documentId = "doc-2",
                 type = IdentityDocumentType.NATIONAL_ID,
-                storagePath = "businesses/business-1/trust/kyc/user-1/doc-2",
+                storagePath = "users/user-1/businesses/business-1/trust/kyc/user-1/doc-2",
                 contentType = "image/jpeg",
                 sha256Hex = "b".repeat(64),
                 uploadedByUid = "user-1",
@@ -173,6 +173,6 @@ class IdentityVerificationPolicyTest {
         registeredAddress = "Arusha, Tanzania",
         owners = listOf(BusinessOwnerRecord("owner-1", "Owner One", 10_000, true)),
         ownershipDisclosureComplete = true,
-        documentReferences = listOf("businesses/business-1/trust/kyb/case-1/registration.pdf")
+        documentReferences = listOf("users/owner-1/businesses/business-1/trust/kyb/case-1/registration.pdf")
     )
 }
