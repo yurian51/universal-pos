@@ -4403,3 +4403,85 @@ test("POS checkout creates name-only or phone walk-in customer, updates visit st
 
 
 
+
+
+test("Universal Trust KYC cases are tenant-scoped and clients cannot self-approve", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const caseRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_kyc_cases").doc("kyc_owner_1");
+
+  await assertSucceeds(caseRef.set({
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    subjectUid: ALICE_UID,
+    status: "DRAFT",
+    fullLegalName: "Alice Example",
+    dateOfBirthEpochDay: -3653,
+    nationalityCode: "TZ",
+    phoneE164: "+255712345678",
+    residentialAddress: "Arusha, Tanzania",
+    documentRefs: [],
+    submittedByUid: ALICE_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  }));
+
+  await assertSucceeds(caseRef.get());
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_kyc_cases").doc("kyc_owner_1").get()
+  );
+  await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
+  await assertFails(
+    verifiedAuthContext(BOB_UID).firestore()
+      .collection("businesses").doc("biz_1")
+      .collection("trust_kyc_cases").doc("kyc_owner_1").get()
+  );
+});
+
+test("Universal Trust KYB is owner-controlled and client approval is denied", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const kybCollection = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_kyb_cases");
+  const kybPayload = {
+    businessId: "biz_1",
+    ownerId: ALICE_UID,
+    status: "SUBMITTED",
+    legalName: "Example Limited",
+    tradingName: "Example",
+    entityType: "LIMITED_COMPANY",
+    registrationNumber: "REG-123",
+    taxIdentificationNumber: "TIN-123",
+    businessLicenceNumber: "LIC-123",
+    countryCode: "TZ",
+    registeredAddress: "Arusha, Tanzania",
+    owners: [
+      { ownerId: ALICE_UID, fullLegalName: "Alice Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
+    ],
+    ownershipDisclosureComplete: true,
+    documentRefs: [],
+    submittedByUid: ALICE_UID,
+    createdAt: nowTs(),
+    updatedAt: nowTs(),
+  };
+  const caseRef = kybCollection.doc("kyb_biz_1");
+
+  await assertSucceeds(caseRef.set(kybPayload));
+  await assertSucceeds(caseRef.get());
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_kyb_cases").doc("kyb_biz_1").get()
+  );
+  await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_kyb_cases").doc("kyb_cashier").set({
+        ...kybPayload,
+        submittedByUid: CASHIER_UID,
+      })
+  );
+});
