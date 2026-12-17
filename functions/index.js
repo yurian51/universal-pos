@@ -399,6 +399,16 @@ exports.submitTrustKybCase = onCall(
   trustVerificationHandlers.submitTrustKybCase
 );
 
+exports.resubmitTrustKycCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.resubmitTrustKycCase
+);
+
+exports.resubmitTrustKybCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.resubmitTrustKybCase
+);
+
 exports.recordTrustVerificationEvidence = onCall(
   { region: "us-central1" },
   trustVerificationHandlers.recordTrustVerificationEvidence
