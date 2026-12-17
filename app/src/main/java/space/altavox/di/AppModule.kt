@@ -23,6 +23,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
@@ -140,9 +141,13 @@ object AppModule {
     @Provides
     @Singleton
     fun provideTrustVerificationRepository(
-        db: FirebaseFirestore,
+        functions: FirebaseFunctions,
         auth: FirebaseAuth
-    ): TrustVerificationRepository = TrustVerificationRepository(db = db, auth = auth)
+    ): TrustVerificationRepository = TrustVerificationRepository(functions = functions, auth = auth)
+
+    @Provides
+    @Singleton
+    fun provideFirebaseFunctions(): FirebaseFunctions = FirebaseFunctions.getInstance()
 
     @Provides
     @Singleton
