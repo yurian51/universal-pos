@@ -76,6 +76,128 @@ function normalizeCaseType(value) {
   return normalized;
 }
 
+function normalizeKycSubmission(input, uid, todayEpochDay = Math.floor(Date.now() / 86400000)) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("KYC payload is invalid.");
+  const businessId = typeof input.businessId === "string" ? input.businessId.trim() : "";
+  const subjectUid = typeof input.subjectUid === "string" ? input.subjectUid.trim() : "";
+  const fullLegalName = typeof input.fullLegalName === "string" ? input.fullLegalName.trim() : "";
+  const dateOfBirthEpochDay = input.dateOfBirthEpochDay;
+  const nationalityCode = typeof input.nationalityCode === "string" ? input.nationalityCode.trim().toUpperCase() : "";
+  const phoneE164 = typeof input.phoneE164 === "string" ? input.phoneE164.trim() : "";
+  const residentialAddress = typeof input.residentialAddress === "string" ? input.residentialAddress.trim() : "";
+  const documentRefs = Array.isArray(input.documentRefs) ? input.documentRefs : [];
+
+  if (!isSafeId(businessId)) throw new Error("A valid businessId is required.");
+  if (!uid || subjectUid !== uid) throw new Error("KYC can only be submitted by the identity subject.");
+  if (fullLegalName.length < 2 || fullLegalName.length > 160) throw new Error("A valid legal name is required.");
+  if (!Number.isSafeInteger(dateOfBirthEpochDay) || dateOfBirthEpochDay > todayEpochDay) {
+    throw new Error("Date of birth is invalid.");
+  }
+  if (!/^[A-Z]{2}$/.test(nationalityCode)) throw new Error("Nationality code is invalid.");
+  if (!/^\\+[1-9][0-9]{7,14}$/.test(phoneE164)) throw new Error("Phone number must use E.164 format.");
+  if (residentialAddress.length < 4 || residentialAddress.length > 300) {
+    throw new Error("Residential address is invalid.");
+  }
+  const expectedPrefix = `users/${uid}/businesses/${businessId}/trust/kyc/${uid}/`;
+  if (documentRefs.length < 1 || documentRefs.length > 5 ||
+      documentRefs.some((path) => typeof path !== "string" ||
+        !path.startsWith(expectedPrefix) || path.includes("..") || path.includes("://"))) {
+    throw new Error("A private KYC document reference is required.");
+  }
+
+  return {
+    businessId,
+    subjectUid,
+    fullLegalName,
+    dateOfBirthEpochDay,
+    nationalityCode,
+    phoneE164,
+    residentialAddress,
+    documentRefs,
+  };
+}
+
+function normalizeKybSubmission(input, uid) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("KYB payload is invalid.");
+  const businessId = typeof input.businessId === "string" ? input.businessId.trim() : "";
+  const legalName = typeof input.legalName === "string" ? input.legalName.trim() : "";
+  const tradingName = typeof input.tradingName === "string" ? input.tradingName.trim() : "";
+  const entityType = typeof input.entityType === "string" ? input.entityType.trim().toUpperCase() : "";
+  const registrationNumber = typeof input.registrationNumber === "string" ? input.registrationNumber.trim() : "";
+  const taxIdentificationNumber = typeof input.taxIdentificationNumber === "string" ? input.taxIdentificationNumber.trim() : "";
+  const businessLicenceNumber = typeof input.businessLicenceNumber === "string" ? input.businessLicenceNumber.trim() : "";
+  const countryCode = typeof input.countryCode === "string" ? input.countryCode.trim().toUpperCase() : "";
+  const registeredAddress = typeof input.registeredAddress === "string" ? input.registeredAddress.trim() : "";
+  const ownershipDisclosureComplete = input.ownershipDisclosureComplete === true;
+  const owners = Array.isArray(input.owners) ? input.owners : [];
+  const documentRefs = Array.isArray(input.documentRefs) ? input.documentRefs : [];
+
+  if (!isSafeId(businessId)) throw new Error("A valid businessId is required.");
+  if (legalName.length < 2 || legalName.length > 180) throw new Error("Business legal name is invalid.");
+  if (tradingName.length > 180) throw new Error("Trading name is too long.");
+  if (!["SOLE_PROPRIETORSHIP", "PARTNERSHIP", "LIMITED_COMPANY", "OTHER"].includes(entityType)) {
+    throw new Error("Business entity type is invalid.");
+  }
+  if (entityType !== "SOLE_PROPRIETORSHIP" && !registrationNumber) {
+    throw new Error("Business registration number is required for this entity type.");
+  }
+  if (taxIdentificationNumber.length > 100 || businessLicenceNumber.length > 100) {
+    throw new Error("Business registration identifiers are invalid.");
+  }
+  if (!/^[A-Z]{2}$/.test(countryCode)) throw new Error("Business country code is invalid.");
+  if (registeredAddress.length < 4 || registeredAddress.length > 300) {
+    throw new Error("Registered business address is invalid.");
+  }
+  if (owners.length < 1 || owners.length > 20) throw new Error("At least one and no more than 20 owners must be disclosed.");
+
+  const normalizedOwners = owners.map((owner) => {
+    if (!owner || typeof owner !== "object" || Array.isArray(owner)) throw new Error("Owner record is invalid.");
+    const ownerId = typeof owner.ownerId === "string" ? owner.ownerId.trim() : "";
+    const fullName = typeof owner.fullLegalName === "string" ? owner.fullLegalName.trim() : "";
+    const ownershipBasisPoints = owner.ownershipBasisPoints;
+    if (!isSafeId(ownerId)) throw new Error("Owner reference is invalid.");
+    if (fullName.length < 2 || fullName.length > 160) throw new Error("Owner legal name is invalid.");
+    if (!Number.isInteger(ownershipBasisPoints) || ownershipBasisPoints < 0 || ownershipBasisPoints > 10000) {
+      throw new Error("Owner ownership percentage is invalid.");
+    }
+    if (typeof owner.isBeneficialOwner !== "boolean") throw new Error("Beneficial owner declaration is required.");
+    return { ownerId, fullLegalName: fullName, ownershipBasisPoints, isBeneficialOwner: owner.isBeneficialOwner };
+  });
+
+  const ownerIds = normalizedOwners.map((owner) => owner.ownerId);
+  if (new Set(ownerIds).size !== ownerIds.length) throw new Error("Duplicate owner records are not allowed.");
+  const totalOwnership = normalizedOwners.reduce((sum, owner) => sum + owner.ownershipBasisPoints, 0);
+  if (totalOwnership > 10000) throw new Error("Disclosed ownership cannot exceed 100 percent.");
+  if (!normalizedOwners.some((owner) => owner.isBeneficialOwner)) {
+    throw new Error("At least one beneficial owner must be identified.");
+  }
+  if (ownershipDisclosureComplete && totalOwnership !== 10000) {
+    throw new Error("Complete ownership disclosure must total 100 percent.");
+  }
+
+  const expectedPrefix = `users/${uid}/businesses/${businessId}/trust/kyb/`;
+  if (!uid || documentRefs.length < 1 || documentRefs.length > 10 ||
+      documentRefs.some((path) => typeof path !== "string" ||
+        !path.startsWith(expectedPrefix) || path.includes("..") || path.includes("://"))) {
+    throw new Error("At least one private KYB document reference is required.");
+  }
+
+  return {
+    businessId,
+    legalName,
+    tradingName,
+    entityType,
+    registrationNumber,
+    taxIdentificationNumber,
+    businessLicenceNumber,
+    countryCode,
+    registeredAddress,
+    owners: normalizedOwners,
+    ownershipDisclosureComplete,
+    documentRefs,
+  };
+}
+
 function normalizeTrustCaseRequest(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Request payload is invalid.");
@@ -189,6 +311,8 @@ module.exports = {
   CASE_TYPES,
   APPROVAL_OUTCOMES,
   REJECTION_OUTCOMES,
+  normalizeKycSubmission,
+  normalizeKybSubmission,
   normalizeTrustCaseRequest,
   resolveTrustReviewTransition,
   normalizeEvidenceRequest,
