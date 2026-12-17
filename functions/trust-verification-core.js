@@ -142,6 +142,24 @@ function resolveTrustReviewTransition(currentStatus, action, evidenceOutcome = n
   throw new Error("This verification status transition is not permitted.");
 }
 
+function normalizeTrustDocumentAccessRequest(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("Document access payload is invalid.");
+  }
+  const businessId = typeof input.businessId === "string" ? input.businessId.trim() : "";
+  const caseId = typeof input.caseId === "string" ? input.caseId.trim() : "";
+  const caseType = normalizeCaseType(input.caseType);
+  const documentPath = typeof input.documentPath === "string" ? input.documentPath.trim() : "";
+
+  if (!isSafeId(businessId)) throw new Error("A valid businessId is required.");
+  if (!isSafeId(caseId)) throw new Error("A valid verification caseId is required.");
+  if (!documentPath || documentPath.length > 512 ||
+      documentPath.includes("..") || documentPath.includes("://")) {
+    throw new Error("Verification document reference is invalid.");
+  }
+  return { businessId, caseId, caseType, documentPath };
+}
+
 function normalizeEvidenceRequest(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("Evidence payload is invalid.");
@@ -174,4 +192,5 @@ module.exports = {
   normalizeTrustCaseRequest,
   resolveTrustReviewTransition,
   normalizeEvidenceRequest,
+  normalizeTrustDocumentAccessRequest,
 };
