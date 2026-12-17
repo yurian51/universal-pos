@@ -1889,6 +1889,12 @@ service cloud.firestore {
         allow create, update, delete: if false;
       }
 
+      match /trust_verification_evidence/{evidenceId} {
+        allow get, list: if isValidId(evidenceId) &&
+          hasPermission(businessId, 'MANAGE_SETTINGS');
+        allow create, update, delete: if false;
+      }
+
       allow get: if isPlatformAdmin() || (isValidId(businessId) && isActiveMember(businessId));
       allow list: if isPlatformAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid);
       allow create: if isSignedIn() &&
