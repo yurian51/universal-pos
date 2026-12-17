@@ -6,6 +6,7 @@ const {
   normalizeTrustCaseRequest,
   resolveTrustReviewTransition,
   normalizeEvidenceRequest,
+  normalizeTrustDocumentAccessRequest,
 } = require("./trust-verification-core");
 
 function toHttpsError(HttpsError, code, error) {
@@ -152,20 +153,14 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to access verification documents.");
 
-    const data = request.data || {};
-    const businessId = typeof data.businessId === "string" ? data.businessId.trim() : "";
-    const caseId = typeof data.caseId === "string" ? data.caseId.trim() : "";
-    const caseType = typeof data.caseType === "string" ? data.caseType.trim().toUpperCase() : "";
-    const documentPath = typeof data.documentPath === "string" ? data.documentPath.trim() : "";
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(businessId) ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(caseId) ||
-        !Object.prototype.hasOwnProperty.call(CASE_TYPES, caseType) ||
-        documentPath.length > 512 ||
-        documentPath.includes("..") ||
-        documentPath.includes("://")) {
-      throw new HttpsError("invalid-argument", "Verification document reference is invalid.");
+    let input;
+    try {
+      input = normalizeTrustDocumentAccessRequest(request.data);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
     }
 
+    const { businessId, caseId, caseType, documentPath } = input;
     await requireBusinessMember(uid, businessId, { settingsAccess: true });
     const businessRef = db.collection("businesses").doc(businessId);
     const caseRef = businessRef.collection(CASE_TYPES[caseType]).doc(caseId);
