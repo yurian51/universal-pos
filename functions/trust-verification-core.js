@@ -93,11 +93,25 @@ function normalizeTrustCaseRequest(input) {
   if (reasonCode && !REASON_CODES.has(reasonCode)) throw new Error("Unsupported review reason code.");
   if (evidenceId && !isSafeId(evidenceId)) throw new Error("Invalid evidence reference.");
 
-  if (action === "REQUEST_INFORMATION" && !reasonCode) {
-    throw new Error("A reason code is required when requesting more information.");
+  const informationReasons = new Set([
+    "DOCUMENT_MISSING", "DOCUMENT_UNREADABLE", "OWNERSHIP_UNCLEAR",
+    "DATA_MISMATCH", "ADDITIONAL_INFORMATION_REQUIRED", "OTHER",
+  ]);
+  const rejectionReasons = new Set([
+    "DOCUMENT_INVALID", "IDENTITY_MISMATCH", "BUSINESS_NOT_FOUND",
+    "OWNERSHIP_NOT_VERIFIED", "DUPLICATE_IDENTITY", "DATA_MISMATCH", "OTHER",
+  ]);
+  if (action === "REQUEST_INFORMATION" && !informationReasons.has(reasonCode)) {
+    throw new Error("A valid reason code is required when requesting more information.");
   }
-  if (action === "REJECT" && !reasonCode) {
-    throw new Error("A reason code is required when rejecting a case.");
+  if (action === "REJECT" && !rejectionReasons.has(reasonCode)) {
+    throw new Error("A valid reason code is required when rejecting a case.");
+  }
+  if (action === "APPROVE" && reasonCode && reasonCode !== "APPROVED") {
+    throw new Error("Approval reason code must be APPROVED.");
+  }
+  if (action === "START_REVIEW" && reasonCode) {
+    throw new Error("START_REVIEW does not accept a decision reason code.");
   }
   if ((action === "APPROVE" || action === "REJECT") && !evidenceId) {
     throw new Error("Recorded verification evidence is required for this decision.");
@@ -145,7 +159,7 @@ function normalizeEvidenceRequest(input) {
   if (!EVIDENCE_TYPES.has(evidenceType)) throw new Error("Unsupported evidence type.");
   if (!EVIDENCE_OUTCOMES.includes(outcome)) throw new Error("Unsupported evidence outcome.");
   if (!SUMMARY_CODES.has(summaryCode)) throw new Error("Unsupported evidence summary code.");
-  if (externalReference.length > 180 ||
+  if (externalReference.length > 180 || externalReference.includes("://") ||
       (externalReference && !/^[A-Za-z0-9_:/.-]{1,180}$/.test(externalReference))) {
     throw new Error("External evidence reference is invalid.");
   }
