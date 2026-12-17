@@ -6978,7 +6978,8 @@ service cloud.firestore {
         data.ownershipDisclosureComplete is bool &&
         data.documentRefs is list &&
         data.documentRefs.size() <= 10 &&
-        data.submittedByUid == request.auth.uid &&
+        data.submittedByUid is string &&
+        isValidId(data.submittedByUid) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
       }
@@ -7031,6 +7032,7 @@ service cloud.firestore {
           incoming().businessId == existing().businessId &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
+          incoming().submittedByUid == existing().submittedByUid &&
           incoming().status in ['DRAFT', 'SUBMITTED'] &&
           onlyKeys([
             'status', 'legalName', 'tradingName', 'entityType', 'registrationNumber',
