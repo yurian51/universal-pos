@@ -109,6 +109,110 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
     return { caseId: caseRef.id, status: "SUBMITTED" };
   }
 
+  async function resubmitTrustKycCase(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to resubmit KYC verification.");
+    const caseId = typeof request.data?.caseId === "string" ? request.data.caseId.trim() : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(caseId)) {
+      throw new HttpsError("invalid-argument", "A valid KYC caseId is required.");
+    }
+
+    let input;
+    try {
+      input = normalizeKycSubmission(request.data, uid);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
+    }
+    await requireBusinessMember(uid, input.businessId);
+
+    const businessRef = db.collection("businesses").doc(input.businessId);
+    const caseRef = businessRef.collection(CASE_TYPES.KYC).doc(caseId);
+    const eventRef = businessRef.collection("trust_verification_events").doc();
+
+    await db.runTransaction(async (transaction) => {
+      const caseSnapshot = await transaction.get(caseRef);
+      if (!caseSnapshot.exists) throw new HttpsError("not-found", "KYC case not found.");
+      const existing = caseSnapshot.data() || {};
+      if (existing.subjectUid !== uid || existing.businessId !== input.businessId) {
+        throw new HttpsError("permission-denied", "KYC case does not belong to this identity.");
+      }
+      if (!["REQUIRES_INFORMATION", "EXPIRED"].includes(existing.status)) {
+        throw new HttpsError("failed-precondition", "This KYC case is not eligible for resubmission.");
+      }
+
+      transaction.update(caseRef, {
+        ...input,
+        status: "SUBMITTED",
+        submittedByUid: uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      transaction.create(eventRef, {
+        businessId: input.businessId,
+        caseId,
+        caseType: "KYC",
+        action: "CASE_RESUBMITTED",
+        previousStatus: existing.status,
+        newStatus: "SUBMITTED",
+        actorUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+
+    return { caseId, status: "SUBMITTED" };
+  }
+
+  async function resubmitTrustKybCase(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to resubmit KYB verification.");
+    const caseId = typeof request.data?.caseId === "string" ? request.data.caseId.trim() : "";
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(caseId)) {
+      throw new HttpsError("invalid-argument", "A valid KYB caseId is required.");
+    }
+
+    let input;
+    try {
+      input = normalizeKybSubmission(request.data, uid);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
+    }
+    await requireBusinessMember(uid, input.businessId);
+
+    const businessRef = db.collection("businesses").doc(input.businessId);
+    const caseRef = businessRef.collection(CASE_TYPES.KYB).doc(caseId);
+    const eventRef = businessRef.collection("trust_verification_events").doc();
+
+    await db.runTransaction(async (transaction) => {
+      const caseSnapshot = await transaction.get(caseRef);
+      if (!caseSnapshot.exists) throw new HttpsError("not-found", "KYB case not found.");
+      const existing = caseSnapshot.data() || {};
+      if (existing.ownerId !== uid || existing.businessId !== input.businessId) {
+        throw new HttpsError("permission-denied", "Only the registered owner may resubmit this KYB case.");
+      }
+      if (!["REQUIRES_INFORMATION", "EXPIRED"].includes(existing.status)) {
+        throw new HttpsError("failed-precondition", "This KYB case is not eligible for resubmission.");
+      }
+
+      transaction.update(caseRef, {
+        ...input,
+        status: "SUBMITTED",
+        submittedByUid: uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      transaction.create(eventRef, {
+        businessId: input.businessId,
+        caseId,
+        caseType: "KYB",
+        action: "CASE_RESUBMITTED",
+        previousStatus: existing.status,
+        newStatus: "SUBMITTED",
+        actorUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+
+    return { caseId, status: "SUBMITTED" };
+  }
+
   async function recordTrustVerificationEvidence(request) {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to record verification evidence.");
@@ -297,7 +401,7 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
     return { signedUrl, expiresAt: new Date(expiresAtMs).toISOString() };
   }
 
-  return { submitTrustKycCase, submitTrustKybCase, recordTrustVerificationEvidence, reviewTrustVerificationCase, getTrustDocumentAccess };
+  return { submitTrustKycCase, submitTrustKybCase, resubmitTrustKycCase, resubmitTrustKybCase, recordTrustVerificationEvidence, reviewTrustVerificationCase, getTrustDocumentAccess };
 }
 
 module.exports = { createTrustVerificationHandlers };
