@@ -1593,6 +1593,7 @@ fun PosAppScaffold(
                             PosNavDestination.UNIVERSAL_TRUST -> UniversalTrustScreen(
                                 businessId = state.activeBusiness?.id.orEmpty(),
                                 isSwahili = state.language == "sw",
+                                isBusinessOwner = state.activeBusiness?.ownerId == state.userProfile?.userId,
                                 onBack = { activeDest = PosNavDestination.MENU }
                             )
                             PosNavDestination.POS -> PosTerminalScreen(
