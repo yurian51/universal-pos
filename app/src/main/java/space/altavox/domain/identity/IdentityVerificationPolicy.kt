@@ -82,7 +82,8 @@ data class BusinessVerificationProfile(
     val countryCode: String,
     val registeredAddress: String,
     val owners: List<BusinessOwnerRecord>,
-    val ownershipDisclosureComplete: Boolean
+    val ownershipDisclosureComplete: Boolean,
+    val documentReferences: List<String> = emptyList()
 )
 
 data class BusinessVerificationRequirements(
@@ -200,6 +201,18 @@ object IdentityVerificationPolicy {
         }
         if (profile.owners.none { it.isBeneficialOwner }) {
             add(issue("BENEFICIAL_OWNER_REQUIRED", "owners"))
+        }
+        if (profile.documentReferences.isEmpty()) {
+            add(issue("BUSINESS_DOCUMENT_REQUIRED", "documentReferences"))
+        }
+        val expectedDocumentPrefix = "businesses/${profile.businessId}/trust/kyb/"
+        if (profile.documentReferences.any { path ->
+                !path.startsWith(expectedDocumentPrefix) ||
+                    path.contains("..") ||
+                    path.contains("://")
+            }
+        ) {
+            add(issue("BUSINESS_DOCUMENT_PATH_OUT_OF_SCOPE", "documentReferences"))
         }
         if (profile.ownershipDisclosureComplete && totalOwnership != 10_000L) {
             add(issue("OWNERSHIP_DISCLOSURE_INCOMPLETE", "ownershipDisclosureComplete"))
