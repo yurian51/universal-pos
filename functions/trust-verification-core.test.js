@@ -179,7 +179,7 @@ test("server KYC validation accepts pre-epoch dates and only private subject-sco
     businessId: "biz_1",
     subjectUid: "user_1",
     fullLegalName: "Example Person",
-    dateOfBirthEpochDay: 20_001,
+    dateOfBirthEpochDay: 20_002,
     nationalityCode: "TZ",
     phoneE164: "+255712345678",
     residentialAddress: "Arusha, Tanzania",
