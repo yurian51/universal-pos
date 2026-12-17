@@ -389,6 +389,16 @@ const trustVerificationHandlers = createTrustVerificationHandlers({
   storage: getStorage(),
 });
 
+exports.submitTrustKycCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.submitTrustKycCase
+);
+
+exports.submitTrustKybCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.submitTrustKybCase
+);
+
 exports.recordTrustVerificationEvidence = onCall(
   { region: "us-central1" },
   trustVerificationHandlers.recordTrustVerificationEvidence
