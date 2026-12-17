@@ -104,6 +104,16 @@ class IdentityVerificationPolicyTest {
     }
 
     @Test
+    fun kybRejectsPublicOrCrossBusinessDocumentReferences() {
+        val profile = validBusiness().copy(
+            documentReferences = listOf("https://example.com/registration.pdf")
+        )
+
+        val codes = IdentityVerificationPolicy.validateKyb(profile).map { it.code }.toSet()
+        assertTrue(codes.contains("BUSINESS_DOCUMENT_PATH_OUT_OF_SCOPE"))
+    }
+
+    @Test
     fun kybRejectsDuplicateOwnersAndOwnershipAboveOneHundredPercent() {
         val profile = validBusiness().copy(
             owners = listOf(
@@ -162,6 +172,7 @@ class IdentityVerificationPolicyTest {
         countryCode = "TZ",
         registeredAddress = "Arusha, Tanzania",
         owners = listOf(BusinessOwnerRecord("owner-1", "Owner One", 10_000, true)),
-        ownershipDisclosureComplete = true
+        ownershipDisclosureComplete = true,
+        documentReferences = listOf("businesses/business-1/trust/kyb/case-1/registration.pdf")
     )
 }
