@@ -1,4 +1,5 @@
 const { initializeApp } = require("firebase-admin/app");
+const { getStorage } = require("firebase-admin/storage");
 const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
 const {
@@ -385,6 +386,7 @@ const trustVerificationHandlers = createTrustVerificationHandlers({
   FieldValue,
   HttpsError,
   requireBusinessMember,
+  storage: getStorage(),
 });
 
 exports.recordTrustVerificationEvidence = onCall(
@@ -395,6 +397,11 @@ exports.recordTrustVerificationEvidence = onCall(
 exports.reviewTrustVerificationCase = onCall(
   { region: "us-central1" },
   trustVerificationHandlers.reviewTrustVerificationCase
+);
+
+exports.getTrustDocumentAccess = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.getTrustDocumentAccess
 );
 
 exports.__test = {
