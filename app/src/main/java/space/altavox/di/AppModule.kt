@@ -16,12 +16,14 @@ import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.remote.EngineRepository
 import space.altavox.data.remote.PosRepository
 import space.altavox.data.remote.TrustVerificationRepository
+import space.altavox.data.remote.TrustDocumentStorageRepository
 import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.nativebridge.services.BackgroundSyncService
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import dagger.Module
@@ -141,4 +143,22 @@ object AppModule {
         db: FirebaseFirestore,
         auth: FirebaseAuth
     ): TrustVerificationRepository = TrustVerificationRepository(db = db, auth = auth)
+
+    @Provides
+    @Singleton
+    fun provideFirebaseStorage(): FirebaseStorage = FirebaseStorage.getInstance()
+
+    @Provides
+    @Singleton
+    fun provideTrustDocumentStorageRepository(
+        @ApplicationContext context: Context,
+        auth: FirebaseAuth,
+        db: FirebaseFirestore,
+        storage: FirebaseStorage
+    ): TrustDocumentStorageRepository = TrustDocumentStorageRepository(
+        context = context.applicationContext,
+        auth = auth,
+        db = db,
+        storage = storage
+    )
 }
