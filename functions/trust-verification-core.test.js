@@ -126,3 +126,34 @@ test("evidence payload accepts only enumerated evidence types and outcomes", () 
     summaryCode: "REGISTRATION_MATCHED",
   }), /evidence type/);
 });
+
+
+test("document access requests reject public URLs and traversal paths", () => {
+  const { normalizeTrustDocumentAccessRequest } = require("./trust-verification-core");
+  assert.deepEqual(
+    normalizeTrustDocumentAccessRequest({
+      businessId: "biz_1",
+      caseId: "kyc_1",
+      caseType: "KYC",
+      documentPath: "users/user_1/businesses/biz_1/trust/kyc/user_1/id.jpg",
+    }),
+    {
+      businessId: "biz_1",
+      caseId: "kyc_1",
+      caseType: "KYC",
+      documentPath: "users/user_1/businesses/biz_1/trust/kyc/user_1/id.jpg",
+    }
+  );
+  assert.throws(() => normalizeTrustDocumentAccessRequest({
+    businessId: "biz_1",
+    caseId: "kyc_1",
+    caseType: "KYC",
+    documentPath: "https://example.com/id.jpg",
+  }), /document reference/);
+  assert.throws(() => normalizeTrustDocumentAccessRequest({
+    businessId: "biz_1",
+    caseId: "kyc_1",
+    caseType: "KYC",
+    documentPath: "users/user_1/../../private.pdf",
+  }), /document reference/);
+});
