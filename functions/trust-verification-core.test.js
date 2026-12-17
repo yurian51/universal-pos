@@ -3,6 +3,8 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
+  normalizeKycSubmission,
+  normalizeKybSubmission,
   normalizeTrustCaseRequest,
   resolveTrustReviewTransition,
   normalizeEvidenceRequest,
@@ -156,4 +158,85 @@ test("document access requests reject public URLs and traversal paths", () => {
     caseType: "KYC",
     documentPath: "users/user_1/../../private.pdf",
   }), /document reference/);
+});
+
+
+test("server KYC validation accepts pre-epoch dates and only private subject-scoped documents", () => {
+  const valid = normalizeKycSubmission({
+    businessId: "biz_1",
+    subjectUid: "user_1",
+    fullLegalName: "Example Person",
+    dateOfBirthEpochDay: -3653,
+    nationalityCode: "tz",
+    phoneE164: "+255712345678",
+    residentialAddress: "Arusha, Tanzania",
+    documentRefs: ["users/user_1/businesses/biz_1/trust/kyc/user_1/id.jpg"],
+  }, "user_1", 20_000);
+
+  assert.equal(valid.nationalityCode, "TZ");
+  assert.equal(valid.dateOfBirthEpochDay, -3653);
+  assert.throws(() => normalizeKycSubmission({
+    businessId: "biz_1",
+    subjectUid: "user_1",
+    fullLegalName: "Example Person",
+    dateOfBirthEpochDay: 20_001,
+    nationalityCode: "TZ",
+    phoneE164: "+255712345678",
+    residentialAddress: "Arusha, Tanzania",
+    documentRefs: ["users/user_1/businesses/biz_1/trust/kyc/user_1/id.jpg"],
+  }, "user_1", 20_000), /Date of birth/);
+  assert.throws(() => normalizeKycSubmission({
+    businessId: "biz_1",
+    subjectUid: "user_1",
+    fullLegalName: "Example Person",
+    dateOfBirthEpochDay: 10_000,
+    nationalityCode: "TZ",
+    phoneE164: "+255712345678",
+    residentialAddress: "Arusha, Tanzania",
+    documentRefs: ["https://example.com/id.jpg"],
+  }, "user_1", 20_000), /private KYC document/);
+});
+
+test("server KYB validation supports multiple beneficial owners and validates totals", () => {
+  const valid = normalizeKybSubmission({
+    businessId: "biz_1",
+    legalName: "Example Limited",
+    tradingName: "Example",
+    entityType: "LIMITED_COMPANY",
+    registrationNumber: "REG-123",
+    taxIdentificationNumber: "TIN-123",
+    businessLicenceNumber: "LIC-123",
+    countryCode: "tz",
+    registeredAddress: "Arusha, Tanzania",
+    owners: [
+      { ownerId: "owner_1", fullLegalName: "Owner One", ownershipBasisPoints: 6000, isBeneficialOwner: true },
+      { ownerId: "owner_2", fullLegalName: "Owner Two", ownershipBasisPoints: 4000, isBeneficialOwner: true },
+    ],
+    ownershipDisclosureComplete: true,
+    documentRefs: ["users/user_1/businesses/biz_1/trust/kyb/registration.pdf"],
+  }, "user_1");
+
+  assert.equal(valid.owners.length, 2);
+  assert.equal(valid.countryCode, "TZ");
+
+  assert.throws(() => normalizeKybSubmission({
+    ...valid,
+    owners: [
+      { ownerId: "owner_1", fullLegalName: "Owner One", ownershipBasisPoints: 7000, isBeneficialOwner: true },
+      { ownerId: "owner_1", fullLegalName: "Owner Duplicate", ownershipBasisPoints: 4000, isBeneficialOwner: true },
+    ],
+  }, "user_1"), /Duplicate owner/);
+
+  assert.throws(() => normalizeKybSubmission({
+    ...valid,
+    owners: [
+      { ownerId: "owner_1", fullLegalName: "Owner One", ownershipBasisPoints: 7000, isBeneficialOwner: true },
+      { ownerId: "owner_2", fullLegalName: "Owner Two", ownershipBasisPoints: 4000, isBeneficialOwner: true },
+    ],
+  }, "user_1"), /exceed 100 percent/);
+
+  assert.throws(() => normalizeKybSubmission({
+    ...valid,
+    documentRefs: ["https://example.com/registration.pdf"],
+  }, "user_1"), /private KYB document/);
 });
