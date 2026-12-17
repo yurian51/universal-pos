@@ -374,10 +374,28 @@ exports.previewCheckout = onCall({ region: "us-central1" }, async (request) => {
 });
 
 const { completeCashSale } = require("./complete-cash-sale");
+const { createTrustVerificationHandlers } = require("./trust-verification");
 
 exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => {
   return completeCashSale(db, request.auth, request.data);
 });
+
+const trustVerificationHandlers = createTrustVerificationHandlers({
+  db,
+  FieldValue,
+  HttpsError,
+  requireBusinessMember,
+});
+
+exports.recordTrustVerificationEvidence = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.recordTrustVerificationEvidence
+);
+
+exports.reviewTrustVerificationCase = onCall(
+  { region: "us-central1" },
+  trustVerificationHandlers.reviewTrustVerificationCase
+);
 
 exports.__test = {
   businessToday,
