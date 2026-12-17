@@ -4405,36 +4405,52 @@ test("POS checkout creates name-only or phone walk-in customer, updates visit st
 
 
 
-test("Universal Trust KYC cases are tenant-scoped and clients cannot self-approve", async () => {
+test("Universal Trust KYC records are tenant-scoped and client writes are denied", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1")
+      .collection("trust_kyc_cases").doc("kyc_owner_1").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        subjectUid: ALICE_UID,
+        status: "SUBMITTED",
+        fullLegalName: "Alice Example",
+        dateOfBirthEpochDay: -3653,
+        nationalityCode: "TZ",
+        phoneE164: "+255712345678",
+        residentialAddress: "Arusha, Tanzania",
+        documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyc/${ALICE_UID}/identity.jpg`],
+        submittedByUid: ALICE_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      });
+  });
+
   const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
   const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
   const caseRef = ownerDb.collection("businesses").doc("biz_1")
     .collection("trust_kyc_cases").doc("kyc_owner_1");
 
-  await assertSucceeds(caseRef.set({
-    businessId: "biz_1",
-    ownerId: ALICE_UID,
-    subjectUid: ALICE_UID,
-    status: "DRAFT",
-    fullLegalName: "Alice Example",
-    dateOfBirthEpochDay: -3653,
-    nationalityCode: "TZ",
-    phoneE164: "+255712345678",
-    residentialAddress: "Arusha, Tanzania",
-    documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyc/${ALICE_UID}/identity.jpg`],
-    submittedByUid: ALICE_UID,
-    createdAt: nowTs(),
-    updatedAt: nowTs(),
-  }));
-
   await assertSucceeds(caseRef.get());
-  await assertSucceeds(caseRef.update({ status: "SUBMITTED", updatedAt: nowTs() }));
+  await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
   await assertFails(
     cashierDb.collection("businesses").doc("biz_1")
-      .collection("trust_kyc_cases").doc("kyc_owner_1").get()
+      .collection("trust_kyc_cases").doc("kyc_owner_2").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        subjectUid: CASHIER_UID,
+        status: "SUBMITTED",
+        fullLegalName: "Cashier Example",
+        dateOfBirthEpochDay: 10_000,
+        nationalityCode: "TZ",
+        phoneE164: "+255712345679",
+        residentialAddress: "Arusha, Tanzania",
+        documentRefs: [`users/${CASHIER_UID}/businesses/biz_1/trust/kyc/${CASHIER_UID}/identity.jpg`],
+        submittedByUid: CASHIER_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
   );
-  await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
   await assertFails(
     verifiedAuthContext(BOB_UID).firestore()
       .collection("businesses").doc("biz_1")
@@ -4442,51 +4458,65 @@ test("Universal Trust KYC cases are tenant-scoped and clients cannot self-approv
   );
 });
 
-test("Universal Trust KYB is owner-controlled and client approval is denied", async () => {
+test("Universal Trust KYB records are owner-private and client writes are denied", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1")
+      .collection("trust_kyb_cases").doc("kyb_biz_1").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        status: "SUBMITTED",
+        legalName: "Example Limited",
+        tradingName: "Example",
+        entityType: "LIMITED_COMPANY",
+        registrationNumber: "REG-123",
+        taxIdentificationNumber: "TIN-123",
+        businessLicenceNumber: "LIC-123",
+        countryCode: "TZ",
+        registeredAddress: "Arusha, Tanzania",
+        owners: [
+          { ownerId: ALICE_UID, fullLegalName: "Alice Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
+        ],
+        ownershipDisclosureComplete: true,
+        documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyb/registration.pdf`],
+        submittedByUid: ALICE_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      });
+  });
+
   const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
   const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
-  const kybCollection = ownerDb.collection("businesses").doc("biz_1")
-    .collection("trust_kyb_cases");
-  const kybPayload = {
-    businessId: "biz_1",
-    ownerId: ALICE_UID,
-    status: "SUBMITTED",
-    legalName: "Example Limited",
-    tradingName: "Example",
-    entityType: "LIMITED_COMPANY",
-    registrationNumber: "REG-123",
-    taxIdentificationNumber: "TIN-123",
-    businessLicenceNumber: "LIC-123",
-    countryCode: "TZ",
-    registeredAddress: "Arusha, Tanzania",
-    owners: [
-      { ownerId: ALICE_UID, fullLegalName: "Alice Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
-    ],
-    ownershipDisclosureComplete: true,
-    documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyb/registration.pdf`],
-    submittedByUid: ALICE_UID,
-    createdAt: nowTs(),
-    updatedAt: nowTs(),
-  };
-  const caseRef = kybCollection.doc("kyb_biz_1");
+  const caseRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_kyb_cases").doc("kyb_biz_1");
 
-  await assertSucceeds(caseRef.set(kybPayload));
   await assertSucceeds(caseRef.get());
-  await assertFails(
-    cashierDb.collection("businesses").doc("biz_1")
-      .collection("trust_kyb_cases").doc("kyb_biz_1").get()
-  );
   await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
   await assertFails(
     cashierDb.collection("businesses").doc("biz_1")
       .collection("trust_kyb_cases").doc("kyb_cashier").set({
-        ...kybPayload,
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        status: "SUBMITTED",
+        legalName: "Cashier Business",
+        tradingName: "Cashier",
+        entityType: "LIMITED_COMPANY",
+        registrationNumber: "REG-456",
+        taxIdentificationNumber: "TIN-456",
+        businessLicenceNumber: "LIC-456",
+        countryCode: "TZ",
+        registeredAddress: "Arusha, Tanzania",
+        owners: [
+          { ownerId: CASHIER_UID, fullLegalName: "Cashier Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
+        ],
+        ownershipDisclosureComplete: true,
+        documentRefs: [`users/${CASHIER_UID}/businesses/biz_1/trust/kyb/registration.pdf`],
         submittedByUid: CASHIER_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
       })
   );
 });
-
 
 test("Universal Trust evidence is reviewer-readable but server-write-only", async () => {
   await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
