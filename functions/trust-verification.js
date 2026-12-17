@@ -3,6 +3,8 @@
 const crypto = require("node:crypto");
 const {
   CASE_TYPES,
+  normalizeKycSubmission,
+  normalizeKybSubmission,
   normalizeTrustCaseRequest,
   resolveTrustReviewTransition,
   normalizeEvidenceRequest,
@@ -15,6 +17,98 @@ function toHttpsError(HttpsError, code, error) {
 }
 
 function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBusinessMember, storage }) {
+  async function submitTrustKycCase(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to submit KYC verification.");
+
+    let input;
+    try {
+      input = normalizeKycSubmission(request.data, uid);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
+    }
+    await requireBusinessMember(uid, input.businessId);
+
+    const businessRef = db.collection("businesses").doc(input.businessId);
+    const caseRef = businessRef.collection(CASE_TYPES.KYC).doc(`kyc_${crypto.randomUUID()}`);
+    const eventRef = businessRef.collection("trust_verification_events").doc();
+
+    await db.runTransaction(async (transaction) => {
+      const businessSnapshot = await transaction.get(businessRef);
+      if (!businessSnapshot.exists) throw new HttpsError("not-found", "Business not found.");
+      const ownerId = businessSnapshot.get("ownerId");
+      if (!ownerId) throw new HttpsError("failed-precondition", "Business owner scope is missing.");
+
+      transaction.create(caseRef, {
+        ...input,
+        ownerId,
+        status: "SUBMITTED",
+        submittedByUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      transaction.create(eventRef, {
+        businessId: input.businessId,
+        caseId: caseRef.id,
+        caseType: "KYC",
+        action: "CASE_SUBMITTED",
+        previousStatus: "NONE",
+        newStatus: "SUBMITTED",
+        actorUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+
+    return { caseId: caseRef.id, status: "SUBMITTED" };
+  }
+
+  async function submitTrustKybCase(request) {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in to submit KYB verification.");
+
+    let input;
+    try {
+      input = normalizeKybSubmission(request.data, uid);
+    } catch (error) {
+      throw toHttpsError(HttpsError, "invalid-argument", error);
+    }
+    await requireBusinessMember(uid, input.businessId);
+
+    const businessRef = db.collection("businesses").doc(input.businessId);
+    const caseRef = businessRef.collection(CASE_TYPES.KYB).doc(`kyb_${crypto.randomUUID()}`);
+    const eventRef = businessRef.collection("trust_verification_events").doc();
+
+    await db.runTransaction(async (transaction) => {
+      const businessSnapshot = await transaction.get(businessRef);
+      if (!businessSnapshot.exists) throw new HttpsError("not-found", "Business not found.");
+      const ownerId = businessSnapshot.get("ownerId");
+      if (ownerId !== uid) {
+        throw new HttpsError("permission-denied", "Only the registered business owner may submit KYB verification.");
+      }
+
+      transaction.create(caseRef, {
+        ...input,
+        ownerId,
+        status: "SUBMITTED",
+        submittedByUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      transaction.create(eventRef, {
+        businessId: input.businessId,
+        caseId: caseRef.id,
+        caseType: "KYB",
+        action: "CASE_SUBMITTED",
+        previousStatus: "NONE",
+        newStatus: "SUBMITTED",
+        actorUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+
+    return { caseId: caseRef.id, status: "SUBMITTED" };
+  }
+
   async function recordTrustVerificationEvidence(request) {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to record verification evidence.");
@@ -203,7 +297,7 @@ function createTrustVerificationHandlers({ db, FieldValue, HttpsError, requireBu
     return { signedUrl, expiresAt: new Date(expiresAtMs).toISOString() };
   }
 
-  return { recordTrustVerificationEvidence, reviewTrustVerificationCase, getTrustDocumentAccess };
+  return { submitTrustKycCase, submitTrustKybCase, recordTrustVerificationEvidence, reviewTrustVerificationCase, getTrustDocumentAccess };
 }
 
 module.exports = { createTrustVerificationHandlers };
