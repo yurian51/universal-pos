@@ -4429,6 +4429,7 @@ test("Universal Trust KYC cases are tenant-scoped and clients cannot self-approv
   }));
 
   await assertSucceeds(caseRef.get());
+  await assertSucceeds(caseRef.update({ status: "SUBMITTED", updatedAt: nowTs() }));
   await assertFails(
     cashierDb.collection("businesses").doc("biz_1")
       .collection("trust_kyc_cases").doc("kyc_owner_1").get()
@@ -4484,4 +4485,47 @@ test("Universal Trust KYB is owner-controlled and client approval is denied", as
         submittedByUid: CASHIER_UID,
       })
   );
+});
+
+
+test("Universal Trust evidence is reviewer-readable but server-write-only", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const business = db.collection("businesses").doc("biz_1");
+    await business.collection("trust_verification_evidence").doc("evidence_1").set({
+      businessId: "biz_1",
+      caseId: "kyc_1",
+      caseType: "KYC",
+      evidenceType: "DOCUMENT_INSPECTION",
+      outcome: "MATCHED",
+      summaryCode: "IDENTITY_MATCHED",
+      recordedByUid: ALICE_UID,
+      createdAt: nowTs(),
+    });
+    await business.collection("trust_verification_events").doc("event_1").set({
+      businessId: "biz_1",
+      caseId: "kyc_1",
+      caseType: "KYC",
+      action: "EVIDENCE_RECORDED",
+      actorUid: ALICE_UID,
+      createdAt: nowTs(),
+    });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const evidenceRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_verification_evidence").doc("evidence_1");
+  const eventRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_verification_events").doc("event_1");
+
+  await assertSucceeds(evidenceRef.get());
+  await assertSucceeds(eventRef.get());
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_verification_evidence").doc("evidence_1").get()
+  );
+  await assertFails(evidenceRef.set({ businessId: "biz_1", outcome: "VERIFIED" }));
+  await assertFails(eventRef.set({ businessId: "biz_1", action: "APPROVE" }));
 });
