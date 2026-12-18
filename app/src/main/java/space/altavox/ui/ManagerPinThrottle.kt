@@ -6,7 +6,9 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class PinVerifyAttemptResult(
     val matched: Boolean,
-    val lockedRemainingSeconds: Int = 0
+    val lockedRemainingSeconds: Int = 0,
+    val failureCountInWindow: Int = 0,
+    val justLockedOut: Boolean = false
 )
 
 /**
@@ -20,6 +22,11 @@ class ManagerPinThrottle(
 ) {
     private val failedAttempts = AtomicInteger(0)
     private val lockedUntilMs = AtomicLong(0L)
+    private val totalFailures = AtomicInteger(0)
+    private val totalLockouts = AtomicInteger(0)
+
+    fun totalFailureCount(): Int = totalFailures.get()
+    fun totalLockoutCount(): Int = totalLockouts.get()
 
     fun remainingLockoutSeconds(): Int {
         val now = clockMs()
@@ -31,7 +38,12 @@ class ManagerPinThrottle(
     fun recordOutcome(matched: Boolean): PinVerifyAttemptResult {
         val remainingBefore = remainingLockoutSeconds()
         if (remainingBefore > 0) {
-            return PinVerifyAttemptResult(matched = false, lockedRemainingSeconds = remainingBefore)
+            return PinVerifyAttemptResult(
+                matched = false,
+                lockedRemainingSeconds = remainingBefore,
+                failureCountInWindow = failedAttempts.get(),
+                justLockedOut = false
+            )
         }
         val now = clockMs()
         if (matched) {
@@ -39,24 +51,38 @@ class ManagerPinThrottle(
             lockedUntilMs.set(0L)
             return PinVerifyAttemptResult(matched = true, lockedRemainingSeconds = 0)
         }
+        totalFailures.incrementAndGet()
         val failures = failedAttempts.incrementAndGet()
         return if (failures >= maxAttempts) {
             val until = now + lockoutMillis
             lockedUntilMs.set(until)
             failedAttempts.set(0)
+            totalLockouts.incrementAndGet()
             PinVerifyAttemptResult(
                 matched = false,
-                lockedRemainingSeconds = ((lockoutMillis + 999L) / 1000L).toInt()
+                lockedRemainingSeconds = ((lockoutMillis + 999L) / 1000L).toInt(),
+                failureCountInWindow = maxAttempts,
+                justLockedOut = true
             )
         } else {
-            PinVerifyAttemptResult(matched = false, lockedRemainingSeconds = 0)
+            PinVerifyAttemptResult(
+                matched = false,
+                lockedRemainingSeconds = 0,
+                failureCountInWindow = failures,
+                justLockedOut = false
+            )
         }
     }
 
     fun verify(storedHashOrPin: String, candidatePin: String): PinVerifyAttemptResult {
         val remaining = remainingLockoutSeconds()
         if (remaining > 0) {
-            return PinVerifyAttemptResult(matched = false, lockedRemainingSeconds = remaining)
+            return PinVerifyAttemptResult(
+                matched = false,
+                lockedRemainingSeconds = remaining,
+                failureCountInWindow = failedAttempts.get(),
+                justLockedOut = false
+            )
         }
         val matched = ManagerPinCodec.verifyPin(storedHashOrPin, candidatePin)
         return recordOutcome(matched)

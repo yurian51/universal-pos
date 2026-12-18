@@ -230,20 +230,38 @@ enum class PosPermission(val label: String) {
     TRUST_MANAGE_RISK("Manage Risk Assessments & Sanctions Overrides"),
     TRUST_VIEW_DOCUMENTS("Decrypt & Inspect Sensitive Identity Documents"),
     TRUST_EXPORT_AUDIT("Export Compliance & Audit Trails"),
-    TRUST_MANAGE_SETTINGS("Manage Trust Policies, Providers & Retention")
+    TRUST_MANAGE_SETTINGS("Manage Trust Policies, Providers & Retention"),
+    SMS_VIEW("View SMS History, Queue & Delivery Status"),
+    SMS_SEND("Send Single Transactional SMS"),
+    SMS_SEND_BULK("Send Bulk SMS Campaigns"),
+    SMS_MANAGE_TEMPLATES("Manage SMS Templates"),
+    SMS_VIEW_REPORTS("View SMS Usage & Analytics"),
+    SMS_MANAGE_SETTINGS("Connect & Configure UPESI SMS"),
+    SMS_MANAGE_SENDER_IDS("Manage SMS Sender IDs"),
+    SMS_MANAGE_RESELLER("Manage Platform SMS Reseller Accounts")
 }
 
 object RolePermissionMatrix {
+    private val TENANT_ALL_PERMISSIONS: Set<PosPermission> =
+        PosPermission.entries.toSet() - PosPermission.SMS_MANAGE_RESELLER
+
     fun defaultPermissionsFor(role: PosRole): Set<PosPermission> = when (role) {
         PosRole.PLATFORM_SUPER_ADMIN -> emptySet()
         PosRole.ORGANIZATION_OWNER,
         PosRole.BUSINESS_OWNER,
-        PosRole.ADMIN -> PosPermission.entries.toSet()
+        PosRole.ADMIN -> TENANT_ALL_PERMISSIONS
 
-        PosRole.GENERAL_MANAGER -> PosPermission.entries.toSet() - PosPermission.MANAGE_SETTINGS
+        PosRole.GENERAL_MANAGER -> TENANT_ALL_PERMISSIONS - setOf(
+            PosPermission.MANAGE_SETTINGS,
+            PosPermission.SMS_MANAGE_SETTINGS
+        )
 
-        PosRole.MANAGER -> PosPermission.entries.toSet() -
-            setOf(PosPermission.MANAGE_SETTINGS, PosPermission.MANAGE_EMPLOYEES, PosPermission.TRUST_MANAGE_SETTINGS)
+        PosRole.MANAGER -> TENANT_ALL_PERMISSIONS - setOf(
+            PosPermission.MANAGE_SETTINGS,
+            PosPermission.MANAGE_EMPLOYEES,
+            PosPermission.TRUST_MANAGE_SETTINGS,
+            PosPermission.SMS_MANAGE_SETTINGS
+        )
 
         PosRole.BRANCH_MANAGER -> setOf(
             PosPermission.VIEW_SALES,
@@ -288,7 +306,11 @@ object RolePermissionMatrix {
             PosPermission.TRUST_SUBMIT_KYC,
             PosPermission.TRUST_SUBMIT_KYB,
             PosPermission.TRUST_REVIEW_CASES,
-            PosPermission.TRUST_VIEW_DOCUMENTS
+            PosPermission.TRUST_VIEW_DOCUMENTS,
+            PosPermission.SMS_VIEW,
+            PosPermission.SMS_SEND,
+            PosPermission.SMS_MANAGE_TEMPLATES,
+            PosPermission.SMS_VIEW_REPORTS
         )
 
         PosRole.FINANCE_MANAGER,
@@ -313,7 +335,10 @@ object RolePermissionMatrix {
             PosPermission.PAPER_REPORTS_VIEW,
             PosPermission.PAPER_AUDIT_VIEW,
             PosPermission.TRUST_VIEW,
-            PosPermission.TRUST_EXPORT_AUDIT
+            PosPermission.TRUST_EXPORT_AUDIT,
+            PosPermission.SMS_VIEW,
+            PosPermission.SMS_SEND,
+            PosPermission.SMS_VIEW_REPORTS
         )
 
         PosRole.INVENTORY_MANAGER,
@@ -335,7 +360,8 @@ object RolePermissionMatrix {
             PosPermission.PAPER_ADJUSTMENT_CREATE,
             PosPermission.PAPER_COST_VIEW,
             PosPermission.PAPER_REPORTS_VIEW,
-            PosPermission.PAPER_AUDIT_VIEW
+            PosPermission.PAPER_AUDIT_VIEW,
+            PosPermission.SMS_VIEW
         )
 
         PosRole.PROCUREMENT_OFFICER -> setOf(
@@ -350,7 +376,8 @@ object RolePermissionMatrix {
             PosPermission.PAPER_INVENTORY_VIEW,
             PosPermission.PAPER_PURCHASE_CREATE,
             PosPermission.PAPER_COST_VIEW,
-            PosPermission.PAPER_REPORTS_VIEW
+            PosPermission.PAPER_REPORTS_VIEW,
+            PosPermission.SMS_VIEW
         )
 
         PosRole.CASHIER -> setOf(
@@ -367,7 +394,9 @@ object RolePermissionMatrix {
             PosPermission.PAPER_CONSUMPTION_VIEW,
             PosPermission.PAPER_CONSUMPTION_RECORD,
             PosPermission.PAPER_OFFICE_USAGE_CREATE,
-            PosPermission.TRUST_SUBMIT_KYC
+            PosPermission.TRUST_SUBMIT_KYC,
+            PosPermission.SMS_VIEW,
+            PosPermission.SMS_SEND
         )
 
         PosRole.SALESPERSON -> setOf(
@@ -383,7 +412,9 @@ object RolePermissionMatrix {
             PosPermission.PAPER_INVENTORY_VIEW,
             PosPermission.PAPER_CONSUMPTION_VIEW,
             PosPermission.PAPER_CONSUMPTION_RECORD,
-            PosPermission.TRUST_SUBMIT_KYC
+            PosPermission.TRUST_SUBMIT_KYC,
+            PosPermission.SMS_VIEW,
+            PosPermission.SMS_SEND
         )
 
         PosRole.AUDITOR -> setOf(
@@ -402,7 +433,9 @@ object RolePermissionMatrix {
             PosPermission.PAPER_REPORTS_VIEW,
             PosPermission.PAPER_AUDIT_VIEW,
             PosPermission.TRUST_VIEW,
-            PosPermission.TRUST_EXPORT_AUDIT
+            PosPermission.TRUST_EXPORT_AUDIT,
+            PosPermission.SMS_VIEW,
+            PosPermission.SMS_VIEW_REPORTS
         )
 
         PosRole.CUSTOMER_SUPPORT -> setOf(
@@ -414,7 +447,9 @@ object RolePermissionMatrix {
             PosPermission.PAPER_INVENTORY_VIEW,
             PosPermission.PAPER_CONSUMPTION_VIEW,
             PosPermission.TRUST_VIEW,
-            PosPermission.TRUST_SUBMIT_KYC
+            PosPermission.TRUST_SUBMIT_KYC,
+            PosPermission.SMS_VIEW,
+            PosPermission.SMS_SEND
         )
 
         PosRole.COMPLIANCE_OFFICER -> setOf(
@@ -468,11 +503,11 @@ object RolePermissionMatrix {
             parsedRole == PosRole.BUSINESS_OWNER ||
             parsedRole == PosRole.ADMIN
         ) {
-            return PosPermission.entries.toSet()
+            return TENANT_ALL_PERMISSIONS
         }
         if (member.permissions.isNotEmpty()) {
             return member.permissions.mapNotNull { name ->
-                PosPermission.entries.firstOrNull { it.name == name }
+                PosPermission.entries.firstOrNull { it.name == name && it != PosPermission.SMS_MANAGE_RESELLER }
             }.toSet()
         }
         return parsedRole?.let { defaultPermissionsFor(it) } ?: emptySet()
@@ -480,6 +515,8 @@ object RolePermissionMatrix {
 
     fun hasPermission(member: BusinessMember?, permission: PosPermission): Boolean {
         if (member == null || !member.isActive) return false
+        // Platform reseller control is claim-scoped only, never granted via tenant RBAC.
+        if (permission == PosPermission.SMS_MANAGE_RESELLER) return false
         val parsedRole = resolveRole(member.role)
         // Platform authority is claim/session scoped and cannot authorize tenant RBAC.
         if (parsedRole == PosRole.PLATFORM_SUPER_ADMIN) return false

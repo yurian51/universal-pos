@@ -49,9 +49,7 @@ class PosViewModelCrashRegressionTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         appContext = ApplicationProvider.getApplicationContext()
-        if (FirebaseApp.getApps(appContext).isEmpty()) {
-            FirebaseApp.initializeApp(appContext)
-        }
+        space.altavox.testing.TestFirebaseBootstrap.ensureInitialized(appContext)
         posDb = Room.inMemoryDatabaseBuilder(appContext, PosDatabase::class.java)
             .allowMainThreadQueries()
             .setQueryExecutor(Runnable::run)

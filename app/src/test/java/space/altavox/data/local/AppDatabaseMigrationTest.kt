@@ -410,6 +410,79 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration25To26CreatesV2TablesAndPreservesOfflineSales() {
+        withRawDatabase { db ->
+            db.execSQL(
+                "CREATE TABLE offline_sale_queue (" +
+                    "localId TEXT PRIMARY KEY NOT NULL, " +
+                    "businessId TEXT NOT NULL, " +
+                    "receiptNumber TEXT NOT NULL)"
+            )
+            db.execSQL("INSERT INTO offline_sale_queue VALUES ('loc_25', 'biz1', 'OFF-000025')")
+
+            AppDatabase.MIGRATION_25_26.migrate(db)
+            AppDatabase.MIGRATION_25_26.migrate(db)
+
+            val saleCols = db.query("PRAGMA table_info(offline_sale_queue)").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            assertTrue("nextAttemptEpochMs" in saleCols)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue("security_events" in tables)
+            assertTrue("automation_rules" in tables)
+            assertTrue("automation_run_history" in tables)
+
+            db.query("SELECT nextAttemptEpochMs FROM offline_sale_queue WHERE localId='loc_25'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0L, c.getLong(0))
+            }
+        }
+    }
+
+    @Test
+    fun migration26To27CreatesSmsTablesAndUniqueIndices() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_26_27.migrate(db)
+            AppDatabase.MIGRATION_26_27.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "sms_records",
+                "sms_templates",
+                "sms_automation_rules",
+                "sms_business_configs"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue("index_sms_records_businessId_reference" in indices)
+            assertTrue("index_sms_templates_businessId_code" in indices)
+            assertTrue("index_sms_automation_rules_businessId_ruleKey" in indices)
+
+            val cols = "(localId, businessId, branchId, reference, providerMessageId, providerBulkId, recipientPhone, customerId, customerName, senderId, category, templateCode, messageBody, encoding, partsCount, creditsUsed, estimatedCostMinor, status, providerStatusRaw, failureReason, errorCode, httpStatus, sourceEntityType, sourceEntityId, retryCount, maxRetries, nextAttemptEpochMs, queuedByUid, queuedByName, createdEpochMs, updatedEpochMs, sentEpochMs, deliveredEpochMs)"
+            db.execSQL(
+                "INSERT INTO sms_records $cols VALUES " +
+                    "('s1','biz1','','ref-001','','','255712345678','','','','CUSTOM','','Hello','GSM7',1,0,0,'LOCALLY_QUEUED','','','',0,'','',0,4,0,'','',1000,1000,0,0)"
+            )
+            val duplicateRejected = runCatching {
+                db.execSQL(
+                    "INSERT INTO sms_records $cols VALUES " +
+                        "('s2','biz1','','ref-001','','','255712345678','','','','CUSTOM','','Dup','GSM7',1,0,0,'LOCALLY_QUEUED','','','',0,'','',0,4,0,'','',1000,1000,0,0)"
+                )
+            }.isFailure
+            assertTrue("Unique (businessId, reference) index must reject duplicate reference", duplicateRejected)
+        }
+    }
+
     private fun withRawDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-test-${System.nanoTime()}.db"

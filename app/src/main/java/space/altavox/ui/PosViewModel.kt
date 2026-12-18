@@ -372,7 +372,9 @@ data class PosUiState(
     fun hasPermission(permission: PosPermission): Boolean {
         if (isPlatformAdmin) return true
         if (activeMember != null) return RolePermissionMatrix.hasPermission(activeMember, permission)
-        if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) return true
+        if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) {
+            return permission != PosPermission.SMS_MANAGE_RESELLER
+        }
         return false
     }
 
@@ -1193,7 +1195,8 @@ class PosViewModel @AssistedInject constructor(
         repository = repository,
         activeBizIdFlow = activeBizIdFlow,
         baseStateFlow = uiState,
-        notifyFn = { notify(it) }
+        notifyFn = { notify(it) },
+        appContext = appContext
     )
 
     init {
@@ -1354,11 +1357,14 @@ class PosViewModel @AssistedInject constructor(
     private val managerPinThrottle = ManagerPinThrottle()
 
     fun verifyManagerPin(pin: String, onResult: (Boolean) -> Unit) {
-        val businessId = uiState.value.activeBusiness?.id
+        val state = uiState.value
+        val businessId = state.activeBusiness?.id
         if (businessId.isNullOrBlank()) {
             onResult(false)
             return
         }
+        val actorName = state.activeMember?.displayName ?: state.userProfile?.displayName ?: "Terminal User"
+        val branchId = state.activeBranch?.id.orEmpty()
         val lockoutSec = managerPinThrottle.remainingLockoutSeconds()
         if (lockoutSec > 0) {
             notify("Too many wrong PIN attempts. Try again in ${lockoutSec}s")
@@ -1369,6 +1375,22 @@ class PosViewModel @AssistedInject constructor(
             val result = repository.verifyManagerOverridePin(businessId, pin.trim())
             val matched = result.getOrDefault(false)
             val attempt = managerPinThrottle.recordOutcome(matched)
+            if (!matched && result.isSuccess) {
+                repository.recordSecurityEvent(
+                    businessId = businessId,
+                    branchId = branchId,
+                    eventType = if (attempt.justLockedOut) "PIN_LOCKOUT" else "PIN_FAILED",
+                    severity = if (attempt.justLockedOut) "CRITICAL" else "WARNING",
+                    actorName = actorName,
+                    entityType = "MANAGER_PIN",
+                    entityId = branchId.ifBlank { businessId },
+                    summary = if (attempt.justLockedOut) {
+                        "Manager PIN locked for ${attempt.lockedRemainingSeconds}s after repeated failed attempts by $actorName"
+                    } else {
+                        "Failed Manager Override PIN attempt (${attempt.failureCountInWindow}) by $actorName"
+                    }
+                )
+            }
             if (attempt.lockedRemainingSeconds > 0) {
                 notify("Too many wrong PIN attempts. Locked for ${attempt.lockedRemainingSeconds}s")
             } else {
@@ -2487,6 +2509,33 @@ class PosViewModel @AssistedInject constructor(
                             actorName = actorName
                         )
                     }
+                    if (saleCustomerPhone.isNotBlank() && totals.totalMinor > 0L) {
+                        val smsLangSw = state.language == "sw"
+                        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val smsRepo = space.altavox.data.sms.SmsRepository.createStandalone(appContext)
+                                smsRepo.dispatchAutomatedEventIfEligible(
+                                    businessId = biz.id,
+                                    branchId = branch.id,
+                                    category = space.altavox.domain.sms.SmsCategory.SALES_RECEIPT,
+                                    rawPhone = saleCustomerPhone,
+                                    customerId = saleCustomer?.id.orEmpty(),
+                                    customerName = saleCustomerName.ifBlank { "Customer" },
+                                    sourceEntityType = "SALE",
+                                    sourceEntityId = saleDocId,
+                                    variables = mapOf(
+                                        "business_name" to biz.name,
+                                        "customer_name" to saleCustomerName.ifBlank { "Customer" },
+                                        "receipt_number" to receiptNum,
+                                        "currency" to biz.currency,
+                                        "amount" to MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency)
+                                    ),
+                                    isSwahili = smsLangSw,
+                                    respectQuietHours = false
+                                )
+                            }
+                        }
+                    }
 
                     val receiptSale = Sale(
                         id = saleDocId,
@@ -3537,6 +3586,84 @@ class PosViewModel @AssistedInject constructor(
                     language = language,
                     force = false
                 )
+                val activeBizPhone = uiState.value.activeBusiness?.phone.orEmpty()
+                val lowItem = products.filter {
+                    !it.isService && it.isActive && it.stockQty <= it.minStockLevel.coerceAtLeast(1L)
+                }.minByOrNull { it.stockQty }
+                if (lowItem != null) {
+                    space.altavox.data.sms.SmsRepository.createStandalone(appContext)
+                        .dispatchAutomatedEventIfEligible(
+                            businessId = businessId,
+                            branchId = lowItem.branchId,
+                            category = space.altavox.domain.sms.SmsCategory.LOW_STOCK_ALERT,
+                            rawPhone = activeBizPhone,
+                            sourceEntityType = "PRODUCT",
+                            sourceEntityId = lowItem.id,
+                            variables = mapOf(
+                                "business_name" to businessName,
+                                "product_name" to lowItem.name,
+                                "qty" to lowItem.stockQty.toString(),
+                                "min_qty" to lowItem.minStockLevel.coerceAtLeast(1L).toString()
+                            ),
+                            isSwahili = language == "sw",
+                            respectQuietHours = true
+                        )
+                }
+            }
+        }
+    }
+
+    fun sendCloudDebtReminderSms(
+        customer: Customer,
+        phone: String,
+        message: String,
+        saleId: String = ""
+    ) {
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch
+        if (!state.hasPermission(PosPermission.SMS_SEND)) {
+            notify("Permission denied: SMS_SEND required")
+            return
+        }
+        val actorName = state.activeMember?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val smsRepo = space.altavox.data.sms.SmsRepository.createStandalone(appContext)
+            smsRepo.ensureDefaultsSeeded(biz.id)
+            val result = smsRepo.enqueueAndAttemptSend(
+                businessId = biz.id,
+                branchId = branch?.id.orEmpty(),
+                rawPhone = phone,
+                message = message,
+                category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
+                templateCode = "DEBT_REMINDER",
+                customerId = customer.id,
+                customerName = customer.name,
+                sourceEntityType = "DEBT_REMINDER",
+                sourceEntityId = saleId.ifBlank { customer.id },
+                queuedByUid = currentUserId,
+                queuedByName = actorName
+            )
+            result.onSuccess { outcome ->
+                suite.logDebtFollowUp(
+                    space.altavox.domain.model.DebtFollowUpAction(
+                        businessId = biz.id,
+                        customerId = customer.id,
+                        customerName = customer.name,
+                        saleId = saleId,
+                        channel = "UPESI_SMS",
+                        outcome = if (outcome.sentImmediately) "REMINDER_SENT" else "QUEUED_OFFLINE",
+                        messagePreview = message,
+                        note = outcome.userMessage,
+                        actionEpochMs = System.currentTimeMillis()
+                    )
+                )
+                if (!outcome.sentImmediately) {
+                    space.altavox.nativebridge.services.SmsSyncScheduler(appContext).enqueueImmediateDrain(biz.id)
+                }
+                notify(outcome.userMessage)
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to queue UPESI SMS reminder")
             }
         }
     }

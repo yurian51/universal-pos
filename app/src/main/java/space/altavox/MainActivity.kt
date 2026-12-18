@@ -64,6 +64,7 @@ import space.altavox.ui.auth.AuthViewModel
 import space.altavox.ui.auth.configureAppCheck
 import space.altavox.ui.navigation.PosAppScaffold
 import space.altavox.ui.screens.BusinessSetupScreen
+import space.altavox.ui.screens.CloudSetupGuideScreen
 import space.altavox.ui.components.UniversalPosLaunchSplash
 import space.altavox.ui.components.WorkspaceLoadingScreen
 import space.altavox.ui.theme.LocalPosColors
@@ -75,7 +76,10 @@ import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
@@ -175,6 +179,7 @@ fun AppNavigation(
     onWarmWorkspaceServices: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    var recheckTrigger by remember { mutableStateOf(0) }
     var firebaseReady by remember(isFirebaseInitialized, context) {
         mutableStateOf(
             isFirebaseInitialized ?: runCatching {
@@ -182,19 +187,22 @@ fun AppNavigation(
             }.getOrDefault(false).let { if (it) true else null }
         )
     }
-    LaunchedEffect(isFirebaseInitialized, context) {
+    LaunchedEffect(isFirebaseInitialized, context, recheckTrigger) {
         if (isFirebaseInitialized != null) {
             firebaseReady = isFirebaseInitialized
             return@LaunchedEffect
         }
         if (firebaseReady == true) return@LaunchedEffect
-        kotlinx.coroutines.withTimeoutOrNull(4_000L) { AppCheckCoordinator.awaitAppCheckReady() }
-        firebaseReady = withContext(Dispatchers.IO) {
+        val initialized = withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
             runCatching {
-                FirebaseApp.getApps(context.applicationContext).isNotEmpty() ||
-                    FirebaseApp.initializeApp(context.applicationContext) != null
+                FirebaseApp.getApps(appCtx).isNotEmpty() || FirebaseApp.initializeApp(appCtx) != null
             }.getOrDefault(false)
         }
+        if (initialized) {
+            kotlinx.coroutines.withTimeoutOrNull(1_500L) { AppCheckCoordinator.awaitAppCheckReady() }
+        }
+        firebaseReady = initialized
     }
     when (firebaseReady) {
         null -> {
@@ -202,7 +210,13 @@ fun AppNavigation(
             return
         }
         false -> {
-            MissingFirebaseConfigScreen()
+            CloudSetupGuideScreen(
+                isSwahili = prefs.preferredLanguage == "sw",
+                onRecheckConfig = {
+                    firebaseReady = null
+                    recheckTrigger += 1
+                }
+            )
             return
         }
         true -> Unit
@@ -225,12 +239,17 @@ fun AppNavigation(
                 if (!workspaceWarm) {
                     withContext(Dispatchers.IO) {
                         val appCtx = context.applicationContext
-                        runCatching { AppDatabase.getInstance(appCtx) }
-                        runCatching {
-                            val dbId = appCtx.getString(R.string.firestore_database_id)
-                            FirebaseFirestore.getInstance(dbId)
+                        coroutineScope {
+                            val dbWarmup = async { runCatching { AppDatabase.getInstance(appCtx) } }
+                            val firestoreWarmup = async {
+                                runCatching {
+                                    val dbId = appCtx.getString(R.string.firestore_database_id)
+                                    FirebaseFirestore.getInstance(dbId)
+                                }
+                            }
+                            val servicesWarmup = async { runCatching { onWarmWorkspaceServices() } }
+                            awaitAll(dbWarmup, firestoreWarmup, servicesWarmup)
                         }
-                        runCatching { onWarmWorkspaceServices() }
                     }
                     workspaceWarm = true
                 }
@@ -419,39 +438,6 @@ private fun BootstrapRecoveryScreen(
     }
 }
 
-@Composable
-private fun MissingFirebaseConfigScreen() {
-    val posColors = LocalPosColors.current
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = AppBrand.APP_NAME,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Firebase configuration required",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "Firebase configuration is missing from this build. Set GOOGLE_SERVICES_JSON_BASE64 in the local or CI environment and rebuild with the Firebase config build helper to enable Google Sign-In, cloud sync, and AI features.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = posColors.mutedText
-            )
-        }
-    }
-}
 
 private fun Context.networkConnectivityFlow(): Flow<Boolean> = callbackFlow {
     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

@@ -163,6 +163,7 @@ data class OfflineSaleQueueEntity(
     val lastError: String = "",
     @ColumnInfo(defaultValue = "''") val requestFingerprint: String = "",
     @ColumnInfo(defaultValue = "''") val cashSessionId: String = "",
+    @ColumnInfo(defaultValue = "0") val nextAttemptEpochMs: Long = 0L,
     val createdEpochMs: Long = System.currentTimeMillis()
 )
 
@@ -466,3 +467,183 @@ data class OfflineDebtPaymentQueueEntity(
     val lastError: String = "",
     val createdEpochMs: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "security_events",
+    indices = [
+        Index(value = ["businessId", "createdEpochMs"]),
+        Index(value = ["businessId", "eventType", "createdEpochMs"])
+    ]
+)
+data class SecurityEventEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val branchId: String = "",
+    val eventType: String,
+    val severity: String = "WARNING",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val entityType: String = "",
+    val entityId: String = "",
+    val summary: String = "",
+    val prevHash: String = "",
+    val entryHash: String = "",
+    val createdEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "automation_rules",
+    indices = [
+        Index(value = ["businessId", "enabled"]),
+        Index(value = ["businessId", "ruleType"])
+    ]
+)
+data class AutomationRuleEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val ruleType: String,
+    val title: String,
+    val description: String = "",
+    val enabled: Boolean = true,
+    val thresholdValue: Long = 0L,
+    val cooldownMinutes: Long = 60L,
+    val requiresApproval: Boolean = false,
+    val lastEvaluatedEpochMs: Long = 0L,
+    val lastTriggeredEpochMs: Long = 0L,
+    val lastStatus: String = "READY",
+    val lastResultSummary: String = "",
+    val updatedByUid: String = "",
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "automation_run_history",
+    indices = [
+        Index(value = ["businessId", "executedEpochMs"]),
+        Index(value = ["businessId", "ruleId", "executedEpochMs"])
+    ]
+)
+data class AutomationRunHistoryEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val ruleId: String,
+    val ruleType: String,
+    val status: String,
+    val matchedCount: Int = 0,
+    val actionSummary: String = "",
+    val errorMessage: String = "",
+    val retryCount: Int = 0,
+    val executedByUid: String = "",
+    val executedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "sms_records",
+    indices = [
+        Index(value = ["businessId", "createdEpochMs"]),
+        Index(value = ["businessId", "status"]),
+        Index(value = ["businessId", "category"]),
+        Index(value = ["businessId", "reference"], unique = true)
+    ]
+)
+data class SmsRecordEntity(
+    @PrimaryKey val localId: String,
+    val businessId: String,
+    val branchId: String = "",
+    val reference: String,
+    val providerMessageId: String = "",
+    val providerBulkId: String = "",
+    val recipientPhone: String,
+    val customerId: String = "",
+    val customerName: String = "",
+    val senderId: String = "",
+    val category: String,
+    val templateCode: String = "",
+    val messageBody: String,
+    val encoding: String = "GSM7",
+    val partsCount: Int = 1,
+    val creditsUsed: Int = 0,
+    val estimatedCostMinor: Long = 0L,
+    val status: String,
+    val providerStatusRaw: String = "",
+    val failureReason: String = "",
+    val errorCode: String = "",
+    val httpStatus: Int = 0,
+    val sourceEntityType: String = "",
+    val sourceEntityId: String = "",
+    val retryCount: Int = 0,
+    val maxRetries: Int = 5,
+    val nextAttemptEpochMs: Long = 0L,
+    val queuedByUid: String = "",
+    val queuedByName: String = "",
+    val createdEpochMs: Long = System.currentTimeMillis(),
+    val updatedEpochMs: Long = System.currentTimeMillis(),
+    val sentEpochMs: Long = 0L,
+    val deliveredEpochMs: Long = 0L
+)
+
+@Entity(
+    tableName = "sms_templates",
+    indices = [
+        Index(value = ["businessId", "code"], unique = true)
+    ]
+)
+data class SmsTemplateEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val code: String,
+    val titleEn: String,
+    val titleSw: String,
+    val category: String,
+    val bodyEn: String,
+    val bodySw: String,
+    val isSystemProtected: Boolean = false,
+    val isActive: Boolean = true,
+    val updatedByUid: String = "",
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "sms_automation_rules",
+    indices = [
+        Index(value = ["businessId", "ruleKey"], unique = true)
+    ]
+)
+data class SmsAutomationRuleEntity(
+    @PrimaryKey val id: String,
+    val businessId: String,
+    val ruleKey: String,
+    val titleEn: String,
+    val titleSw: String,
+    val enabled: Boolean = false,
+    val cooldownMinutes: Int = 60,
+    val quietHoursStartEat: Int = 21,
+    val quietHoursEndEat: Int = 7,
+    val branchId: String = "",
+    val recipientOverridePhone: String = "",
+    val updatedByUid: String = "",
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "sms_business_configs")
+data class SmsBusinessConfigEntity(
+    @PrimaryKey val businessId: String,
+    val backendBaseUrl: String = "",
+    val connected: Boolean = false,
+    val providerEnabled: Boolean = false,
+    val usePlatformManagedKey: Boolean = false,
+    val maskedApiKey: String = "",
+    val defaultSenderId: String = "",
+    val senderIdsJson: String = "[]",
+    val cachedBalanceCredits: Double? = null,
+    val cachedBalanceFormatted: String = "",
+    val cachedCurrency: String = "TZS",
+    val sendingPaused: Boolean = false,
+    val accountName: String = "",
+    val environment: String = "",
+    val lastBalanceCheckedEpochMs: Long = 0L,
+    val lastVerifiedEpochMs: Long = 0L,
+    val lastError: String = "",
+    val updatedEpochMs: Long = System.currentTimeMillis()
+)
+

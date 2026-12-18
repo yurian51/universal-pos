@@ -105,7 +105,7 @@ object TreasuryAndRunwayEngine {
         val today = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
         val thirtyDaysAgo = today.minusDays(29)
 
-        val validSales = sales.filter { it.status != "VOIDED" }
+        val validSales = sales.filter { it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED" }
         val bankTotal = bankAccounts.sumOf { it.balanceMinor }
         val drawerCash = openCashSession?.expectedClosingMinor
             ?: trialBalance.firstOrNull { it.accountCode == "1010" }?.netBalanceMinor?.coerceAtLeast(0L)
@@ -121,12 +121,25 @@ object TreasuryAndRunwayEngine {
         val soldProductIds30d = mutableSetOf<String>()
 
         for (sale in validSales) {
-            outputVatMinor += sale.taxMinor.coerceAtLeast(0L)
+            val rawTax = sale.taxMinor.coerceAtLeast(0L)
+            val effectiveTax = if (sale.refundedMinor > 0L && sale.totalMinor > 0L) {
+                val retained = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+                if (retained == 0L) 0L else {
+                    java.math.BigDecimal.valueOf(rawTax)
+                        .multiply(java.math.BigDecimal.valueOf(retained))
+                        .divide(java.math.BigDecimal.valueOf(sale.totalMinor), 0, java.math.RoundingMode.HALF_UP)
+                        .toLong()
+                        .coerceAtLeast(0L)
+                }
+            } else rawTax
+            outputVatMinor += effectiveTax
+
             val saleDate = sale.createdAt?.seconds?.let {
                 Instant.ofEpochSecond(it).atZone(zone).toLocalDate()
             }
             if (saleDate != null && !saleDate.isBefore(thirtyDaysAgo) && !saleDate.isAfter(today)) {
-                sales30dMinor += sale.totalMinor.coerceAtLeast(0L)
+                val netSaleMinor = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+                sales30dMinor += netSaleMinor
                 for (line in sale.items) {
                     val pid = line["productId"] as? String
                     if (!pid.isNullOrBlank()) soldProductIds30d.add(pid)
@@ -200,7 +213,10 @@ object TreasuryAndRunwayEngine {
         // Unpaid sales receivables
         var allocatedSalesReceivable = 0L
         for (sale in validSales) {
-            val unpaid = (sale.totalMinor - sale.paidMinor).coerceAtLeast(sale.dueAmountMinor).coerceAtLeast(0L)
+            val netSaleMinor = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+            val unpaid = (netSaleMinor - sale.paidMinor)
+                .coerceAtLeast(minOf(sale.dueAmountMinor.coerceAtLeast(0L), netSaleMinor))
+                .coerceAtLeast(0L)
             if (unpaid <= 0L) continue
             allocatedSalesReceivable += unpaid
             val idx = bucketIndexForDueDate(sale.dueDateIso)
@@ -308,7 +324,10 @@ object TreasuryAndRunwayEngine {
         val overdueDaysByCustomer = mutableMapOf<String, Long>()
         for (sale in validSales) {
             if (sale.customerId.isBlank()) continue
-            val unpaid = (sale.totalMinor - sale.paidMinor).coerceAtLeast(sale.dueAmountMinor).coerceAtLeast(0L)
+            val netSaleMinor = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+            val unpaid = (netSaleMinor - sale.paidMinor)
+                .coerceAtLeast(minOf(sale.dueAmountMinor.coerceAtLeast(0L), netSaleMinor))
+                .coerceAtLeast(0L)
             if (unpaid <= 0L) continue
             val overdue = CreditControlEngine.daysOverdue(sale.dueDateIso, today) ?: 0L
             if (overdue > (overdueDaysByCustomer[sale.customerId] ?: 0L)) {

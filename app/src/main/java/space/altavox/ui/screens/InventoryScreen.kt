@@ -1875,7 +1875,11 @@ fun InventoryScreen(
                     branches = state.branches,
                     currency = currency,
                     isSwahili = isSw,
-                    hideAmounts = hideAmounts
+                    hideAmounts = hideAmounts,
+                    sales = state.sales,
+                    refunds = state.refunds,
+                    purchases = state.purchases,
+                    stockMovements = state.stockMovements
                 )
             } else if (activeTab == 5) {
                 InventoryStocktakeQueue(

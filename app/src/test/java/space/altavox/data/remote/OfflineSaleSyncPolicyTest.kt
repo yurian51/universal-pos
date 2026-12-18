@@ -222,7 +222,7 @@ class OfflineSaleSyncPolicyTest {
 
     @Test
     fun roomSchemaSnapshotIsExportedForCurrentVersion() {
-        assertEquals(25, APP_DATABASE_VERSION)
+        assertEquals(27, APP_DATABASE_VERSION)
         assertTrue("Expected versionCode >= 4", BuildConfig.VERSION_CODE >= 4)
         val semver = BuildConfig.VERSION_NAME.substringBefore('-').split('.').mapNotNull(String::toIntOrNull)
         assertTrue(

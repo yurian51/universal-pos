@@ -160,6 +160,11 @@ object ReplenishmentEngine {
                     else -> "MEDIUM"
                 }
 
+                val velocityConfidence = when {
+                    sold30d >= 5L -> space.altavox.domain.model.DataConfidence.HISTORICAL_FACT
+                    sold30d > 0L -> space.altavox.domain.model.DataConfidence.STATISTICAL_ESTIMATE
+                    else -> space.altavox.domain.model.DataConfidence.INSUFFICIENT_DATA
+                }
                 ReplenishmentRecommendation(
                     productId = product.id,
                     productName = product.name,
@@ -181,8 +186,10 @@ object ReplenishmentEngine {
                         append("Effective stock $effectiveStock (${product.stockQty} on hand")
                         if (incoming > 0L) append(" + $incoming incoming")
                         append(") vs safety floor $safetyStock.")
+                        if (sold30d == 0L) append(" No 30d sales history; safety-floor estimate.")
                     },
-                    observedSoldUnits30d = sold30d
+                    observedSoldUnits30d = sold30d,
+                    velocityConfidence = velocityConfidence
                 )
             }
             .sortedWith(

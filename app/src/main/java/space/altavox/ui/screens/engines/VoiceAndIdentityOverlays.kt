@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +83,12 @@ import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.QrVerificationResult
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.VoiceActionType
+import space.altavox.domain.search.GlobalReportJumpItem
+import space.altavox.domain.search.GlobalSearchEngine
+import space.altavox.domain.search.GlobalSearchRequest
+import space.altavox.domain.search.SearchCategory
+import space.altavox.domain.search.SearchPermissions
+import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.EngineUiState
 import space.altavox.ui.EngineViewModelDelegate
 import space.altavox.ui.PosUiState
@@ -707,6 +715,10 @@ internal fun PosUiState.canAccessCommandRoute(route: String): Boolean {
             hasPermission(PosPermission.TRUST_VIEW) ||
                 hasPermission(PosPermission.TRUST_SUBMIT_KYC) ||
                 hasPermission(PosPermission.TRUST_SUBMIT_KYB)
+        "SMS_CENTER", "UPESI_SMS", "SMS" ->
+            hasPermission(PosPermission.SMS_VIEW) ||
+                hasPermission(PosPermission.SMS_SEND) ||
+                hasPermission(PosPermission.SMS_MANAGE_SETTINGS)
         else -> false
     }
 }
@@ -735,18 +747,18 @@ fun GlobalCommandSearchDialog(
     onAddProductToCart: (Product) -> Unit,
     onOpenScanner: () -> Unit = {},
     onShowReceipt: (Sale) -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    suiteState: BusinessSuiteUiState? = null
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(SearchCategory.ALL) }
+    var pageLimit by remember { mutableIntStateOf(16) }
     val posColors = LocalPosColors.current
     val currency = posState.activeBusiness?.currency ?: "TZS"
     val isSw = posState.language == "sw"
-    val canCreateSales = posState.canSearchProducts()
-    val canViewSales = posState.canSearchSales()
     val canViewFinancials = posState.hasPermission(PosPermission.ACCESS_FINANCIALS)
-    val canViewCustomers = posState.canSearchCustomers()
-    val canViewSuppliers = posState.canSearchSuppliers()
     val canViewRiskAlerts = posState.canSearchRiskAlerts()
+    val activeBranchId = posState.activeBranch?.id.orEmpty()
 
     val quickCommands = remember(isSw, posState.isPlatformAdmin) {
         buildList {
@@ -771,27 +783,51 @@ fun GlobalCommandSearchDialog(
             add(Triple(if (isSw) "Madeni Bili" else "Bills Due", "REPORTS:BILLS_OUTSTANDING", false))
             add(Triple(if (isSw) "Stoo" else "Stock Summary", "REPORTS:STOCK_VALUATION", false))
             add(Triple(if (isSw) "Universal Trust KYC/KYB" else "Universal Trust (KYC/KYB)", "UNIVERSAL_TRUST", false))
+            add(Triple(if (isSw) "Kituo cha SMS (UPESI)" else "UPESI SMS Center", "SMS_CENTER", false))
         }
     }
 
-    val accessibleCommands = quickCommands.filter { posState.canAccessCommandRoute(it.second) }
-    val matchedCommands = if (query.isBlank()) {
-        accessibleCommands.take(8)
-    } else {
-        accessibleCommands.filter { it.first.contains(query, true) || it.second.contains(query, true) }
+    val accessibleCommands = remember(quickCommands, posState.activeMember, posState.isPlatformAdmin) {
+        quickCommands.filter { posState.canAccessCommandRoute(it.second) }
+            .map { GlobalReportJumpItem(label = it.first, route = it.second, highlighted = it.third) }
     }
-    val matchedProducts = if (canCreateSales) posState.products.filter {
-        query.isBlank() || it.name.contains(query, true) || it.sku.contains(query, true) || it.barcode.contains(query, true)
-    }.take(4) else emptyList()
-    val matchedSales = if (canViewSales) posState.sales.filter {
-        query.isBlank() || it.receiptNumber.contains(query, true) || it.customerName.contains(query, true)
-    }.take(4) else emptyList()
-    val matchedCustomers = if (canViewCustomers) posState.customers.filter {
-        query.isBlank() || it.name.contains(query, true) || it.phone.contains(query, true)
-    }.take(4) else emptyList()
-    val matchedSuppliers = if (canViewSuppliers) posState.suppliers.filter {
-        query.isNotBlank() && (it.name.contains(query, true) || it.phone.contains(query, true))
-    }.take(3) else emptyList()
+    val searchPermissions = remember(posState.activeMember, posState.isPlatformAdmin) {
+        SearchPermissions.fromMember(posState.activeMember, posState.isPlatformAdmin)
+    }
+    val searchResult = remember(
+        query,
+        selectedCategory,
+        pageLimit,
+        activeBranchId,
+        searchPermissions,
+        posState.products,
+        posState.customers,
+        posState.sales,
+        posState.payments,
+        posState.expenses,
+        suiteState?.partyPayments,
+        suiteState?.saleDocuments,
+        accessibleCommands
+    ) {
+        GlobalSearchEngine.search(
+            GlobalSearchRequest(
+                query = query,
+                category = selectedCategory,
+                activeBranchId = activeBranchId,
+                permissions = searchPermissions,
+                limit = pageLimit,
+                products = posState.products,
+                customers = posState.customers,
+                sales = posState.sales,
+                payments = posState.payments,
+                partyPayments = suiteState?.partyPayments.orEmpty(),
+                expenses = posState.expenses,
+                saleDocuments = suiteState?.saleDocuments.orEmpty(),
+                reportCommands = accessibleCommands
+            )
+        )
+    }
+
     val matchedAlerts = if (canViewRiskAlerts) engineState.evaluatedRiskAlerts.filter {
         query.isBlank() || it.title.contains(query, true) || it.explanation.contains(query, true)
     }.take(3) else emptyList()
@@ -806,14 +842,14 @@ fun GlobalCommandSearchDialog(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = posColors.accentBlue)
-                    Text(if (isSw) "Nenda Popote (Go To)" else "Go-To Command Palette")
+                    Text(if (isSw) "Utafutaji Mkuu 2.0" else "Global Search 2.0")
                 }
                 OutlinedButton(
                     onClick = {
                         onDismiss()
                         onOpenScanner()
                     },
-                    modifier = Modifier.testTag("global_search_scan_button")
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("global_search_scan_button")
                 ) {
                     Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -825,118 +861,124 @@ fun GlobalCommandSearchDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        pageLimit = 16
+                    },
                     placeholder = {
                         Text(
-                            if (isSw) "Tafuta bidhaa, risiti, wateja, VAT, P&L..." else "Jump to Day Book, VAT, products, receipts, parties..."
+                            if (isSw) "Tafuta bidhaa, wateja, mauzo, malipo, madeni..." else "Search products, customers, sales, payments, debts..."
                         )
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("global_search_input")
                 )
-                if (matchedCommands.isNotEmpty()) {
-                    Text(
-                        if (isSw) "Njia za Haraka & Ripoti" else "Instant Jump & Reports",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        matchedCommands.forEach { (label, route, highlighted) ->
-                            FilterChip(
-                                selected = highlighted,
-                                onClick = { onJumpToRoute(route); onDismiss() },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                            )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SearchCategory.entries.forEach { cat ->
+                        val count = if (cat == SearchCategory.ALL) {
+                            searchResult.countsByCategory.values.sum()
+                        } else {
+                            searchResult.countsByCategory[cat] ?: 0
                         }
-                    }
-                }
-                if (matchedProducts.isNotEmpty()) {
-                    Text(if (isSw) "Bidhaa (+ POS)" else "Products (Tap to add to POS)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    matchedProducts.forEach { p ->
-                        Surface(
-                            onClick = { onAddProductToCart(p); onJumpToRoute("POS"); onDismiss() },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${p.name} (${p.sku})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text(MoneyFormatter.format(p.sellingPriceMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-                if (matchedSales.isNotEmpty()) {
-                    Text(if (isSw) "Risiti (Bonyeza kuona)" else "Receipts (Tap to preview)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    matchedSales.forEach { s ->
-                        Surface(
+                        FilterChip(
+                            selected = selectedCategory == cat,
                             onClick = {
-                                onShowReceipt(s)
-                                onDismiss()
+                                selectedCategory = cat
+                                pageLimit = 16
                             },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${s.receiptNumber} • ${s.customerName.ifBlank { "Walk-in" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Text(MoneyFormatter.format(s.totalMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-                if (matchedCustomers.isNotEmpty()) {
-                    Text(if (isSw) "Wateja" else "Customers", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    matchedCustomers.forEach { c ->
-                        Surface(
-                            onClick = {
-                                onJumpToRoute(
-                                    if (canViewFinancials && c.outstandingBalanceMinor > 0L) "TREASURY" else "CRM_SUPPLY"
+                            label = {
+                                Text(
+                                    "${if (isSw) cat.labelSw else cat.labelEn} ($count)",
+                                    style = MaterialTheme.typography.labelSmall
                                 )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("global_search_cat_${cat.name.lowercase()}")
+                        )
+                    }
+                }
+                if (activeBranchId.isNotBlank()) {
+                    Text(
+                        if (isSw) "Tawi: ${posState.activeBranch?.name ?: activeBranchId}" else "Branch scope: ${posState.activeBranch?.name ?: activeBranchId}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = posColors.mutedText
+                    )
+                }
+                if (searchResult.items.isEmpty()) {
+                    Text(
+                        if (isSw) "Hakuna matokeo yanayolingana na utafutaji au ruhusa zako." else "No results match this query within your active branch and role permissions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                } else {
+                    searchResult.items.forEach { item ->
+                        Surface(
+                            onClick = {
+                                when {
+                                    item.category == SearchCategory.PRODUCTS && item.productId != null -> {
+                                        val prod = posState.products.firstOrNull { it.id == item.productId }
+                                        if (prod != null) onAddProductToCart(prod)
+                                        onJumpToRoute("POS")
+                                    }
+                                    item.category == SearchCategory.SALES && item.saleId != null -> {
+                                        val sale = posState.sales.firstOrNull { it.id == item.saleId }
+                                        if (sale != null) onShowReceipt(sale) else onJumpToRoute(item.route)
+                                    }
+                                    else -> onJumpToRoute(item.route)
+                                }
                                 onDismiss()
                             },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
                         ) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${c.name} ${if (c.phone.isNotBlank()) "(${c.phone})" else ""}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                if (canViewFinancials) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(item.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    Text(item.subtitle, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    item.amountMinor?.let { amt ->
+                                        if (canViewFinancials || item.category == SearchCategory.PRODUCTS || item.category == SearchCategory.SALES) {
+                                            Text(
+                                                MoneyFormatter.format(amt, currency),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        if (c.outstandingBalanceMinor > 0L) MoneyFormatter.format(c.outstandingBalanceMinor, currency) else "OK",
+                                        item.badge.ifBlank { item.category.labelEn },
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = if (c.outstandingBalanceMinor > 0L) posColors.warning else posColors.success,
-                                        fontWeight = FontWeight.Bold
+                                        color = posColors.accentBlue
                                     )
                                 }
                             }
                         }
                     }
                 }
-                if (matchedSuppliers.isNotEmpty()) {
-                    Text(if (isSw) "Wasambazaji" else "Suppliers", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    matchedSuppliers.forEach { sup ->
-                        Surface(
-                            onClick = { onJumpToRoute("CRM_SUPPLY"); onDismiss() },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(sup.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                if (canViewFinancials) {
-                                    Text(MoneyFormatter.format(sup.outstandingBalanceMinor, currency), style = MaterialTheme.typography.labelSmall, fontFamily = JetBrainsMonoFamily)
-                                }
+                if (searchResult.hasMore) {
+                    OutlinedButton(
+                        onClick = { pageLimit += 20 },
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("global_search_load_more_button")
+                    ) {
+                        Text(
+                            if (isSw) {
+                                "Onyesha Zaidi (${searchResult.items.size}/${searchResult.totalMatches})"
+                            } else {
+                                "Show More (${searchResult.items.size}/${searchResult.totalMatches})"
                             }
-                        }
+                        )
                     }
                 }
-                if (matchedAlerts.isNotEmpty()) {
+                if (matchedAlerts.isNotEmpty() && selectedCategory == SearchCategory.ALL) {
                     Text(if (isSw) "Tahadhari za Hatari" else "Risk Alerts", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = posColors.warning)
                     matchedAlerts.forEach { a ->
                         Surface(
@@ -952,7 +994,9 @@ fun GlobalCommandSearchDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(if (isSw) "Funga" else "Close") }
+            TextButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Text(if (isSw) "Funga" else "Close")
+            }
         }
     )
 }

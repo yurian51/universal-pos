@@ -94,10 +94,13 @@ ksp {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
-// The Firebase config is injected only for each build invocation, so always regenerate its resources.
+// The Firebase config is injected only for each build invocation, so always regenerate when a config file exists.
 tasks.configureEach {
   if (name.endsWith("GoogleServices")) {
-    outputs.upToDateWhen { false }
+    val hasGoogleServices = file("google-services.json").exists() ||
+      file("src/debug/google-services.json").exists() ||
+      file("src/release/google-services.json").exists()
+    outputs.upToDateWhen { !hasGoogleServices }
   }
 }
 
@@ -177,6 +180,8 @@ dependencies {
 
 tasks.withType<Test> {
   failFast = false
+  maxParallelForks = 1
+  jvmArgs("-Xmx1536m", "-XX:+UseG1GC")
   timeout.set(Duration.ofMinutes(10))
   testLogging {
     events("passed", "failed", "skipped")

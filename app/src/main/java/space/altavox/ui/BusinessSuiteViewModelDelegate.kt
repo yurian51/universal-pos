@@ -79,7 +79,8 @@ class BusinessSuiteViewModelDelegate(
     private val repository: PosRepository,
     activeBizIdFlow: StateFlow<String>,
     private val baseStateFlow: StateFlow<PosUiState>,
-    private val notifyFn: (String) -> Unit
+    private val notifyFn: (String) -> Unit,
+    private val appContext: android.content.Context? = null
 ) {
     private val suiteRepo = repository.suiteRepo
     private val staffRepo = repository.staffGovernanceRepo
@@ -212,6 +213,35 @@ class BusinessSuiteViewModelDelegate(
                 actorRole = actorRole
             ).onSuccess { docNum ->
                 notifyFn("Saved $docNum")
+                val ctx = appContext
+                val customer = base.customers.firstOrNull { it.id == doc.customerId }
+                val phone = doc.customerPhone.ifBlank { customer?.phone.orEmpty() }
+                if (ctx != null && phone.isNotBlank() && doc.docType.contains("INVOICE", ignoreCase = true)) {
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            space.altavox.data.sms.SmsRepository.createStandalone(ctx)
+                                .dispatchAutomatedEventIfEligible(
+                                    businessId = biz.id,
+                                    branchId = branch.id,
+                                    category = space.altavox.domain.sms.SmsCategory.INVOICE_NOTIFICATION,
+                                    rawPhone = phone,
+                                    customerId = doc.customerId,
+                                    customerName = doc.customerName.ifBlank { customer?.name.orEmpty() },
+                                    sourceEntityType = "SALE_DOCUMENT",
+                                    sourceEntityId = doc.id.ifBlank { docNum },
+                                    variables = mapOf(
+                                        "business_name" to biz.name,
+                                        "invoice_number" to docNum,
+                                        "currency" to biz.currency,
+                                        "amount" to space.altavox.domain.finance.MoneyFormatter.formatAmountOnly(doc.totalMinor, biz.currency),
+                                        "due_date" to doc.dueDateIso.ifBlank { "On Receipt" }
+                                    ),
+                                    isSwahili = base.language == "sw",
+                                    respectQuietHours = false
+                                )
+                        }
+                    }
+                }
             }.onFailure {
                 notifyFn(it.message ?: "Failed to save document")
             }
@@ -432,6 +462,44 @@ class BusinessSuiteViewModelDelegate(
                     "${if (direction == "IN") "Payment-In" else "Payment-Out"} $num posted"
                 }
                 notifyFn(label)
+                val ctx = appContext
+                if (ctx != null && direction == "IN" && partyType == "CUSTOMER") {
+                    val customer = base.customers.firstOrNull { it.id == partyId }
+                    val phone = customer?.phone.orEmpty()
+                    if (phone.isNotBlank()) {
+                        val remainingEstimate = ((customer?.outstandingBalanceMinor ?: 0L) - amountMinor).coerceAtLeast(0L)
+                        val category = if (remainingEstimate > 0L) {
+                            space.altavox.domain.sms.SmsCategory.PARTIAL_PAYMENT
+                        } else {
+                            space.altavox.domain.sms.SmsCategory.PAYMENT_CONFIRMATION
+                        }
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                val repo = space.altavox.data.sms.SmsRepository.createStandalone(ctx)
+                                repo.dispatchAutomatedEventIfEligible(
+                                    businessId = biz.id,
+                                    branchId = branch.id,
+                                    category = category,
+                                    rawPhone = phone,
+                                    customerId = partyId,
+                                    customerName = partyName,
+                                    sourceEntityType = "PARTY_PAYMENT",
+                                    sourceEntityId = num,
+                                    variables = mapOf(
+                                        "business_name" to biz.name,
+                                        "customer_name" to partyName,
+                                        "currency" to biz.currency,
+                                        "amount" to space.altavox.domain.finance.MoneyFormatter.formatAmountOnly(amountMinor, biz.currency),
+                                        "balance" to space.altavox.domain.finance.MoneyFormatter.formatAmountOnly(remainingEstimate, biz.currency),
+                                        "reference" to num
+                                    ),
+                                    isSwahili = base.language == "sw",
+                                    respectQuietHours = false
+                                )
+                            }
+                        }
+                    }
+                }
             }.onFailure {
                 notifyFn(it.message ?: "Party payment failed")
             }

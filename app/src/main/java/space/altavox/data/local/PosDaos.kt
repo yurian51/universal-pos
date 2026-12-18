@@ -113,6 +113,14 @@ interface OfflineSaleQueueDao {
 
     @Query(
         "SELECT * FROM offline_sale_queue WHERE businessId = :businessId " +
+            "AND syncStatus IN ('PENDING', 'FAILED', 'QUEUED', 'FAILED_RETRYABLE', 'UPLOADING') " +
+            "AND nextAttemptEpochMs <= :nowEpochMs " +
+            "ORDER BY createdEpochMs ASC"
+    )
+    suspend fun getDuePendingItems(businessId: String, nowEpochMs: Long): List<OfflineSaleQueueEntity>
+
+    @Query(
+        "SELECT * FROM offline_sale_queue WHERE businessId = :businessId " +
             "AND idempotencyKey = :idempotencyKey LIMIT 1"
     )
     suspend fun findByIdempotencyKey(
@@ -126,6 +134,9 @@ interface OfflineSaleQueueDao {
     @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
     suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String)
 
+    @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error, nextAttemptEpochMs = :nextAttemptEpochMs WHERE localId = :localId AND businessId = :businessId")
+    suspend fun updateSyncStateWithBackoff(localId: String, businessId: String, status: String, retryCount: Int, error: String, nextAttemptEpochMs: Long)
+
     @Query("UPDATE offline_sale_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId AND businessId = :businessId")
     suspend fun updateSyncState(localId: String, businessId: String, status: String, retryCount: Int, error: String)
 
@@ -136,7 +147,7 @@ interface OfflineSaleQueueDao {
     suspend fun markSynchronized(localId: String, businessId: String, serverReceiptNumber: String, retryCount: Int)
 
     @Query(
-        "UPDATE offline_sale_queue SET syncStatus = 'QUEUED', retryCount = 0, lastError = 'Queued manually for retry' " +
+        "UPDATE offline_sale_queue SET syncStatus = 'QUEUED', retryCount = 0, nextAttemptEpochMs = 0, lastError = 'Queued manually for retry' " +
             "WHERE localId = :localId AND businessId = :businessId " +
             "AND syncStatus IN ('QUEUED', 'PENDING', 'FAILED', 'FAILED_RETRYABLE')"
     )
@@ -168,9 +179,10 @@ interface OutboxEventDao {
 
     @Query(
         "SELECT * FROM outbox_events WHERE businessId = :businessId " +
-            "AND status IN ('QUEUED', 'FAILED_RETRYABLE') ORDER BY createdEpochMs ASC"
+            "AND status IN ('QUEUED', 'FAILED_RETRYABLE') AND nextAttemptEpochMs <= :nowEpochMs " +
+            "ORDER BY createdEpochMs ASC"
     )
-    suspend fun getPendingEvents(businessId: String): List<OutboxEventEntity>
+    suspend fun getPendingEvents(businessId: String, nowEpochMs: Long = Long.MAX_VALUE): List<OutboxEventEntity>
 
     @Query(
         "SELECT * FROM outbox_events WHERE businessId = :businessId " +
@@ -482,3 +494,143 @@ interface OfflineDebtPaymentQueueDao {
     @Query("UPDATE offline_debt_payment_queue SET syncStatus = :status, retryCount = :retryCount, lastError = :error WHERE localId = :localId")
     suspend fun markFailed(localId: String, status: String, retryCount: Int, error: String)
 }
+
+@Dao
+interface SecurityEventDao {
+    @Query("SELECT * FROM security_events WHERE businessId = :businessId ORDER BY createdEpochMs DESC LIMIT 200")
+    fun observeEvents(businessId: String): Flow<List<SecurityEventEntity>>
+
+    @Query("SELECT * FROM security_events WHERE businessId = :businessId ORDER BY createdEpochMs ASC, id ASC")
+    suspend fun getAllAscending(businessId: String): List<SecurityEventEntity>
+
+    @Query("SELECT entryHash FROM security_events WHERE businessId = :businessId ORDER BY createdEpochMs DESC, id DESC LIMIT 1")
+    suspend fun getLatestHash(businessId: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(event: SecurityEventEntity)
+}
+
+@Dao
+interface AutomationDao {
+    @Query("SELECT * FROM automation_rules WHERE businessId = :businessId ORDER BY ruleType ASC")
+    fun observeRules(businessId: String): Flow<List<AutomationRuleEntity>>
+
+    @Query("SELECT * FROM automation_rules WHERE businessId = :businessId ORDER BY ruleType ASC")
+    suspend fun getRules(businessId: String): List<AutomationRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRules(rules: List<AutomationRuleEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRule(rule: AutomationRuleEntity)
+
+    @Query("UPDATE automation_rules SET enabled = :enabled, updatedByUid = :actorUid, updatedEpochMs = :updatedEpochMs WHERE id = :ruleId AND businessId = :businessId")
+    suspend fun setRuleEnabled(ruleId: String, businessId: String, enabled: Boolean, actorUid: String, updatedEpochMs: Long = System.currentTimeMillis()): Int
+
+    @Query("SELECT * FROM automation_run_history WHERE businessId = :businessId ORDER BY executedEpochMs DESC LIMIT 150")
+    fun observeHistory(businessId: String): Flow<List<AutomationRunHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistory(entry: AutomationRunHistoryEntity)
+}
+
+@Dao
+interface SmsDao {
+    @Query("SELECT * FROM sms_records WHERE businessId = :businessId ORDER BY createdEpochMs DESC LIMIT 300")
+    fun observeRecords(businessId: String): Flow<List<SmsRecordEntity>>
+
+    @Query("SELECT * FROM sms_records WHERE businessId = :businessId AND reference = :reference LIMIT 1")
+    suspend fun findByReference(businessId: String, reference: String): SmsRecordEntity?
+
+    @Query("SELECT * FROM sms_records WHERE localId = :localId LIMIT 1")
+    suspend fun findByLocalId(localId: String): SmsRecordEntity?
+
+    @Query(
+        "SELECT * FROM sms_records WHERE businessId = :businessId " +
+            "AND status IN ('LOCALLY_QUEUED', 'AWAITING_RETRY') " +
+            "AND nextAttemptEpochMs <= :nowMs " +
+            "AND retryCount < maxRetries " +
+            "ORDER BY createdEpochMs ASC LIMIT :limit"
+    )
+    suspend fun getDueQueuedForBusiness(businessId: String, nowMs: Long, limit: Int = 50): List<SmsRecordEntity>
+
+    @Query(
+        "SELECT * FROM sms_records " +
+            "WHERE status IN ('LOCALLY_QUEUED', 'AWAITING_RETRY') " +
+            "AND nextAttemptEpochMs <= :nowMs " +
+            "AND retryCount < maxRetries " +
+            "ORDER BY createdEpochMs ASC LIMIT :limit"
+    )
+    suspend fun getAllDueQueued(nowMs: Long, limit: Int = 50): List<SmsRecordEntity>
+
+    @Query(
+        "SELECT * FROM sms_records WHERE businessId = :businessId " +
+            "AND status IN ('QUEUED', 'PROCESSING', 'SENT', 'UNKNOWN') " +
+            "AND providerMessageId != '' " +
+            "ORDER BY updatedEpochMs ASC LIMIT :limit"
+    )
+    suspend fun getPendingDeliveryRefresh(businessId: String, limit: Int = 25): List<SmsRecordEntity>
+
+    @Query(
+        "SELECT MAX(createdEpochMs) FROM sms_records WHERE businessId = :businessId " +
+            "AND category = :category AND recipientPhone = :phone AND sourceEntityId = :sourceEntityId"
+    )
+    suspend fun latestSendEpochForSource(
+        businessId: String,
+        category: String,
+        phone: String,
+        sourceEntityId: String
+    ): Long?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(record: SmsRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRecord(record: SmsRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRecords(records: List<SmsRecordEntity>)
+
+    @Query("SELECT * FROM sms_templates WHERE businessId = :businessId ORDER BY isSystemProtected DESC, code ASC")
+    fun observeTemplates(businessId: String): Flow<List<SmsTemplateEntity>>
+
+    @Query("SELECT * FROM sms_templates WHERE businessId = :businessId ORDER BY code ASC")
+    suspend fun getTemplates(businessId: String): List<SmsTemplateEntity>
+
+    @Query("SELECT * FROM sms_templates WHERE businessId = :businessId AND code = :code LIMIT 1")
+    suspend fun getTemplateByCode(businessId: String, code: String): SmsTemplateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplate(template: SmsTemplateEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTemplates(templates: List<SmsTemplateEntity>)
+
+    @Query("DELETE FROM sms_templates WHERE id = :id AND businessId = :businessId AND isSystemProtected = 0")
+    suspend fun deleteCustomTemplate(id: String, businessId: String): Int
+
+    @Query("SELECT * FROM sms_automation_rules WHERE businessId = :businessId ORDER BY ruleKey ASC")
+    fun observeAutomationRules(businessId: String): Flow<List<SmsAutomationRuleEntity>>
+
+    @Query("SELECT * FROM sms_automation_rules WHERE businessId = :businessId ORDER BY ruleKey ASC")
+    suspend fun getAutomationRules(businessId: String): List<SmsAutomationRuleEntity>
+
+    @Query("SELECT * FROM sms_automation_rules WHERE businessId = :businessId AND ruleKey = :ruleKey LIMIT 1")
+    suspend fun getAutomationRule(businessId: String, ruleKey: String): SmsAutomationRuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutomationRule(rule: SmsAutomationRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutomationRules(rules: List<SmsAutomationRuleEntity>)
+
+    @Query("SELECT * FROM sms_business_configs WHERE businessId = :businessId LIMIT 1")
+    fun observeConfig(businessId: String): Flow<SmsBusinessConfigEntity?>
+
+    @Query("SELECT * FROM sms_business_configs WHERE businessId = :businessId LIMIT 1")
+    suspend fun getConfig(businessId: String): SmsBusinessConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConfig(config: SmsBusinessConfigEntity)
+}
+

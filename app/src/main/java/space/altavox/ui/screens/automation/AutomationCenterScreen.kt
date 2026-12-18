@@ -21,8 +21,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,28 +41,45 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.altavox.data.local.OfflineSyncStates
 import space.altavox.data.local.OutboxEventEntity
+import space.altavox.domain.automation.LocalAutomationEngine
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.model.RolePermissionMatrix
+import space.altavox.ui.EngineUiState
+import space.altavox.ui.EngineViewModelDelegate
 import space.altavox.ui.PosUiState
 import space.altavox.ui.automation.AutomationSection
 import space.altavox.ui.automation.AutomationUiState
 import space.altavox.ui.automation.AutomationViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AutomationCenterScreen(
     posState: PosUiState,
     outboxEvents: List<OutboxEventEntity>,
-    automationViewModel: AutomationViewModel = hiltViewModel()
+    automationViewModel: AutomationViewModel = hiltViewModel(),
+    engineState: EngineUiState? = null,
+    engineDelegate: EngineViewModelDelegate? = null
 ) {
     val state by automationViewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val orgId = posState.activeBusiness?.id.orEmpty()
     val branchId = posState.activeBranch?.id.orEmpty()
     val actor = posState.activeMember
     val canManageAutomation = RolePermissionMatrix.hasPermission(actor, PosPermission.MANAGE_MARKETPLACE)
+    val canConfigureLocalRules = LocalAutomationEngine.canConfigureRules(actor)
 
     LaunchedEffect(orgId, branchId, outboxEvents) {
         automationViewModel.bindTenant(orgId, branchId, outboxEvents)
+    }
+    LaunchedEffect(orgId, state.activeSection) {
+        if (orgId.isNotBlank() && state.activeSection == AutomationSection.LOCAL_RULES &&
+            engineState?.automationRules?.isEmpty() == true
+        ) {
+            engineDelegate?.ensureAndRunLocalAutomation(context, forceManualRun = false)
+        }
     }
 
     var importJsonInput by remember(state.exportedJsonPreview) {
@@ -130,6 +150,103 @@ fun AutomationCenterScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (state.activeSection) {
+                AutomationSection.LOCAL_RULES -> {
+                    val rules = engineState?.automationRules.orEmpty()
+                    val history = engineState?.automationRunHistory.orEmpty()
+                    val isSw = posState.language == "sw"
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth().testTag("automation_local_rules_header_card")) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            if (isSw) "Sheria za Kiotomatiki za Kifaa (Offline)" else "Offline-Capable Local Automation",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            if (isSw) "Hufanya kazi bila mtandao kwa uangalizi wa stoo, madeni, chelezo na sync." else "Runs deterministically on-device for stock, overdue debt, backup & sync health.",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { engineDelegate?.ensureAndRunLocalAutomation(context, forceManualRun = true) },
+                                        enabled = engineDelegate != null,
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("automation_run_local_rules_button")
+                                    ) {
+                                        Text(if (isSw) "Endesha Sasa" else "Evaluate Now")
+                                    }
+                                }
+                                if (!canConfigureLocalRules) {
+                                    Text(
+                                        if (isSw) "Hali ya kusoma tu: ruhusa ya Mipangilio au Usimamizi inahitajika kubadili sheria." else "Read-only view: Manager or Settings permission required to toggle rules.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (rules.isEmpty()) {
+                        item {
+                            Text(
+                                if (isSw) "Bonyeza Endesha Sasa kuanzisha sheria 7 za msingi." else "Tap Evaluate Now to initialize the 7 built-in local rules.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                    items(rules, key = { it.id }) { rule ->
+                        Card(modifier = Modifier.fillMaxWidth().testTag("automation_rule_card_${rule.ruleType}")) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(rule.title, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Status: ${rule.lastStatus} • Cooldown: ${rule.cooldownMinutes}m",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (rule.lastStatus == "TRIGGERED") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(rule.lastResultSummary, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Switch(
+                                    checked = rule.enabled,
+                                    onCheckedChange = { enabled ->
+                                        engineDelegate?.toggleLocalAutomationRule(rule.id, enabled)
+                                    },
+                                    enabled = canConfigureLocalRules && engineDelegate != null,
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("automation_rule_switch_${rule.ruleType}")
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Text(
+                            if (isSw) "Historia ya Utekelezaji (${history.size})" else "Recent Local Rule Execution History (${history.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp).testTag("automation_run_history_list")
+                        )
+                    }
+                    items(history.take(25), key = { it.id }) { entry ->
+                        val ts = remember(entry.executedEpochMs) {
+                            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(entry.executedEpochMs))
+                        }
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${entry.ruleType} [${entry.status}] • $ts", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text(entry.actionSummary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
                 AutomationSection.DASHBOARD, AutomationSection.ANALYTICS -> {
                     item { AutomationKpiOverview(state) }
                     item {
@@ -205,6 +322,21 @@ fun AutomationCenterScreen(
                 }
 
                 AutomationSection.WEBHOOKS -> {
+                    item {
+                        val connectionsCount = engineState?.integrationConnections?.size ?: 0
+                        val pendingOutbox = state.analytics.pendingOutboxCount
+                        val dlqOutbox = state.analytics.deadLetterCount
+                        val hmacProtected = state.webhookEndpoints.count { it.requiresHmacSignature }
+                        Card(modifier = Modifier.fillMaxWidth().testTag("connect_2_0_health_card")) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Universal Connect 2.0 Health", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Connections: $connectionsCount • HMAC Endpoints: $hmacProtected/${state.webhookEndpoints.size} • Outbox: $pendingOutbox pending, $dlqOutbox DLQ",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
                     item {
                         Text(
                             "Active Environment: ${state.connectionConfig.webhookEnvironment.label} (/${state.connectionConfig.webhookEnvironment.pathSegment}/<slug>)",

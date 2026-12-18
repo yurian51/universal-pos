@@ -293,6 +293,56 @@ fun IntelligenceScreen(
             }
         }
 
+        // V2 Sales Trends & 30-Day Cashflow Outlook (with explicit DataConfidence)
+        item {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().testTag("intelligence_trends_cashflow_card")
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (isSw) "Mwenendo & Utabiri wa Mtiririko (30d)" else "Sales Trends & 30d Cashflow Outlook",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text(
+                                text = snap.cashflowConfidence.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val t7 = snap.salesTrend7dPct
+                        val t30 = snap.salesTrend30dPct
+                        BiKpiCard(
+                            title = if (isSw) "Mwenendo 7d" else "7d Trend",
+                            value = t7?.let { "${if (it >= 0) "+" else ""}${String.format(java.util.Locale.US, "%.1f", it)}%" } ?: "Insufficient Data",
+                            subtitle = if (isSw) "Dhidi ya siku 7 zilizopita" else "vs prior 7 days",
+                            modifier = Modifier.weight(1f)
+                        )
+                        BiKpiCard(
+                            title = if (isSw) "Mwenendo 30d" else "30d Trend",
+                            value = t30?.let { "${if (it >= 0) "+" else ""}${String.format(java.util.Locale.US, "%.1f", it)}%" } ?: "Insufficient Data",
+                            subtitle = if (isSw) "Dhidi ya siku 30 zilizopita" else "vs prior 30 days",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = snap.projected30dCashflowMinor?.let { proj ->
+                            (if (isSw) "Makadirio ya Mtiririko (Siku 30): " else "30d Projected Net Cashflow: ") + displayMoney(proj)
+                        } ?: if (isSw) "Takwimu hazitoshi kukadiria mtiririko wa siku 30." else "Insufficient historical data for 30d cashflow projection.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if ((snap.projected30dCashflowMinor ?: 0L) >= 0L) posColors.success else posColors.warning
+                    )
+                }
+            }
+        }
+
         // Optional CSV dataset is isolated and read-only; it never writes to POS records.
         item {
             Card(
@@ -449,12 +499,87 @@ fun IntelligenceScreen(
                 }
                 Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = bg)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("${insight.category} • ${insight.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${insight.category} • ${insight.title}", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             Text(insight.metricValue, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                         }
                         Text(insight.summary, style = MaterialTheme.typography.bodySmall)
-                        Text("Formula: ${insight.calculationNote}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        Text(
+                            "${insight.confidence.label} • Formula: ${insight.calculationNote}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                }
+            }
+        }
+
+        if (snap.expenseAnomalies.isNotEmpty()) {
+            item {
+                Text(
+                    if (isSw) "Matumizi Yasiyo ya Kawaida" else "Expense Anomalies",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            items(snap.expenseAnomalies.take(5), key = { "exp_anom_${it.id}" }) { anom ->
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = posColors.warningContainer),
+                    modifier = Modifier.fillMaxWidth().testTag("bi_expense_anomaly_${anom.id}")
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(anom.category, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                            Text("${String.format(java.util.Locale.US, "%.1f", anom.multiplier)}x avg", fontWeight = FontWeight.Bold, color = posColors.warning)
+                        }
+                        Text(anom.summary, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        if (snap.unusualTransactions.isNotEmpty()) {
+            item {
+                Text(
+                    if (isSw) "Miamala Isiyo ya Kawaida" else "Unusual Transactions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            items(snap.unusualTransactions.take(5), key = { "unusual_${it.saleId}" }) { tx ->
+                Card(
+                    shape = RoundedCornerShape(10.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().testTag("bi_unusual_tx_${tx.saleId}")
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tx.receiptNumber.ifBlank { tx.saleId }, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text(tx.reason, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                        }
+                        Text(displayMoney(tx.totalMinor), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (snap.fastMovingProducts.isNotEmpty()) {
+            item {
+                Text(
+                    if (isSw) "Bidhaa Zinazoenda kwa Kasi" else "Fast-Moving Inventory",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            items(snap.fastMovingProducts.take(5), key = { "fast_${it.productId}" }) { item ->
+                Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                            Text("${item.unitsSold} sold • Stock ${item.currentStock}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                        Text(displayMoney(item.revenueMinor), fontWeight = FontWeight.Bold, color = posColors.accentBlue)
                     }
                 }
             }

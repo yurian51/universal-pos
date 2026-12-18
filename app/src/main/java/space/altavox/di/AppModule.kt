@@ -15,6 +15,7 @@ import space.altavox.data.local.PosDatabase
 import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.remote.EngineRepository
 import space.altavox.data.remote.PosRepository
+import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.nativebridge.services.BackgroundSyncService
 import com.google.firebase.Firebase
@@ -133,4 +134,10 @@ object AppModule {
         db: FirebaseFirestore,
         auth: FirebaseAuth
     ): FirestoreDataExportService = FirestoreDataExportService(db = db, auth = auth)
+
+    @Provides
+    @Singleton
+    fun providePosPreferencesStore(
+        @ApplicationContext context: Context
+    ): PosPreferencesStore = PosPreferencesStore(context)
 }

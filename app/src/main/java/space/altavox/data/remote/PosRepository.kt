@@ -27,11 +27,18 @@ import space.altavox.data.catalog.CatalogCacheDiffSyncer
 import space.altavox.data.catalog.CatalogImageLifecycleRepository
 import space.altavox.data.catalog.CatalogImageProcessor
 import space.altavox.data.catalog.FirebaseCatalogImageStorageGateway
+import space.altavox.data.local.AutomationRuleEntity
+import space.altavox.data.local.AutomationRunHistoryEntity
 import space.altavox.data.local.PosDatabase
+import space.altavox.data.local.SecurityEventEntity
 import space.altavox.domain.catalog.CatalogImageSyncStatus
 import space.altavox.nativebridge.services.BackgroundSyncService
 import space.altavox.domain.automation.AutomationEventTypes
+import space.altavox.domain.automation.OutboxBackoff
 import space.altavox.domain.automation.PosDomainEvent
+import space.altavox.domain.security.AuditHashChain
+import space.altavox.domain.security.HashChainVerificationResult
+import space.altavox.domain.security.HashChainedAuditEntry
 import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.numbering.DocumentNumberFormatter
@@ -1495,6 +1502,104 @@ class PosRepository(
 
     fun observeParkedCarts(businessId: String): Flow<List<ParkedCartEntity>> =
         localDb?.parkedCartDao()?.observeParkedCarts(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeSecurityEvents(businessId: String): Flow<List<SecurityEventEntity>> =
+        localDb?.securityEventDao()?.observeEvents(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeAutomationRules(businessId: String): Flow<List<AutomationRuleEntity>> =
+        localDb?.automationDao()?.observeRules(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeAutomationRunHistory(businessId: String): Flow<List<AutomationRunHistoryEntity>> =
+        localDb?.automationDao()?.observeHistory(businessId) ?: flow { emit(emptyList()) }
+
+    suspend fun getAutomationRulesSnapshot(businessId: String): List<AutomationRuleEntity> =
+        localDb?.automationDao()?.getRules(businessId) ?: emptyList()
+
+    suspend fun upsertAutomationRules(rules: List<AutomationRuleEntity>) {
+        if (rules.isEmpty()) return
+        localDb?.automationDao()?.upsertRules(rules)
+    }
+
+    suspend fun setAutomationRuleEnabled(businessId: String, ruleId: String, enabled: Boolean, actorUid: String) {
+        localDb?.automationDao()?.setRuleEnabled(ruleId, businessId, enabled, actorUid)
+    }
+
+    suspend fun insertAutomationRunHistory(entries: List<AutomationRunHistoryEntity>) {
+        val dao = localDb?.automationDao() ?: return
+        entries.forEach { dao.insertHistory(it) }
+    }
+
+    suspend fun recordSecurityEvent(
+        businessId: String,
+        branchId: String = "",
+        eventType: String,
+        severity: String = "WARNING",
+        actorUid: String = auth.currentUser?.uid.orEmpty(),
+        actorName: String = "",
+        entityType: String = "SECURITY",
+        entityId: String = "",
+        summary: String
+    ) {
+        val dao = localDb?.securityEventDao() ?: return
+        if (businessId.isBlank()) return
+        runCatching {
+            val prevHash = dao.getLatestHash(businessId).orEmpty().ifBlank { AuditHashChain.GENESIS_HASH }
+            val nowMs = System.currentTimeMillis()
+            val id = newDocId("sec")
+            val entryHash = AuditHashChain.computeEntryHash(
+                prevHash = prevHash,
+                businessId = businessId,
+                branchId = branchId,
+                action = eventType,
+                entityType = entityType,
+                entityId = entityId.ifBlank { id },
+                actorUid = actorUid,
+                summary = summary,
+                createdEpochMs = nowMs
+            )
+            dao.insert(
+                SecurityEventEntity(
+                    id = id,
+                    businessId = businessId,
+                    branchId = branchId,
+                    eventType = eventType,
+                    severity = severity,
+                    actorUid = actorUid,
+                    actorName = actorName.take(80),
+                    entityType = entityType,
+                    entityId = entityId.ifBlank { id },
+                    summary = summary.take(280),
+                    prevHash = prevHash,
+                    entryHash = entryHash,
+                    createdEpochMs = nowMs
+                )
+            )
+        }
+    }
+
+    suspend fun verifySecurityHashChain(businessId: String): HashChainVerificationResult {
+        val dao = localDb?.securityEventDao() ?: return HashChainVerificationResult(
+            isValid = true,
+            totalChecked = 0,
+            summary = "Local security audit store not initialized."
+        )
+        val entries = dao.getAllAscending(businessId).map { e ->
+            HashChainedAuditEntry(
+                id = e.id,
+                businessId = e.businessId,
+                branchId = e.branchId,
+                action = e.eventType,
+                entityType = e.entityType,
+                entityId = e.entityId,
+                actorUid = e.actorUid,
+                summary = e.summary,
+                createdEpochMs = e.createdEpochMs,
+                prevHash = e.prevHash,
+                entryHash = e.entryHash
+            )
+        }
+        return AuditHashChain.verifyChain(entries)
+    }
 
     fun observeStockMovements(businessId: String): Flow<List<StockMovement>> {
         val path = "businesses/$businessId/stock_movements"
@@ -5599,17 +5704,30 @@ class PosRepository(
                     } else {
                         "FAILED"
                     }
-                    queueDao.updateSyncState(entry.localId, nextStatus, entry.retryCount + 1, msg)
+                    val nextAttemptMs = if (requiresReconciliation) 0L else {
+                        OutboxBackoff.nextAttemptEpochMs(entry.retryCount + 1, System.currentTimeMillis())
+                    }
+                    queueDao.updateSyncStateWithBackoff(
+                        entry.localId,
+                        business.id,
+                        nextStatus,
+                        entry.retryCount + 1,
+                        msg,
+                        nextAttemptMs
+                    )
                     if (requiresReconciliation) reconciliation++ else failed++
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                queueDao.updateSyncState(
+                val nextAttemptMs = OutboxBackoff.nextAttemptEpochMs(entry.retryCount + 1, System.currentTimeMillis())
+                queueDao.updateSyncStateWithBackoff(
                     entry.localId,
+                    business.id,
                     "FAILED",
                     entry.retryCount + 1,
-                    e.message ?: "Sync error"
+                    e.message ?: "Sync error",
+                    nextAttemptMs
                 )
                 failed++
             }
@@ -7288,8 +7406,12 @@ class PosRepository(
                 paymentMethod = input.paymentMethod
             )
             db.runTransaction { tx ->
+                val expRef = bizRef.collection("expenses").document(expId)
+                if (!idempotencyKey.isNullOrBlank() && tx.get(expRef).exists()) {
+                    return@runTransaction
+                }
                 tx.set(
-                    bizRef.collection("expenses").document(expId),
+                    expRef,
                     mapOf(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,

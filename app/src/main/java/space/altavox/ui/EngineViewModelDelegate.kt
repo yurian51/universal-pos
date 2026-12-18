@@ -2,9 +2,16 @@ package space.altavox.ui
 
 import android.content.Context
 import android.net.Uri
+import space.altavox.data.local.AutomationRuleEntity
+import space.altavox.data.local.AutomationRunHistoryEntity
 import space.altavox.data.local.OutboxEventEntity
+import space.altavox.data.local.SecurityEventEntity
 import space.altavox.data.remote.PosRepository
 import space.altavox.domain.ai.AiOrchestrator
+import space.altavox.domain.security.AuditHashChain
+import space.altavox.domain.security.HashChainVerificationResult
+import space.altavox.domain.security.HashChainedAuditEntry
+import space.altavox.domain.security.SecurityEventSignal
 import space.altavox.domain.analyst.AnalystActivityEntry
 import space.altavox.domain.analyst.AnalystTable
 import space.altavox.domain.analyst.AnalyticalReport
@@ -99,7 +106,10 @@ data class EngineRemoteBundle(
     val integrationConnections: List<IntegrationConnection> = emptyList(),
     val outboxEvents: List<OutboxEventEntity> = emptyList(),
     val qhseEvents: List<QhseEvent> = emptyList(),
-    val mutedConversationIds: List<String> = emptyList()
+    val mutedConversationIds: List<String> = emptyList(),
+    val securityEvents: List<SecurityEventEntity> = emptyList(),
+    val automationRules: List<AutomationRuleEntity> = emptyList(),
+    val automationRunHistory: List<AutomationRunHistoryEntity> = emptyList()
 )
 
 private val EMPTY_BUSINESS_HEALTH_EVALUATION: BusinessHealthEvaluation by lazy {
@@ -145,7 +155,11 @@ data class EngineUiState(
     val analystError: String? = null,
     val analystStatusMessage: String? = null,
     val analystRemoteEnvironmentId: String? = null,
-    val analystActivityLog: List<AnalystActivityEntry> = emptyList()
+    val analystActivityLog: List<AnalystActivityEntry> = emptyList(),
+    val securityEvents: List<SecurityEventEntity> = emptyList(),
+    val hashChainVerification: HashChainVerificationResult? = null,
+    val automationRules: List<AutomationRuleEntity> = emptyList(),
+    val automationRunHistory: List<AutomationRunHistoryEntity> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -201,7 +215,12 @@ class EngineViewModelDelegate(
                 qhseEventsFlow,
                 safe(emptyList()) { engineRepo.observeMutedConversationIds(bizId) }
             ) { arr -> arr }
-            combine(partA, partB) { a, b ->
+            val partC = combine(
+                safe(emptyList()) { repository.observeSecurityEvents(bizId) },
+                safe(emptyList()) { repository.observeAutomationRules(bizId) },
+                safe(emptyList()) { repository.observeAutomationRunHistory(bizId) }
+            ) { sec, rules, hist -> Triple(sec, rules, hist) }
+            combine(partA, partB, partC) { a, b, c ->
                 @Suppress("UNCHECKED_CAST")
                 EngineRemoteBundle(
                     riskAlerts = a[0] as List<RiskAlert>,
@@ -215,7 +234,10 @@ class EngineViewModelDelegate(
                     integrationConnections = b[3] as List<IntegrationConnection>,
                     outboxEvents = b[4] as List<OutboxEventEntity>,
                     qhseEvents = b[5] as List<QhseEvent>,
-                    mutedConversationIds = b[6] as List<String>
+                    mutedConversationIds = b[6] as List<String>,
+                    securityEvents = c.first,
+                    automationRules = c.second,
+                    automationRunHistory = c.third
                 )
             }
         }
@@ -229,7 +251,7 @@ class EngineViewModelDelegate(
         val currency = pos.activeBusiness?.currency ?: "TZS"
         val profiles = BusinessDnaEngine.activeProfiles(pos.activeBusiness)
         val biSnapshot = biSnapshotMemo.get(
-            pos.products, pos.sales, pos.expenses, pos.customers, pos.suppliers, pos.branches, currency
+            pos.products, pos.sales, pos.expenses, pos.customers, pos.suppliers, pos.branches, currency, pos.refunds
         ) {
             BusinessIntelligenceEngine.computeSnapshot(
                 products = pos.products,
@@ -238,12 +260,45 @@ class EngineViewModelDelegate(
                 customers = pos.customers,
                 suppliers = pos.suppliers,
                 branches = pos.branches,
-                currency = currency
+                currency = currency,
+                refunds = pos.refunds
+            )
+        }
+        val hashVerification = AuditHashChain.verifyChain(
+            remote.securityEvents
+                .sortedWith(compareBy<SecurityEventEntity> { it.createdEpochMs }.thenBy { it.id })
+                .map { e ->
+                    HashChainedAuditEntry(
+                        id = e.id,
+                        businessId = e.businessId,
+                        branchId = e.branchId,
+                        action = e.eventType,
+                        entityType = e.entityType,
+                        entityId = e.entityId,
+                        actorUid = e.actorUid,
+                        summary = e.summary,
+                        createdEpochMs = e.createdEpochMs,
+                        prevHash = e.prevHash,
+                        entryHash = e.entryHash
+                    )
+                }
+        )
+        val securitySignals = remote.securityEvents.map { e ->
+            SecurityEventSignal(
+                id = e.id,
+                businessId = e.businessId,
+                branchId = e.branchId,
+                eventType = e.eventType,
+                severity = e.severity,
+                actorUid = e.actorUid,
+                actorName = e.actorName,
+                detail = e.summary,
+                createdEpochMs = e.createdEpochMs
             )
         }
         val evaluatedRisks = risksMemo.get(
             pos.activeBusiness, pos.sales, pos.refunds, pos.payments, pos.cashSessions,
-            pos.products, pos.stockMovements, pos.purchases
+            pos.products, pos.stockMovements, pos.purchases, securitySignals, hashVerification
         ) {
             ProfitProtectionEngine.evaluateRisks(
                 business = pos.activeBusiness,
@@ -253,7 +308,9 @@ class EngineViewModelDelegate(
                 cashSessions = pos.cashSessions,
                 products = pos.products,
                 stockMovements = pos.stockMovements,
-                purchases = pos.purchases
+                purchases = pos.purchases,
+                securitySignals = securitySignals,
+                hashVerification = hashVerification
             )
         }
         val (replenish, transfers) = replenishMemo.get(
@@ -325,7 +382,11 @@ class EngineViewModelDelegate(
             analystError = loc.analystError,
             analystStatusMessage = loc.analystStatusMessage,
             analystRemoteEnvironmentId = loc.analystRemoteEnvironmentId,
-            analystActivityLog = loc.analystActivityLog
+            analystActivityLog = loc.analystActivityLog,
+            securityEvents = remote.securityEvents,
+            hashChainVerification = hashVerification,
+            automationRules = remote.automationRules,
+            automationRunHistory = remote.automationRunHistory
         )
     }.conflate().flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5000L), EngineUiState())
 
@@ -1247,6 +1308,78 @@ class EngineViewModelDelegate(
                     }
                 )
             }
+        }
+    }
+
+    fun ensureAndRunLocalAutomation(
+        context: Context? = null,
+        forceManualRun: Boolean = false
+    ) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        scope.launch(Dispatchers.IO) {
+            val existing = repository.getAutomationRulesSnapshot(biz.id).ifEmpty {
+                val seeded = space.altavox.domain.automation.LocalAutomationEngine.defaultRules(
+                    businessId = biz.id,
+                    actorUid = pos.userProfile?.userId.orEmpty()
+                )
+                repository.upsertAutomationRules(seeded)
+                seeded
+            }
+            val syncHealth = space.altavox.domain.sync.SyncDiagnosticsEngine.summarize(
+                offlineSales = pos.offlineQueue,
+                offlineExpenses = pos.offlineExpenses,
+                offlineDebtPayments = emptyList(),
+                outboxEvents = state.value.outboxEvents,
+                catalogImageJobs = pos.catalogImageJobs,
+                stockTransfers = emptyList(),
+                lastSyncSuccessEpochMs = pos.lastSyncSuccessEpochMs
+            )
+            val backupHealth = context?.let {
+                runCatching { space.altavox.data.backup.DeviceBackupRestoreManager.getBackupHealthSnapshot(it) }.getOrNull()
+            }
+            val res = space.altavox.domain.automation.LocalAutomationEngine.evaluate(
+                existingRules = existing,
+                input = space.altavox.domain.automation.LocalAutomationEvaluationInput(
+                    businessId = biz.id,
+                    branchId = pos.activeBranch?.id.orEmpty(),
+                    currency = biz.currency.ifBlank { "TZS" },
+                    actor = pos.activeMember,
+                    products = pos.products,
+                    sales = pos.sales,
+                    customers = pos.customers,
+                    partyPayments = emptyList(),
+                    promises = emptyList(),
+                    stockMovements = pos.stockMovements,
+                    syncHealth = syncHealth,
+                    backupHealth = backupHealth
+                ),
+                forceManualRun = forceManualRun
+            )
+            repository.upsertAutomationRules(res.updatedRules)
+            if (res.historyEntries.isNotEmpty()) {
+                repository.insertAutomationRunHistory(res.historyEntries)
+            }
+            if (forceManualRun) {
+                notifyFn("Local automation evaluated (${res.historyEntries.size} rules, ${res.triggeredCount} triggered)")
+            }
+        }
+    }
+
+    fun toggleLocalAutomationRule(ruleId: String, enabled: Boolean) {
+        val pos = baseStateFlow.value
+        val biz = pos.activeBusiness ?: return
+        if (!space.altavox.domain.automation.LocalAutomationEngine.canConfigureRules(pos.activeMember)) {
+            notifyFn("Permission denied: Manager or Settings access required")
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            repository.setAutomationRuleEnabled(
+                businessId = biz.id,
+                ruleId = ruleId,
+                enabled = enabled,
+                actorUid = pos.userProfile?.userId.orEmpty()
+            )
         }
     }
 }

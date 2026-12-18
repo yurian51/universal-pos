@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -360,6 +361,12 @@ fun MenuHubScreen(
                 if (sw) "Ushirikiano wa wafanyakazi wa matawi" else "Branch staff collaboration",
                 "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team",
                 searchKeywords = "Team Command Chat branch collaboration"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Kituo cha SMS (UPESI)" else "UPESI SMS Center",
+                if (sw) "Tuma SMS, kampeni kwa wengi, templeti & salio" else "Receipts, debt reminders, bulk SMS, templates & Cloud gateway",
+                "SMS_CENTER", Icons.Filled.Sms, "Intelligence & Team",
+                searchKeywords = "SMS UPESI bulk reminder receipts templates credits"
             ))
             add(MenuModuleEntry(
                 if (sw) "Afya ya Duka & Viongezi" else "Health & Extensions",

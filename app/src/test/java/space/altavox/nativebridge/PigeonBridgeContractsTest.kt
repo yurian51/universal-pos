@@ -428,6 +428,8 @@ class PigeonBridgeContractsTest {
         override fun observeQueue(businessId: String): Flow<List<OfflineSaleQueueEntity>> = flowOf(items)
         override suspend fun getPendingItems(businessId: String): List<OfflineSaleQueueEntity> =
             items.filter { it.businessId == businessId }
+        override suspend fun getDuePendingItems(businessId: String, nowEpochMs: Long): List<OfflineSaleQueueEntity> =
+            items.filter { it.businessId == businessId && it.nextAttemptEpochMs <= nowEpochMs }
         override suspend fun findByIdempotencyKey(
             businessId: String,
             idempotencyKey: String
@@ -439,6 +441,14 @@ class PigeonBridgeContractsTest {
         }
         override suspend fun updateSyncState(localId: String, status: String, retryCount: Int, error: String) {}
         override suspend fun updateSyncState(localId: String, businessId: String, status: String, retryCount: Int, error: String) {}
+        override suspend fun updateSyncStateWithBackoff(
+            localId: String,
+            businessId: String,
+            status: String,
+            retryCount: Int,
+            error: String,
+            nextAttemptEpochMs: Long
+        ) {}
         override suspend fun markSynchronized(localId: String, serverReceiptNumber: String, retryCount: Int) {
             val idx = items.indexOfFirst { it.localId == localId }
             if (idx >= 0) {

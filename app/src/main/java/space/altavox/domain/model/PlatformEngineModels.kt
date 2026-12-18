@@ -32,6 +32,30 @@ data class BranchMetricSummary(
     val stockValuationMinor: Long
 )
 
+enum class DataConfidence(val label: String) {
+    HISTORICAL_FACT("Historical Fact"),
+    STATISTICAL_ESTIMATE("Statistical Estimate"),
+    PROJECTION("Projection (Non-Guaranteed)"),
+    INSUFFICIENT_DATA("Insufficient Data")
+}
+
+data class ExpenseAnomalyAlert(
+    val id: String,
+    val category: String,
+    val amountMinor: Long,
+    val baselineAvgMinor: Long,
+    val multiplier: Double,
+    val summary: String
+)
+
+data class UnusualTransactionAlert(
+    val saleId: String,
+    val receiptNumber: String,
+    val totalMinor: Long,
+    val reason: String,
+    val severity: NotificationSeverity
+)
+
 data class BiInsight(
     val id: String,
     val title: String,
@@ -40,7 +64,8 @@ data class BiInsight(
     val severity: NotificationSeverity,
     val metricValue: String,
     val calculationNote: String,
-    val sourceRefCount: Int
+    val sourceRefCount: Int,
+    val confidence: DataConfidence = DataConfidence.HISTORICAL_FACT
 )
 
 data class BiSnapshot(
@@ -61,8 +86,15 @@ data class BiSnapshot(
     val workingCapitalEstimateMinor: Long = 0L,
     val topProducts: List<ProductProfitMetric> = emptyList(),
     val slowMovingProducts: List<ProductProfitMetric> = emptyList(),
+    val fastMovingProducts: List<ProductProfitMetric> = emptyList(),
     val branchComparison: List<BranchMetricSummary> = emptyList(),
-    val insights: List<BiInsight> = emptyList()
+    val insights: List<BiInsight> = emptyList(),
+    val salesTrend7dPct: Double? = null,
+    val salesTrend30dPct: Double? = null,
+    val projected30dCashflowMinor: Long? = null,
+    val cashflowConfidence: DataConfidence = DataConfidence.INSUFFICIENT_DATA,
+    val expenseAnomalies: List<ExpenseAnomalyAlert> = emptyList(),
+    val unusualTransactions: List<UnusualTransactionAlert> = emptyList()
 )
 
 data class BiQueryMessage(
@@ -326,7 +358,8 @@ data class ReplenishmentRecommendation(
     val recommendedSupplierName: String,
     val urgency: String, // CRITICAL, HIGH, MEDIUM
     val rationale: String,
-    val observedSoldUnits30d: Long = 0L
+    val observedSoldUnits30d: Long = 0L,
+    val velocityConfidence: DataConfidence = DataConfidence.HISTORICAL_FACT
 )
 
 data class BranchTransferSuggestion(
