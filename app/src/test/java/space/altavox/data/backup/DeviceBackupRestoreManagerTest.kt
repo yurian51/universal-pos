@@ -222,6 +222,36 @@ class DeviceBackupRestoreManagerTest {
         source.delete()
     }
 
+    @Test
+    fun verifyBackupHelpers_validateSchemaAndDetectCorruption() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val source = File(context.cacheDir, "verify-helper-source.db")
+        createValidDatabase(context, source)
+        val rawBytes = source.readBytes()
+        val encoded = Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+        val envelope = AndroidKeystoreVault.sealBackupEnvelope(
+            PortableBackupArchive.ownerScopeId("test-user-1"),
+            "Verify Device",
+            encoded
+        )
+        val deviceSummary = DeviceBackupRestoreManager.verifySameDeviceEnvelope(context, envelope, "test-user-1").getOrThrow()
+        assertEquals(DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION, deviceSummary.schemaVersion)
+        assertEquals(rawBytes.size, deviceSummary.payloadBytes)
+        assertEquals(12, deviceSummary.sha256Short.length)
+
+        val password = "Verify-Portable-2026!".toCharArray()
+        val archive = PortableBackupArchive.seal(
+            businessId = PortableBackupArchive.ownerScopeId("test-user-1"),
+            schemaVersion = DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION,
+            payload = rawBytes,
+            password = password
+        )
+        val portableSummary = DeviceBackupRestoreManager.verifyPortableBackupArchive(context, archive, password, "test-user-1").getOrThrow()
+        assertEquals(deviceSummary.sha256Short, portableSummary.sha256Short)
+        assertTrue(DeviceBackupRestoreManager.verifyPortableBackupArchive(context, archive, "Wrong-Password-2026!".toCharArray(), "test-user-1").isFailure)
+        source.delete()
+    }
+
     private fun createValidDatabase(context: android.content.Context, file: File) {
         val fixtureName = "restore-fixture-${UUID.randomUUID()}.db"
         val roomDatabase = Room.databaseBuilder(context, AppDatabase::class.java, fixtureName)

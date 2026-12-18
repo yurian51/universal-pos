@@ -2001,8 +2001,21 @@ class PosRepository(
             java.util.Base64.getDecoder().decode(encoded)
         }.getOrNull() ?: return encoded.take(maxInlineChars)
 
-        val bitmap = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-            ?: return encoded.take(maxInlineChars)
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size, boundsOpts)
+        var sampleSize = 1
+        val maxTargetDim = 384
+        while ((boundsOpts.outWidth / sampleSize) > maxTargetDim * 2 ||
+            (boundsOpts.outHeight / sampleSize) > maxTargetDim * 2
+        ) {
+            sampleSize *= 2
+        }
+        val bitmap = BitmapFactory.decodeByteArray(
+            decodedBytes,
+            0,
+            decodedBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return encoded.take(maxInlineChars)
         return try {
             for (maxDim in listOf(384, 288, 224)) {
                 val longest = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)

@@ -120,7 +120,9 @@ enum class PosRole(val label: String) {
     SALESPERSON("Salesperson"),
     PROCUREMENT_OFFICER("Procurement Officer"),
     AUDITOR("Auditor"),
-    CUSTOMER_SUPPORT("Customer Support")
+    CUSTOMER_SUPPORT("Customer Support"),
+    COMPLIANCE_OFFICER("Compliance Officer"),
+    VERIFICATION_AGENT("Verification Agent")
 }
 
 /**
@@ -162,13 +164,15 @@ enum class CoreRolePreset(
             PosRole.MANAGER,
             PosRole.BRANCH_MANAGER -> ADMIN
             PosRole.ACCOUNTANT,
-            PosRole.FINANCE_MANAGER -> ACCOUNTANT
+            PosRole.FINANCE_MANAGER,
+            PosRole.COMPLIANCE_OFFICER -> ACCOUNTANT
             PosRole.CASHIER,
             PosRole.SALESPERSON,
             PosRole.INVENTORY_MANAGER,
             PosRole.WAREHOUSE_MANAGER,
             PosRole.PROCUREMENT_OFFICER,
-            PosRole.CUSTOMER_SUPPORT -> CASHIER
+            PosRole.CUSTOMER_SUPPORT,
+            PosRole.VERIFICATION_AGENT -> CASHIER
             PosRole.AUDITOR, null -> VIEWER
         }
     }
@@ -217,7 +221,16 @@ enum class PosPermission(val label: String) {
     PAPER_COST_VIEW("View Paper Unit Cost & Margin Data"),
     PAPER_REPORTS_VIEW("View & Export Paper Cost Reports"),
     PAPER_AUDIT_VIEW("View Paper Movement Audit Trail"),
-    PAPER_SETTINGS_MANAGE("Manage Paper Ream & Allocation Settings")
+    PAPER_SETTINGS_MANAGE("Manage Paper Ream & Allocation Settings"),
+    TRUST_VIEW("View Universal Trust KYC/KYB & Compliance Cases"),
+    TRUST_SUBMIT_KYC("Submit & Edit Individual KYC Verification"),
+    TRUST_SUBMIT_KYB("Submit & Edit Business KYB & Ownership"),
+    TRUST_REVIEW_CASES("Inspect KYC/KYB Cases & Run Verification Checks"),
+    TRUST_APPROVE_CASES("Approve, Reject or Escalate KYC/KYB Cases"),
+    TRUST_MANAGE_RISK("Manage Risk Assessments & Sanctions Overrides"),
+    TRUST_VIEW_DOCUMENTS("Decrypt & Inspect Sensitive Identity Documents"),
+    TRUST_EXPORT_AUDIT("Export Compliance & Audit Trails"),
+    TRUST_MANAGE_SETTINGS("Manage Trust Policies, Providers & Retention")
 }
 
 object RolePermissionMatrix {
@@ -230,7 +243,7 @@ object RolePermissionMatrix {
         PosRole.GENERAL_MANAGER -> PosPermission.entries.toSet() - PosPermission.MANAGE_SETTINGS
 
         PosRole.MANAGER -> PosPermission.entries.toSet() -
-            setOf(PosPermission.MANAGE_SETTINGS, PosPermission.MANAGE_EMPLOYEES)
+            setOf(PosPermission.MANAGE_SETTINGS, PosPermission.MANAGE_EMPLOYEES, PosPermission.TRUST_MANAGE_SETTINGS)
 
         PosRole.BRANCH_MANAGER -> setOf(
             PosPermission.VIEW_SALES,
@@ -270,7 +283,12 @@ object RolePermissionMatrix {
             PosPermission.PAPER_ADJUSTMENT_APPROVE,
             PosPermission.PAPER_COST_VIEW,
             PosPermission.PAPER_REPORTS_VIEW,
-            PosPermission.PAPER_AUDIT_VIEW
+            PosPermission.PAPER_AUDIT_VIEW,
+            PosPermission.TRUST_VIEW,
+            PosPermission.TRUST_SUBMIT_KYC,
+            PosPermission.TRUST_SUBMIT_KYB,
+            PosPermission.TRUST_REVIEW_CASES,
+            PosPermission.TRUST_VIEW_DOCUMENTS
         )
 
         PosRole.FINANCE_MANAGER,
@@ -293,7 +311,9 @@ object RolePermissionMatrix {
             PosPermission.PAPER_CONSUMPTION_VIEW,
             PosPermission.PAPER_COST_VIEW,
             PosPermission.PAPER_REPORTS_VIEW,
-            PosPermission.PAPER_AUDIT_VIEW
+            PosPermission.PAPER_AUDIT_VIEW,
+            PosPermission.TRUST_VIEW,
+            PosPermission.TRUST_EXPORT_AUDIT
         )
 
         PosRole.INVENTORY_MANAGER,
@@ -346,7 +366,8 @@ object RolePermissionMatrix {
             PosPermission.PAPER_INVENTORY_VIEW,
             PosPermission.PAPER_CONSUMPTION_VIEW,
             PosPermission.PAPER_CONSUMPTION_RECORD,
-            PosPermission.PAPER_OFFICE_USAGE_CREATE
+            PosPermission.PAPER_OFFICE_USAGE_CREATE,
+            PosPermission.TRUST_SUBMIT_KYC
         )
 
         PosRole.SALESPERSON -> setOf(
@@ -361,7 +382,8 @@ object RolePermissionMatrix {
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.PAPER_INVENTORY_VIEW,
             PosPermission.PAPER_CONSUMPTION_VIEW,
-            PosPermission.PAPER_CONSUMPTION_RECORD
+            PosPermission.PAPER_CONSUMPTION_RECORD,
+            PosPermission.TRUST_SUBMIT_KYC
         )
 
         PosRole.AUDITOR -> setOf(
@@ -378,7 +400,9 @@ object RolePermissionMatrix {
             PosPermission.PAPER_CONSUMPTION_VIEW,
             PosPermission.PAPER_COST_VIEW,
             PosPermission.PAPER_REPORTS_VIEW,
-            PosPermission.PAPER_AUDIT_VIEW
+            PosPermission.PAPER_AUDIT_VIEW,
+            PosPermission.TRUST_VIEW,
+            PosPermission.TRUST_EXPORT_AUDIT
         )
 
         PosRole.CUSTOMER_SUPPORT -> setOf(
@@ -388,7 +412,33 @@ object RolePermissionMatrix {
             PosPermission.USE_COMMAND_CENTER,
             PosPermission.VIEW_CUSTOMER_DEBTS,
             PosPermission.PAPER_INVENTORY_VIEW,
-            PosPermission.PAPER_CONSUMPTION_VIEW
+            PosPermission.PAPER_CONSUMPTION_VIEW,
+            PosPermission.TRUST_VIEW,
+            PosPermission.TRUST_SUBMIT_KYC
+        )
+
+        PosRole.COMPLIANCE_OFFICER -> setOf(
+            PosPermission.VIEW_REPORTS,
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.MANAGE_RISK_ALERTS,
+            PosPermission.TRUST_VIEW,
+            PosPermission.TRUST_SUBMIT_KYC,
+            PosPermission.TRUST_SUBMIT_KYB,
+            PosPermission.TRUST_REVIEW_CASES,
+            PosPermission.TRUST_APPROVE_CASES,
+            PosPermission.TRUST_MANAGE_RISK,
+            PosPermission.TRUST_VIEW_DOCUMENTS,
+            PosPermission.TRUST_EXPORT_AUDIT,
+            PosPermission.TRUST_MANAGE_SETTINGS
+        )
+
+        PosRole.VERIFICATION_AGENT -> setOf(
+            PosPermission.USE_COMMAND_CENTER,
+            PosPermission.TRUST_VIEW,
+            PosPermission.TRUST_SUBMIT_KYC,
+            PosPermission.TRUST_SUBMIT_KYB,
+            PosPermission.TRUST_REVIEW_CASES,
+            PosPermission.TRUST_VIEW_DOCUMENTS
         )
     }
 
@@ -403,6 +453,8 @@ object RolePermissionMatrix {
             "ADMIN", "ADMINISTRATOR", "STORE_ADMIN" -> PosRole.ADMIN
             "MANAGER", "STORE_MANAGER" -> PosRole.MANAGER
             "VIEWER", "READ_ONLY" -> PosRole.AUDITOR
+            "COMPLIANCE", "MLRO", "KYC_OFFICER" -> PosRole.COMPLIANCE_OFFICER
+            "VERIFIER", "KYC_AGENT", "ONBOARDING_AGENT" -> PosRole.VERIFICATION_AGENT
             else -> null
         }
     }

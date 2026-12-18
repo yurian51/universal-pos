@@ -188,4 +188,83 @@ class BusinessAnalyticsEngineTest {
         assertTrue(catalogEn.contains("Sugar 1kg"))
         assertTrue(catalogEn.contains("PRODUCT CATALOG"))
     }
+
+    @Test
+    fun analyticsEngine_excludesVoidedAndScalesPartiallyRefundedRevenueCostAndTax() {
+        val prod = Product(id = "p1", name = "A4 Ream", sku = "A4-500", purchasePriceMinor = 5000L, sellingPriceMinor = 11800L, taxRateBps = 1800L)
+        val cust = Customer(id = "c1", name = "Bongo Print", phone = "0712000222")
+
+        val sales = listOf(
+            // 50% partially refunded sale: total 11800, refunded 5900 -> retained ratio 0.5
+            Sale(
+                id = "s_partial",
+                receiptNumber = "INV-10",
+                customerId = "c1",
+                customerName = "Bongo Print",
+                status = "PARTIALLY_REFUNDED",
+                taxMinor = 1800L,
+                totalMinor = 11800L,
+                refundedMinor = 5900L,
+                paidMinor = 5900L,
+                costOfGoodsMinor = 5000L,
+                items = listOf(
+                    mapOf(
+                        "productId" to "p1",
+                        "name" to "A4 Ream",
+                        "sku" to "A4-500",
+                        "qty" to 1L,
+                        "unitPriceMinor" to 10000L,
+                        "unitCostMinor" to 5000L,
+                        "taxRateBps" to 1800L,
+                        "netLineMinor" to 10000L
+                    )
+                )
+            ),
+            // VOIDED sale must be completely excluded
+            Sale(
+                id = "s_void",
+                receiptNumber = "INV-11",
+                customerId = "c1",
+                customerName = "Bongo Print",
+                status = "VOIDED",
+                taxMinor = 1800L,
+                totalMinor = 11800L,
+                costOfGoodsMinor = 5000L,
+                items = listOf(
+                    mapOf("productId" to "p1", "qty" to 1L, "unitCostMinor" to 5000L, "netLineMinor" to 10000L)
+                )
+            ),
+            // Fully REFUNDED sale must not leave phantom COGS loss in party P&L
+            Sale(
+                id = "s_full_ref",
+                receiptNumber = "INV-12",
+                customerId = "c1",
+                customerName = "Bongo Print",
+                status = "REFUNDED",
+                taxMinor = 1800L,
+                totalMinor = 11800L,
+                refundedMinor = 11800L,
+                costOfGoodsMinor = 5000L
+            )
+        )
+
+        val itemRows = BusinessAnalyticsEngine.computeItemProfitLoss(sales, listOf(prod))
+        assertEquals(1, itemRows.size)
+        assertEquals(5000L, itemRows.single().revenueMinor)
+        assertEquals(2500L, itemRows.single().costMinor)
+        assertEquals(2500L, itemRows.single().profitMinor)
+
+        val partyRows = BusinessAnalyticsEngine.computePartyProfitLoss(sales, listOf(cust))
+        assertEquals(1, partyRows.size)
+        assertEquals(1, partyRows.single().invoiceCount)
+        assertEquals(5900L, partyRows.single().salesMinor)
+        assertEquals(2500L, partyRows.single().costMinor)
+        assertEquals(3400L, partyRows.single().profitMinor)
+
+        val tax = BusinessAnalyticsEngine.computeTaxSummary(sales, emptyList(), listOf(prod), 1800L)
+        assertEquals(900L, tax.outputTaxMinor)
+        assertEquals(5000L, tax.taxableSalesMinor)
+        assertEquals(5000L, tax.slabs.single().taxableAmountMinor)
+        assertEquals(900L, tax.slabs.single().taxAmountMinor)
+    }
 }

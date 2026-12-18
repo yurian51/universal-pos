@@ -55,6 +55,7 @@ class DeviceOperationalBackupWorker(
                 businessName = "This device - local operational data",
                 jsonPayload = payloadBase64
             )
+            DeviceBackupRestoreManager.verifySameDeviceEnvelope(applicationContext, envelope, ownerUid).getOrThrow()
             FileOutputStream(encryptedTemp).use { output ->
                 output.write(envelope.toByteArray(Charsets.UTF_8))
                 output.fd.sync()

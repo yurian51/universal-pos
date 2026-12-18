@@ -39,6 +39,19 @@ object PortableBackupArchive {
         val payload: ByteArray
     )
 
+    data class ArchiveVerificationResult(
+        val businessId: String,
+        val schemaVersion: Int,
+        val createdAtEpochMs: Long,
+        val payloadByteCount: Int,
+        val archiveSha256Hex: String,
+        val payloadSha256Hex: String
+    )
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
     /** Stable pseudonymous account scope; the raw Firebase UID is never written to the archive. */
     fun ownerScopeId(ownerUid: String): String {
         require(ownerUid.isNotBlank()) { "An authenticated account is required for portable backups." }
@@ -91,6 +104,31 @@ object PortableBackupArchive {
             }
             bytes.toByteArray()
         }
+    }
+
+    fun verifyArchive(
+        archive: ByteArray,
+        expectedBusinessId: String,
+        supportedSchemaVersion: Int,
+        password: CharArray
+    ): ArchiveVerificationResult {
+        val restored = open(
+            archive = archive,
+            expectedBusinessId = expectedBusinessId,
+            supportedSchemaVersion = supportedSchemaVersion,
+            password = password
+        )
+        val archiveDigest = sha256Hex(archive)
+        val payloadDigest = sha256Hex(restored.payload)
+        restored.payload.fill(0)
+        return ArchiveVerificationResult(
+            businessId = restored.businessId,
+            schemaVersion = restored.schemaVersion,
+            createdAtEpochMs = restored.createdAtEpochMs,
+            payloadByteCount = archive.size,
+            archiveSha256Hex = archiveDigest,
+            payloadSha256Hex = payloadDigest
+        )
     }
 
     fun open(

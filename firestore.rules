@@ -3468,6 +3468,227 @@ service cloud.firestore {
                          );
         allow delete: if isSignedIn() && isValidId(deviceId) && isBusinessOwner(businessId);
       }
+
+      // -----------------------------------------------------------------------
+      // UNIVERSAL TRUST 1.0 (KYC, KYB, Ownership, Risk, Compliance & Audit)
+      // -----------------------------------------------------------------------
+      function isValidTrustCasePayload(d) {
+        return d.status in [
+                 'DOCUMENT_UPLOADED', 'OCR_PROCESSED', 'PENDING_VERIFICATION',
+                 'UNDER_REVIEW', 'REQUIRES_REVIEW', 'EXPIRED'
+               ] &&
+               d.riskLevel in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+               iRange(d.riskScore, 0, 100) &&
+               isValidId(d.submittedByUid) &&
+               optStr(d, 'verificationMethod', 60) &&
+               optStr(d, 'idempotencyKey', 128) &&
+               hasTs(d);
+      }
+
+      function hasTrustViewPerm(bizId) {
+        return hasAnyPermission(bizId, [
+          'TRUST_VIEW', 'TRUST_SUBMIT_KYC', 'TRUST_SUBMIT_KYB',
+          'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES', 'TRUST_MANAGE_RISK'
+        ]);
+      }
+
+      // KYC Cases: Client can create/update non-final drafts; VERIFIED/REJECTED transitions are server-authoritative via reviewTrustCase.
+      match /trust_kyc_cases/{caseId} {
+        allow get: if isValidId(caseId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create: if isSignedIn() &&
+                         isValidId(caseId) &&
+                         isValidTrustCasePayload(incoming()) &&
+                         isValidId(incoming().individualProfileId) &&
+                         sRange(incoming().subjectDisplayName, 2, 160) &&
+                         incoming().submittedByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYC']) &&
+                         hasTenant(businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(caseId) &&
+                         isValidTrustCasePayload(incoming()) &&
+                         canEditDoc() &&
+                         incoming().submittedByUid == existing().submittedByUid &&
+                         incoming().individualProfileId == existing().individualProfileId &&
+                         !(existing().status in ['VERIFIED', 'REJECTED']) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYC', 'TRUST_REVIEW_CASES']) &&
+                         onlyKeys([
+                           'subjectDisplayName', 'subjectScope', 'status',
+                           'verificationMethod', 'riskScore', 'riskLevel', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if false;
+      }
+
+      // KYB Cases: Same server-authoritative VERIFIED/REJECTED protection.
+      match /trust_kyb_cases/{caseId} {
+        allow get: if isValidId(caseId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create: if isSignedIn() &&
+                         isValidId(caseId) &&
+                         isValidTrustCasePayload(incoming()) &&
+                         isValidId(incoming().businessProfileId) &&
+                         sRange(incoming().businessDisplayName, 2, 180) &&
+                         incoming().submittedByUid == request.auth.uid &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYB']) &&
+                         hasTenant(businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(caseId) &&
+                         isValidTrustCasePayload(incoming()) &&
+                         canEditDoc() &&
+                         incoming().submittedByUid == existing().submittedByUid &&
+                         incoming().businessProfileId == existing().businessProfileId &&
+                         !(existing().status in ['VERIFIED', 'REJECTED']) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYB', 'TRUST_REVIEW_CASES']) &&
+                         onlyKeys([
+                           'businessDisplayName', 'entityStructure', 'status',
+                           'verificationMethod', 'riskScore', 'riskLevel', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if false;
+      }
+
+      // Individual & Business Profiles (No raw national ID allowed in Firestore; only masked/hash refs)
+      match /trust_individual_profiles/{profileId} {
+        allow get: if isValidId(profileId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create: if isSignedIn() &&
+                         isValidId(profileId) &&
+                         sRange(incoming().fullName, 2, 160) &&
+                         incoming().consentPdpaGranted == true &&
+                         !('nationalIdRaw' in incoming()) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYC']) &&
+                         hasTenant(businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(profileId) &&
+                         canEditDoc() &&
+                         !('nationalIdRaw' in incoming()) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYC', 'TRUST_REVIEW_CASES']);
+        allow delete: if false;
+      }
+
+      match /trust_business_profiles/{profileId} {
+        allow get: if isValidId(profileId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create: if isSignedIn() &&
+                         isValidId(profileId) &&
+                         sRange(incoming().legalName, 2, 180) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYB']) &&
+                         hasTenant(businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(profileId) &&
+                         canEditDoc() &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYB', 'TRUST_REVIEW_CASES']);
+        allow delete: if false;
+      }
+
+      // Sensitive Identity & Business Document Metadata (strict document view permission)
+      match /trust_identity_documents/{docId} {
+        allow get: if isValidId(docId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      (hasAnyPermission(businessId, ['TRUST_VIEW_DOCUMENTS', 'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES']) ||
+                       (resource != null && resource.data != null && existing().uploadedByUid == request.auth.uid));
+        allow list: if canListSub(businessId) &&
+                       hasAnyPermission(businessId, ['TRUST_VIEW_DOCUMENTS', 'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES']);
+        allow create: if isSignedIn() &&
+                         isValidId(docId) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         iRange(incoming().fileSizeBytes, 1, 5242880) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYC']) &&
+                         hasTenant(businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(docId) &&
+                         canEditDoc() &&
+                         incoming().uploadedByUid == existing().uploadedByUid &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYC', 'TRUST_REVIEW_CASES']);
+        allow delete: if false;
+      }
+
+      match /trust_business_documents/{docId} {
+        allow get: if isValidId(docId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      (hasAnyPermission(businessId, ['TRUST_VIEW_DOCUMENTS', 'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES']) ||
+                       (resource != null && resource.data != null && existing().uploadedByUid == request.auth.uid));
+        allow list: if canListSub(businessId) &&
+                       hasAnyPermission(businessId, ['TRUST_VIEW_DOCUMENTS', 'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES']);
+        allow create: if isSignedIn() &&
+                         isValidId(docId) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         iRange(incoming().fileSizeBytes, 1, 5242880) &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYB']) &&
+                         hasTenant(businessId);
+        allow update: if isSignedIn() &&
+                         isValidId(docId) &&
+                         canEditDoc() &&
+                         incoming().uploadedByUid == existing().uploadedByUid &&
+                         hasAnyPermission(businessId, ['TRUST_SUBMIT_KYB', 'TRUST_REVIEW_CASES']);
+        allow delete: if false;
+      }
+
+      // Immutable Trust Audit Log (Append-Only)
+      match /trust_audit_events/{eventId} {
+        allow get: if isValidId(eventId) &&
+                      canGetBusinessSubdoc(businessId) &&
+                      hasAnyPermission(businessId, ['TRUST_VIEW', 'TRUST_EXPORT_AUDIT', 'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES']);
+        allow list: if canListSub(businessId) &&
+                       hasAnyPermission(businessId, ['TRUST_VIEW', 'TRUST_EXPORT_AUDIT', 'TRUST_REVIEW_CASES', 'TRUST_APPROVE_CASES']);
+        allow create: if isSignedIn() &&
+                         isValidId(eventId) &&
+                         incoming().actorUid == request.auth.uid &&
+                         sRange(incoming().entityType, 2, 60) &&
+                         sRange(incoming().action, 2, 80) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         hasTrustViewPerm(businessId) &&
+                         hasTenant(businessId);
+        allow update, delete: if false;
+      }
+
+      // Verification Checks, Evidence, Risk, Review Assignments & Compliance Events
+      match /trust_risk_assessments/{itemId} {
+        allow get: if isValidId(itemId) && canGetBusinessSubdoc(businessId) && hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create, update: if isSignedIn() && isValidId(itemId) &&
+                                hasAnyPermission(businessId, ['TRUST_MANAGE_RISK', 'TRUST_REVIEW_CASES']) &&
+                                hasTenant(businessId);
+        allow delete: if false;
+      }
+
+      match /trust_compliance_events/{itemId} {
+        allow get: if isValidId(itemId) && canGetBusinessSubdoc(businessId) && hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create: if isSignedIn() && isValidId(itemId) &&
+                        incoming().actorUid == request.auth.uid &&
+                        hasTrustViewPerm(businessId) &&
+                        hasTenant(businessId);
+        allow update, delete: if false;
+      }
+
+      // Provider & Retention Settings (Strictly no secret fields)
+      match /trust_provider_integrations/{itemId} {
+        allow get: if isValidId(itemId) && canGetBusinessSubdoc(businessId) && hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create, update: if isSignedIn() && isValidId(itemId) &&
+                                !('apiKey' in incoming()) &&
+                                !('secretKey' in incoming()) &&
+                                hasAnyPermission(businessId, ['TRUST_MANAGE_SETTINGS']) &&
+                                hasTenant(businessId);
+        allow delete: if false;
+      }
+
+      match /trust_retention_policies/{itemId} {
+        allow get: if isValidId(itemId) && canGetBusinessSubdoc(businessId) && hasTrustViewPerm(businessId);
+        allow list: if canListSub(businessId) && hasTrustViewPerm(businessId);
+        allow create, update: if isSignedIn() && isValidId(itemId) &&
+                                hasAnyPermission(businessId, ['TRUST_MANAGE_SETTINGS']) &&
+                                hasTenant(businessId);
+        allow delete: if false;
+      }
     }
   }
 }

@@ -45,6 +45,79 @@ object DeviceBackupRestoreManager {
     @Volatile
     private var expectedRoomIdentityHash: String? = null
 
+    data class VerifiedBackupSummary(
+        val schemaVersion: Int,
+        val payloadBytes: Int,
+        val sha256Short: String
+    )
+
+    fun verifySameDeviceEnvelope(
+        context: Context,
+        encryptedEnvelope: String,
+        ownerUid: String
+    ): Result<VerifiedBackupSummary> = runCatching {
+        require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
+        val metadata = JSONObject(encryptedEnvelope)
+        require(metadata.optString("businessId") == PortableBackupArchive.ownerScopeId(ownerUid)) {
+            "Backup belongs to a different account."
+        }
+        val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
+        val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+        verifyRawDatabaseBytes(context, bytes)
+    }
+
+    fun verifyPortableBackupArchive(
+        context: Context,
+        archive: ByteArray,
+        password: CharArray,
+        ownerUid: String
+    ): Result<VerifiedBackupSummary> = runCatching {
+        require(archive.size in 1..(128 * 1024 * 1024 + 4096)) {
+            "Portable backup archive exceeds the supported size limit."
+        }
+        val ownerScope = PortableBackupArchive.ownerScopeId(ownerUid)
+        val restored = PortableBackupArchive.open(
+            archive = archive,
+            expectedBusinessId = ownerScope,
+            supportedSchemaVersion = EXPECTED_SCHEMA_VERSION,
+            password = password
+        )
+        try {
+            verifyRawDatabaseBytes(context, restored.payload)
+        } finally {
+            restored.payload.fill(0)
+        }
+    }
+
+    private fun verifyRawDatabaseBytes(context: Context, bytes: ByteArray): VerifiedBackupSummary {
+        require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
+            "Backup database is empty or exceeds the supported 128 MiB limit."
+        }
+        val tempFile = File(context.noBackupFilesDir, "verify-backup-${UUID.randomUUID()}.db")
+        return try {
+            FileOutputStream(tempFile).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            validateDatabase(context, tempFile)
+            val version = SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("PRAGMA user_version", null).use { cursor ->
+                    require(cursor.moveToFirst()) { "Backup schema version is unavailable." }
+                    cursor.getInt(0)
+                }
+            }
+            val digestShort = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .take(6).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            VerifiedBackupSummary(
+                schemaVersion = version,
+                payloadBytes = bytes.size,
+                sha256Short = digestShort
+            )
+        } finally {
+            tempFile.delete()
+        }
+    }
+
     fun stageRestore(context: Context, encryptedEnvelope: String, ownerUid: String): Result<File> = runCatching {
         require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
         val metadata = JSONObject(encryptedEnvelope)

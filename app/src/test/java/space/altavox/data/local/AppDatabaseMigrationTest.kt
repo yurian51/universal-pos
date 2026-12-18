@@ -372,6 +372,44 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration23To24CreatesTrustTablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_23_24.migrate(db)
+            AppDatabase.MIGRATION_23_24.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "trust_individual_profiles",
+                "trust_business_profiles",
+                "trust_kyc_cases",
+                "trust_kyb_cases",
+                "trust_identity_documents",
+                "trust_business_documents",
+                "trust_audit_events",
+                "trust_retention_policies"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+        }
+    }
+
+    @Test
+    fun migration24To25AddsPaperMovementsProductIdIndexAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_17_18.migrate(db)
+            AppDatabase.MIGRATION_24_25.migrate(db)
+            AppDatabase.MIGRATION_24_25.migrate(db)
+
+            val indexExists = db.query(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name='index_paper_movements_productId'"
+            ).use { it.moveToFirst() }
+            assertTrue("Missing index_paper_movements_productId", indexExists)
+        }
+    }
+
     private fun withRawDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-test-${System.nanoTime()}.db"

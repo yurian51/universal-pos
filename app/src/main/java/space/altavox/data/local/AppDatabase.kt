@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Single source of truth for the Room schema version; backups validate against it. */
-const val APP_DATABASE_VERSION = 23
+const val APP_DATABASE_VERSION = 25
 
 @Database(
     entities = [
@@ -37,7 +37,25 @@ const val APP_DATABASE_VERSION = 23
         PaperAllocationEntity::class,
         OfficeUsageEntity::class,
         PaperAuditEntity::class,
-        PaperSettingsEntity::class
+        PaperSettingsEntity::class,
+        TrustIndividualProfileEntity::class,
+        TrustBusinessProfileEntity::class,
+        TrustKycCaseEntity::class,
+        TrustKybCaseEntity::class,
+        TrustIdentityDocumentEntity::class,
+        TrustBusinessDocumentEntity::class,
+        TrustBusinessOwnerEntity::class,
+        TrustBeneficialOwnerEntity::class,
+        TrustDirectorEntity::class,
+        TrustAuthorizedRepresentativeEntity::class,
+        TrustVerificationCheckEntity::class,
+        TrustVerificationEvidenceEntity::class,
+        TrustRiskAssessmentEntity::class,
+        TrustReviewAssignmentEntity::class,
+        TrustComplianceEventEntity::class,
+        TrustAuditEventEntity::class,
+        TrustProviderIntegrationEntity::class,
+        TrustRetentionPolicyEntity::class
     ],
     version = APP_DATABASE_VERSION,
     exportSchema = true
@@ -63,6 +81,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun debtFollowUpDao(): DebtFollowUpDao
     abstract fun offlineDebtPaymentQueueDao(): OfflineDebtPaymentQueueDao
     abstract fun paperDao(): PaperDao
+    abstract fun universalTrustDao(): UniversalTrustDao
 
     companion object {
         @Volatile
@@ -790,6 +809,281 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_individual_profiles` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `linkedSubjectScope` TEXT NOT NULL,
+                        `linkedPartyId` TEXT NOT NULL, `fullName` TEXT NOT NULL, `dateOfBirthIso` TEXT NOT NULL,
+                        `nationality` TEXT NOT NULL, `nationalIdMasked` TEXT NOT NULL, `nationalIdEncryptedRef` TEXT NOT NULL,
+                        `nationalIdHash` TEXT NOT NULL, `phoneNumber` TEXT NOT NULL, `email` TEXT NOT NULL,
+                        `residentialAddress` TEXT NOT NULL, `occupationOrRole` TEXT NOT NULL,
+                        `consentPdpaGranted` INTEGER NOT NULL, `consentBiometricGranted` INTEGER NOT NULL,
+                        `consentTimestampEpochMs` INTEGER NOT NULL, `kycStatus` TEXT NOT NULL, `riskLevel` TEXT NOT NULL,
+                        `syncState` TEXT NOT NULL, `submittedByUid` TEXT NOT NULL, `isDeleted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_individual_profiles_businessId_updatedEpochMs` ON `trust_individual_profiles` (`businessId`, `updatedEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_individual_profiles_businessId_nationalIdMasked` ON `trust_individual_profiles` (`businessId`, `nationalIdMasked`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_individual_profiles_businessId_linkedPartyId` ON `trust_individual_profiles` (`businessId`, `linkedPartyId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_business_profiles` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `legalName` TEXT NOT NULL, `tradingName` TEXT NOT NULL,
+                        `entityStructure` TEXT NOT NULL, `registrationNumber` TEXT NOT NULL, `tinNumber` TEXT NOT NULL,
+                        `businessLicenceNumber` TEXT NOT NULL, `registrationAuthority` TEXT NOT NULL, `countryCode` TEXT NOT NULL,
+                        `registeredAddress` TEXT NOT NULL, `operatingAddress` TEXT NOT NULL, `industrySector` TEXT NOT NULL,
+                        `incorporationDateIso` TEXT NOT NULL, `kybStatus` TEXT NOT NULL, `riskLevel` TEXT NOT NULL,
+                        `syncState` TEXT NOT NULL, `submittedByUid` TEXT NOT NULL, `isDeleted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_profiles_businessId_updatedEpochMs` ON `trust_business_profiles` (`businessId`, `updatedEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_profiles_businessId_registrationNumber` ON `trust_business_profiles` (`businessId`, `registrationNumber`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_profiles_businessId_tinNumber` ON `trust_business_profiles` (`businessId`, `tinNumber`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_kyc_cases` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `individualProfileId` TEXT NOT NULL,
+                        `subjectDisplayName` TEXT NOT NULL, `subjectScope` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `verificationMethod` TEXT NOT NULL, `riskScore` INTEGER NOT NULL, `riskLevel` TEXT NOT NULL,
+                        `submittedByUid` TEXT NOT NULL, `assignedReviewerUid` TEXT NOT NULL, `decidedByUid` TEXT NOT NULL,
+                        `decisionReason` TEXT NOT NULL, `expiryEpochMs` INTEGER NOT NULL, `syncState` TEXT NOT NULL,
+                        `serverAuthoritativeEpochMs` INTEGER NOT NULL, `idempotencyKey` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_kyc_cases_businessId_status_updatedEpochMs` ON `trust_kyc_cases` (`businessId`, `status`, `updatedEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_kyc_cases_businessId_individualProfileId` ON `trust_kyc_cases` (`businessId`, `individualProfileId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_kyc_cases_businessId_syncState` ON `trust_kyc_cases` (`businessId`, `syncState`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_kyb_cases` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `businessProfileId` TEXT NOT NULL,
+                        `businessDisplayName` TEXT NOT NULL, `entityStructure` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `verificationMethod` TEXT NOT NULL, `riskScore` INTEGER NOT NULL, `riskLevel` TEXT NOT NULL,
+                        `submittedByUid` TEXT NOT NULL, `assignedReviewerUid` TEXT NOT NULL, `decidedByUid` TEXT NOT NULL,
+                        `decisionReason` TEXT NOT NULL, `expiryEpochMs` INTEGER NOT NULL, `syncState` TEXT NOT NULL,
+                        `serverAuthoritativeEpochMs` INTEGER NOT NULL, `idempotencyKey` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_kyb_cases_businessId_status_updatedEpochMs` ON `trust_kyb_cases` (`businessId`, `status`, `updatedEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_kyb_cases_businessId_businessProfileId` ON `trust_kyb_cases` (`businessId`, `businessProfileId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_kyb_cases_businessId_syncState` ON `trust_kyb_cases` (`businessId`, `syncState`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_identity_documents` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `kycCaseId` TEXT NOT NULL,
+                        `individualProfileId` TEXT NOT NULL, `documentType` TEXT NOT NULL, `documentNumberMasked` TEXT NOT NULL,
+                        `documentNumberHash` TEXT NOT NULL, `issuingCountry` TEXT NOT NULL, `issuedDateIso` TEXT NOT NULL,
+                        `expiryDateIso` TEXT NOT NULL, `expiryEpochMs` INTEGER NOT NULL, `encryptedFilePath` TEXT NOT NULL,
+                        `storageObjectPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL,
+                        `fileSha256` TEXT NOT NULL, `ocrPreviewJson` TEXT NOT NULL, `ocrMismatchCount` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL, `syncState` TEXT NOT NULL, `uploadedByUid` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL, `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_identity_documents_businessId_kycCaseId` ON `trust_identity_documents` (`businessId`, `kycCaseId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_identity_documents_businessId_fileSha256` ON `trust_identity_documents` (`businessId`, `fileSha256`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_identity_documents_businessId_documentNumberHash` ON `trust_identity_documents` (`businessId`, `documentNumberHash`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_identity_documents_businessId_expiryEpochMs` ON `trust_identity_documents` (`businessId`, `expiryEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_business_documents` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `kybCaseId` TEXT NOT NULL,
+                        `businessProfileId` TEXT NOT NULL, `documentType` TEXT NOT NULL, `documentNumberMasked` TEXT NOT NULL,
+                        `documentNumberHash` TEXT NOT NULL, `issuingAuthority` TEXT NOT NULL, `issuedDateIso` TEXT NOT NULL,
+                        `expiryDateIso` TEXT NOT NULL, `expiryEpochMs` INTEGER NOT NULL, `encryptedFilePath` TEXT NOT NULL,
+                        `storageObjectPath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL,
+                        `fileSha256` TEXT NOT NULL, `ocrPreviewJson` TEXT NOT NULL, `ocrMismatchCount` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL, `syncState` TEXT NOT NULL, `uploadedByUid` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL, `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_documents_businessId_kybCaseId` ON `trust_business_documents` (`businessId`, `kybCaseId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_documents_businessId_fileSha256` ON `trust_business_documents` (`businessId`, `fileSha256`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_documents_businessId_documentNumberHash` ON `trust_business_documents` (`businessId`, `documentNumberHash`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_documents_businessId_expiryEpochMs` ON `trust_business_documents` (`businessId`, `expiryEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_business_owners` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `businessProfileId` TEXT NOT NULL,
+                        `fullName` TEXT NOT NULL, `nationality` TEXT NOT NULL, `nationalIdMasked` TEXT NOT NULL,
+                        `ownershipPercent` REAL NOT NULL, `role` TEXT NOT NULL, `kycCaseId` TEXT NOT NULL,
+                        `verificationStatus` TEXT NOT NULL, `isDeleted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_business_owners_businessId_businessProfileId` ON `trust_business_owners` (`businessId`, `businessProfileId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_beneficial_owners` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `businessProfileId` TEXT NOT NULL,
+                        `fullName` TEXT NOT NULL, `ownershipPercent` REAL NOT NULL, `isIndirectOwnership` INTEGER NOT NULL,
+                        `controlMechanism` TEXT NOT NULL, `nationality` TEXT NOT NULL, `idDocumentMasked` TEXT NOT NULL,
+                        `linkedKycCaseId` TEXT NOT NULL, `verificationStatus` TEXT NOT NULL, `isDeleted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_beneficial_owners_businessId_businessProfileId` ON `trust_beneficial_owners` (`businessId`, `businessProfileId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_directors` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `businessProfileId` TEXT NOT NULL,
+                        `fullName` TEXT NOT NULL, `title` TEXT NOT NULL, `nationality` TEXT NOT NULL,
+                        `idDocumentMasked` TEXT NOT NULL, `appointedDateIso` TEXT NOT NULL, `linkedKycCaseId` TEXT NOT NULL,
+                        `verificationStatus` TEXT NOT NULL, `isDeleted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_directors_businessId_businessProfileId` ON `trust_directors` (`businessId`, `businessProfileId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_authorized_representatives` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `businessProfileId` TEXT NOT NULL,
+                        `fullName` TEXT NOT NULL, `designation` TEXT NOT NULL, `phoneNumber` TEXT NOT NULL,
+                        `email` TEXT NOT NULL, `mandateReference` TEXT NOT NULL, `linkedKycCaseId` TEXT NOT NULL,
+                        `verificationStatus` TEXT NOT NULL, `isDeleted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_authorized_representatives_businessId_businessProfileId` ON `trust_authorized_representatives` (`businessId`, `businessProfileId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_verification_checks` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `caseId` TEXT NOT NULL,
+                        `caseType` TEXT NOT NULL, `providerKind` TEXT NOT NULL, `providerMode` TEXT NOT NULL,
+                        `outcome` TEXT NOT NULL, `referenceId` TEXT NOT NULL, `summary` TEXT NOT NULL,
+                        `grantsOfficialVerification` INTEGER NOT NULL, `executedByUid` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL, `executedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_verification_checks_businessId_caseId_executedEpochMs` ON `trust_verification_checks` (`businessId`, `caseId`, `executedEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_verification_evidence` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `caseId` TEXT NOT NULL,
+                        `caseType` TEXT NOT NULL, `evidenceKind` TEXT NOT NULL, `summary` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL, `createdByUid` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_verification_evidence_businessId_caseId_createdEpochMs` ON `trust_verification_evidence` (`businessId`, `caseId`, `createdEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_risk_assessments` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `caseId` TEXT NOT NULL,
+                        `caseType` TEXT NOT NULL, `riskScore` INTEGER NOT NULL, `riskLevel` TEXT NOT NULL,
+                        `requiresHumanReview` INTEGER NOT NULL, `signalsJson` TEXT NOT NULL, `summary` TEXT NOT NULL,
+                        `assessedByUid` TEXT NOT NULL, `overrideNote` TEXT NOT NULL, `assessedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_risk_assessments_businessId_caseId_assessedEpochMs` ON `trust_risk_assessments` (`businessId`, `caseId`, `assessedEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_review_assignments` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `caseId` TEXT NOT NULL,
+                        `caseType` TEXT NOT NULL, `assignedReviewerUid` TEXT NOT NULL, `assignedReviewerName` TEXT NOT NULL,
+                        `assignedByUid` TEXT NOT NULL, `status` TEXT NOT NULL, `priority` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_review_assignments_businessId_caseId_status` ON `trust_review_assignments` (`businessId`, `caseId`, `status`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_compliance_events` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `caseId` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL, `subjectName` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `legalBasis` TEXT NOT NULL, `detail` TEXT NOT NULL, `actorUid` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_compliance_events_businessId_eventType_createdEpochMs` ON `trust_compliance_events` (`businessId`, `eventType`, `createdEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_audit_events` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `targetCaseId` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL, `action` TEXT NOT NULL, `actorUid` TEXT NOT NULL,
+                        `actorName` TEXT NOT NULL, `previousState` TEXT NOT NULL, `newState` TEXT NOT NULL,
+                        `detail` TEXT NOT NULL, `syncState` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_audit_events_businessId_createdEpochMs` ON `trust_audit_events` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_trust_audit_events_businessId_targetCaseId` ON `trust_audit_events` (`businessId`, `targetCaseId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_provider_integrations` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `providerKind` TEXT NOT NULL,
+                        `mode` TEXT NOT NULL, `endpointUrl` TEXT NOT NULL, `credentialReference` TEXT NOT NULL,
+                        `timeoutSeconds` INTEGER NOT NULL, `maxRetries` INTEGER NOT NULL, `isEnabled` INTEGER NOT NULL,
+                        `circuitHealthy` INTEGER NOT NULL, `lastHealthStatus` TEXT NOT NULL, `updatedByUid` TEXT NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_trust_provider_integrations_businessId_providerKind` ON `trust_provider_integrations` (`businessId`, `providerKind`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `trust_retention_policies` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `documentCategory` TEXT NOT NULL,
+                        `legalBasis` TEXT NOT NULL, `retentionDays` INTEGER NOT NULL,
+                        `autoAnonymizeExpiredDrafts` INTEGER NOT NULL, `requireMakerChecker` INTEGER NOT NULL,
+                        `gateCustomerCreditAboveMinor` INTEGER NOT NULL, `expiryWarningDays` INTEGER NOT NULL,
+                        `updatedByUid` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_trust_retention_policies_businessId_documentCategory` ON `trust_retention_policies` (`businessId`, `documentCategory`)")
+            }
+        }
+
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_paper_movements_productId` ON `paper_movements` (`productId`)")
+            }
+        }
+
         /** Ordered, contiguous chain of migrations; add new ones here when bumping [APP_DATABASE_VERSION]. */
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
@@ -797,7 +1091,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
             MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
-            MIGRATION_22_23
+            MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25
         )
 
         fun getInstance(context: Context): AppDatabase {

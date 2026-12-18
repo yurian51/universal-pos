@@ -79,7 +79,7 @@ object BusinessAnalyticsEngine {
     ): List<DayBookEntry> {
         val entries = mutableListOf<DayBookEntry>()
 
-        sales.filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED") }.forEach { s ->
+        sales.filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED", "VOIDED") }.forEach { s ->
             entries += DayBookEntry(
                 id = "sale_${s.id}",
                 epochSeconds = s.createdAt?.seconds ?: 0L,
@@ -148,6 +148,22 @@ object BusinessAnalyticsEngine {
         return entries.sortedByDescending { it.epochSeconds }
     }
 
+    private fun retainedRatio(sale: Sale): BigDecimal {
+        if (sale.refundedMinor <= 0L || sale.totalMinor <= 0L) return BigDecimal.ONE
+        val retained = max(0L, sale.totalMinor - sale.refundedMinor)
+        if (retained == 0L) return BigDecimal.ZERO
+        return BigDecimal.valueOf(retained).divide(BigDecimal.valueOf(sale.totalMinor), 8, RoundingMode.HALF_UP)
+    }
+
+    private fun scaleMinor(amountMinor: Long, ratio: BigDecimal): Long {
+        if (ratio.compareTo(BigDecimal.ONE) == 0) return amountMinor
+        if (ratio.signum() <= 0 || amountMinor == 0L) return 0L
+        return BigDecimal.valueOf(amountMinor)
+            .multiply(ratio)
+            .setScale(0, RoundingMode.HALF_UP)
+            .toLong()
+    }
+
     fun computeItemProfitLoss(
         sales: List<Sale>,
         products: List<Product>
@@ -155,7 +171,9 @@ object BusinessAnalyticsEngine {
         val prodById = products.associateBy { it.id }
         val acc = mutableMapOf<String, ItemProfitRow>()
 
-        sales.filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED", "REFUNDED") }.forEach { sale ->
+        sales.filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED", "VOIDED", "REFUNDED") }.forEach { sale ->
+            val ratio = retainedRatio(sale)
+            if (ratio.signum() <= 0) return@forEach
             sale.items.forEach { item ->
                 val pid = (item["productId"] as? String).orEmpty().ifBlank {
                     (item["name"] as? String).orEmpty()
@@ -164,11 +182,12 @@ object BusinessAnalyticsEngine {
                 val name = (item["name"] as? String).orEmpty().ifBlank { prodById[pid]?.name ?: "Item" }
                 val sku = (item["sku"] as? String).orEmpty().ifBlank { prodById[pid]?.sku ?: "" }
                 val qty = (item["qty"] as? Number)?.toLong() ?: 1L
-                val netLine = (item["netLineMinor"] as? Number)?.toLong()
+                val rawNetLine = (item["netLineMinor"] as? Number)?.toLong()
                     ?: (((item["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * qty)
                 val unitCost = (item["unitCostMinor"] as? Number)?.toLong()
                     ?: prodById[pid]?.purchasePriceMinor ?: 0L
-                val lineCost = unitCost * qty
+                val netLine = scaleMinor(rawNetLine, ratio)
+                val lineCost = scaleMinor(unitCost * qty, ratio)
 
                 val prev = acc[pid]
                 val totalQty = (prev?.qtySold ?: 0L) + qty
@@ -200,7 +219,7 @@ object BusinessAnalyticsEngine {
     ): List<PartyProfitRow> {
         val custMap = customers.associateBy { it.id }
         val grouped = sales
-            .filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED") }
+            .filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED", "VOIDED", "REFUNDED") }
             .groupBy { it.customerId.ifBlank { "walk_in" } }
 
         return grouped.map { (partyId, partySales) ->
@@ -209,7 +228,9 @@ object BusinessAnalyticsEngine {
                 ?: partySales.firstOrNull()?.customerName?.ifBlank { null }
                 ?: "Walk-in Customers"
             val salesTotal = partySales.sumOf { max(0L, it.totalMinor - it.refundedMinor) }
-            val costTotal = partySales.sumOf { it.costOfGoodsMinor }
+            val costTotal = partySales.sumOf { sale ->
+                scaleMinor(sale.costOfGoodsMinor, retainedRatio(sale))
+            }
             PartyProfitRow(
                 partyId = partyId,
                 partyName = name,
@@ -229,20 +250,25 @@ object BusinessAnalyticsEngine {
         products: List<Product>,
         defaultTaxRateBps: Long
     ): TaxReturnSummary {
-        val activeSales = sales.filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED", "REFUNDED") }
-        val outputTax = activeSales.sumOf { it.taxMinor }
+        val activeSales = sales.filter { it.status !in listOf("QUOTATION", "HELD", "CANCELLED", "VOIDED", "REFUNDED") }
+        val outputTax = activeSales.sumOf { sale ->
+            scaleMinor(sale.taxMinor, retainedRatio(sale))
+        }
         val grossSales = activeSales.sumOf { max(0L, it.totalMinor - it.refundedMinor) }
         val taxableSales = max(0L, grossSales - outputTax)
 
         val prodMap = products.associateBy { it.id }
         val slabMap = mutableMapOf<Long, Pair<Long, Long>>()
         activeSales.forEach { sale ->
+            val ratio = retainedRatio(sale)
+            if (ratio.signum() <= 0) return@forEach
             sale.items.forEach { item ->
                 val pid = (item["productId"] as? String).orEmpty()
                 val rate = (item["taxRateBps"] as? Number)?.toLong()
                     ?: prodMap[pid]?.taxRateBps
                     ?: defaultTaxRateBps
-                val netLine = (item["netLineMinor"] as? Number)?.toLong() ?: 0L
+                val rawNetLine = (item["netLineMinor"] as? Number)?.toLong() ?: 0L
+                val netLine = scaleMinor(rawNetLine, ratio)
                 val taxPart = BigDecimal.valueOf(netLine)
                     .multiply(BigDecimal.valueOf(rate))
                     .divide(BigDecimal.valueOf(10_000L), 0, RoundingMode.HALF_UP)

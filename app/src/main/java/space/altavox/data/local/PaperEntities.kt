@@ -99,7 +99,8 @@ data class PaperLotEntity(
         Index(value = ["businessId", "createdEpochMs"]),
         Index(value = ["businessId", "productId", "createdEpochMs"]),
         Index(value = ["businessId", "movementType", "createdEpochMs"]),
-        Index(value = ["lotId"])
+        Index(value = ["lotId"]),
+        Index(value = ["productId"])
     ]
 )
 data class PaperMovementEntity(

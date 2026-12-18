@@ -703,6 +703,10 @@ internal fun PosUiState.canAccessCommandRoute(route: String): Boolean {
         "QHSE_CENTER" -> hasPermission(PosPermission.VIEW_QHSE) ||
             hasPermission(PosPermission.REPORT_QHSE) ||
             hasPermission(PosPermission.MANAGE_QHSE)
+        "UNIVERSAL_TRUST", "TRUST", "KYC", "KYB", "COMPLIANCE" ->
+            hasPermission(PosPermission.TRUST_VIEW) ||
+                hasPermission(PosPermission.TRUST_SUBMIT_KYC) ||
+                hasPermission(PosPermission.TRUST_SUBMIT_KYB)
         else -> false
     }
 }
@@ -766,6 +770,7 @@ fun GlobalCommandSearchDialog(
             add(Triple(if (isSw) "VAT Return" else "VAT Return", "REPORTS:VAT_TAX_SUMMARY", false))
             add(Triple(if (isSw) "Madeni Bili" else "Bills Due", "REPORTS:BILLS_OUTSTANDING", false))
             add(Triple(if (isSw) "Stoo" else "Stock Summary", "REPORTS:STOCK_VALUATION", false))
+            add(Triple(if (isSw) "Universal Trust KYC/KYB" else "Universal Trust (KYC/KYB)", "UNIVERSAL_TRUST", false))
         }
     }
 

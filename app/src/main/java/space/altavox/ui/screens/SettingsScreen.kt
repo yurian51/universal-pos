@@ -3899,22 +3899,25 @@ private fun SecurityPrinterBackupTab(
                             check(snapshot.length() <= 128L * 1024L * 1024L) {
                                 "Device database exceeds the supported 128 MiB backup limit."
                             }
+                            val ownerUid = Firebase.auth.currentUser?.uid ?: error("Sign in before exporting a device backup.")
                             val payload = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
                             val sealed = AndroidKeystoreVault.sealBackupEnvelope(
-                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before exporting a device backup.")),
+                                businessId = PortableBackupArchive.ownerScopeId(ownerUid),
                                 businessName = "This device - local operational data",
                                 jsonPayload = payload
                             )
+                            val verified = DeviceBackupRestoreManager.verifySameDeviceEnvelope(context, sealed, ownerUid).getOrThrow()
                             context.contentResolver.openOutputStream(uri)?.use {
                                 it.write(sealed.toByteArray(Charsets.UTF_8))
                                 it.flush()
                             } ?: error("Unable to open the selected backup destination.")
+                            verified
                         } finally {
                             snapshot.delete()
                         }
                     }
-                }.onSuccess {
-                    statusText = "Encrypted local Room database backup exported. Device-bound; Firestore/cloud business records are not included."
+                }.onSuccess { verified ->
+                    statusText = "Encrypted local Room database backup exported & verified (v${verified.schemaVersion}, SHA ${verified.sha256Short}). Device-bound; Firestore/cloud business records are not included."
                 }.onFailure { error ->
                     statusText = "Device backup export failed: ${error.message}"
                 }
@@ -3950,7 +3953,7 @@ private fun SecurityPrinterBackupTab(
             scope.launch {
                 val password = portableBackupPassword.toCharArray()
                 portableBackupPassword = ""
-                statusText = "Creating a portable password-protected database archive..."
+                statusText = "Creating and verifying portable password-protected database archive..."
                 runCatching {
                     withContext(Dispatchers.IO) {
                         val tempDirectory = File(context.cacheDir, "upos-portable-export")
@@ -3966,22 +3969,25 @@ private fun SecurityPrinterBackupTab(
                             check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
                                 "Database exceeds the supported 128 MiB portable backup limit."
                             }
+                            val ownerUid = Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")
                             val archive = PortableBackupArchive.seal(
-                                businessId = PortableBackupArchive.ownerScopeId(Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")),
+                                businessId = PortableBackupArchive.ownerScopeId(ownerUid),
                                 schemaVersion = DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION,
                                 payload = snapshot.readBytes(),
                                 password = password
                             )
+                            val verified = DeviceBackupRestoreManager.verifyPortableBackupArchive(context, archive, password, ownerUid).getOrThrow()
                             context.contentResolver.openOutputStream(uri)?.use {
                                 it.write(archive)
                                 it.flush()
                             } ?: error("Unable to open the selected portable backup destination.")
+                            verified
                         } finally {
                             snapshot.delete()
                         }
                     }
-                }.onSuccess {
-                    statusText = "Portable backup exported. Keep the password safe; compatible devices can restore this archive."
+                }.onSuccess { verified ->
+                    statusText = "Portable backup exported & verified (v${verified.schemaVersion}, SHA ${verified.sha256Short}). Keep the password safe; compatible devices can restore this archive."
                 }.onFailure { error ->
                     statusText = "Portable backup export failed: ${error.message}"
                 }

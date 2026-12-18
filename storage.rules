@@ -73,5 +73,21 @@ service firebase.storage {
         request.resource.contentType.matches('image/(jpeg|png)');
       allow delete: if isVerifiedOwner(uid) && isProfileAvatarFile();
     }
+
+    // Universal Trust 1.0 encrypted identity/KYB document vault (5 MiB + GCM envelope max).
+    match /users/{uid}/businesses/{businessId}/trust_vault/{caseId}/{docFile} {
+      allow read: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(caseId);
+      allow write: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(caseId) &&
+        docFile.matches('^doc-[A-Za-z0-9_-]{1,64}\\.enc$') &&
+        request.resource != null &&
+        request.resource.size <= 5308416;
+      allow delete: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(caseId);
+    }
   }
 }

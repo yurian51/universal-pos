@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -321,6 +322,12 @@ fun MenuHubScreen(
                 if (sw) "Risiti zilizothibitishwa & namba za seri" else "Verified receipts & serial lookup",
                 "IDENTITY_HUB", Icons.Filled.QrCode2, "Workspace & Settings",
                 searchKeywords = "QR Warranty Hub verified receipts serial"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Universal Trust (KYC & KYB)" else "Universal Trust (KYC & KYB)",
+                if (sw) "Uhakiki wa utambulisho, biashara, UBO, hatari & ukaguzi" else "KYC, KYB, UBO, encrypted vault, risk scoring & audit",
+                "UNIVERSAL_TRUST", Icons.Filled.VerifiedUser, "Workspace & Settings",
+                searchKeywords = "Universal Trust KYC KYB NIDA BRELA TRA TIN UBO verification compliance"
             ))
             add(MenuModuleEntry(
                 if (sw) "Ulinzi wa Faida & Hatari" else "Profit & Risk Guard",

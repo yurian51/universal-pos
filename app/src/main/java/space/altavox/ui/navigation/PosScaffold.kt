@@ -99,6 +99,7 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -212,6 +213,8 @@ import space.altavox.ui.screens.engines.VoiceCommerceDialog
 import space.altavox.ui.screens.paper.PaperManagementScreen
 import space.altavox.ui.screens.paper.PaperViewModel
 import space.altavox.ui.screens.paper.StationeryHubScreen
+import space.altavox.ui.screens.trust.TrustScreenSection
+import space.altavox.ui.screens.trust.UniversalTrustHostScreen
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.update.AppUpdateCoordinator
 import space.altavox.ui.update.PlayUpdateStatus
@@ -272,6 +275,7 @@ enum class PosNavDestination(
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
     CREATIVE_STUDIO(Icons.Filled.AutoAwesome, NavGroup.PLATFORM, "Creative Studio"),
     CERTIFICATE_STUDIO(Icons.Filled.CheckCircle, NavGroup.PLATFORM, "Certificate Studio"),
+    UNIVERSAL_TRUST(Icons.Filled.VerifiedUser, NavGroup.PLATFORM, "Universal Trust"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     BUSINESS_PROFILE(Icons.Filled.Business, NavGroup.PLATFORM, "Business Profile"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
@@ -308,6 +312,7 @@ fun PosAppScaffold(
     var requestedInventoryFilter by remember { mutableStateOf<String?>(null) }
     var requestedFinanceTab by remember { mutableIntStateOf(0) }
     var requestedPaymentDirection by remember { mutableStateOf<String?>(null) }
+    var requestedTrustSection by remember { mutableStateOf<TrustScreenSection?>(null) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
@@ -458,6 +463,7 @@ fun PosAppScaffold(
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
         PosNavDestination.PULSE_STUDIO -> if (state.language == "sw") "Mdundo wa Biashara" else "Pulse Studio"
+        PosNavDestination.UNIVERSAL_TRUST -> if (state.language == "sw") "Universal Trust (KYC/KYB)" else "Universal Trust"
         PosNavDestination.SETTINGS -> state.strings.settings
         PosNavDestination.INVOICE_TEMPLATES -> if (state.language == "sw") "Muundo wa Ankara" else "Invoice Themes"
         else -> dest.shortTitle
@@ -497,6 +503,23 @@ fun PosAppScaffold(
                 else -> null
             }
         }
+        if (base in setOf("UNIVERSAL_TRUST", "TRUST", "KYC", "KYB", "COMPLIANCE")) {
+            requestedTrustSection = when (param?.uppercase() ?: base) {
+                "KYC" -> TrustScreenSection.KYC_REGISTRATION
+                "KYB" -> TrustScreenSection.KYB_REGISTRATION
+                "DOCUMENTS", "ID_DOCS" -> TrustScreenSection.IDENTITY_DOCUMENTS
+                "OWNERSHIP", "UBO" -> TrustScreenSection.BUSINESS_OWNERSHIP
+                "CAPTURE", "OCR" -> TrustScreenSection.DOCUMENT_CAPTURE
+                "STATUS" -> TrustScreenSection.VERIFICATION_STATUS
+                "REVIEW", "MANUAL_REVIEW" -> TrustScreenSection.MANUAL_REVIEW
+                "RISK" -> TrustScreenSection.RISK_ASSESSMENT
+                "COMPLIANCE", "PDPA" -> TrustScreenSection.COMPLIANCE
+                "AUDIT" -> TrustScreenSection.AUDIT_HISTORY
+                "EXPIRY" -> TrustScreenSection.DOCUMENT_EXPIRY
+                "SETTINGS" -> TrustScreenSection.TRUST_SETTINGS
+                else -> TrustScreenSection.DASHBOARD
+            }
+        }
         activeDest = when (base) {
             "PLATFORM_ADMIN", "SUPER_ADMIN", "ADMIN_CONSOLE" -> {
                 if (state.isPlatformAdmin) PosNavDestination.PLATFORM_ADMIN else PosNavDestination.DASHBOARD
@@ -534,6 +557,7 @@ fun PosAppScaffold(
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
             "CREATIVE_STUDIO", "UNIVERSAL_CREATIVE_STUDIO" -> PosNavDestination.CREATIVE_STUDIO
             "CERTIFICATE_STUDIO", "CERTIFICATES" -> PosNavDestination.CERTIFICATE_STUDIO
+            "UNIVERSAL_TRUST", "TRUST", "KYC", "KYB", "COMPLIANCE" -> PosNavDestination.UNIVERSAL_TRUST
             "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
             "INVOICE_TEMPLATES", "TEMPLATES", "INVOICE_THEMES" -> PosNavDestination.INVOICE_TEMPLATES
@@ -1843,6 +1867,11 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.CREATIVE_STUDIO -> UniversalCreativeStudioScreen(state = state)
                             PosNavDestination.CERTIFICATE_STUDIO -> CertificateStudioScreen(state = state)
+                            PosNavDestination.UNIVERSAL_TRUST -> UniversalTrustHostScreen(
+                                posState = state,
+                                initialSection = requestedTrustSection,
+                                onConsumeInitialSection = { requestedTrustSection = null }
+                            )
                             PosNavDestination.IDENTITY_HUB -> IdentityHubScreen(
                                 posState = state,
                                 engineState = engineState,

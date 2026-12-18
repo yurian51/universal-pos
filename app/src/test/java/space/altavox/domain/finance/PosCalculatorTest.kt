@@ -384,7 +384,7 @@ class PosCalculatorTest {
         assertTrue(RolePermissionMatrix.hasPermission(owner, PosPermission.MANAGE_ACCOUNTING))
         assertTrue(RolePermissionMatrix.hasPermission(owner, PosPermission.DISPENSE_PRESCRIPTION))
 
-        assertEquals(16, PosRole.entries.size)
+        assertEquals(18, PosRole.entries.size)
         val manager = BusinessMember(
             userId = "u_mgr",
             role = PosRole.MANAGER.name,
