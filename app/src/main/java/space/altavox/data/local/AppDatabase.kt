@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Single source of truth for the Room schema version; backups validate against it. */
-const val APP_DATABASE_VERSION = 27
+const val APP_DATABASE_VERSION = 25
 
 @Database(
     entities = [
@@ -55,14 +55,7 @@ const val APP_DATABASE_VERSION = 27
         TrustComplianceEventEntity::class,
         TrustAuditEventEntity::class,
         TrustProviderIntegrationEntity::class,
-        TrustRetentionPolicyEntity::class,
-        SecurityEventEntity::class,
-        AutomationRuleEntity::class,
-        AutomationRunHistoryEntity::class,
-        SmsRecordEntity::class,
-        SmsTemplateEntity::class,
-        SmsAutomationRuleEntity::class,
-        SmsBusinessConfigEntity::class
+        TrustRetentionPolicyEntity::class
     ],
     version = APP_DATABASE_VERSION,
     exportSchema = true
@@ -89,9 +82,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun offlineDebtPaymentQueueDao(): OfflineDebtPaymentQueueDao
     abstract fun paperDao(): PaperDao
     abstract fun universalTrustDao(): UniversalTrustDao
-    abstract fun securityEventDao(): SecurityEventDao
-    abstract fun automationDao(): AutomationDao
-    abstract fun smsDao(): SmsDao
 
     companion object {
         @Volatile
@@ -1094,138 +1084,6 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATION_25_26 = object : Migration(25, 26) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                val hasNextAttempt = db.query("PRAGMA table_info(`offline_sale_queue`)").use { cursor ->
-                    val nameIndex = cursor.getColumnIndex("name")
-                    var found = false
-                    while (cursor.moveToNext()) {
-                        if (nameIndex >= 0 && cursor.getString(nameIndex) == "nextAttemptEpochMs") {
-                            found = true
-                            break
-                        }
-                    }
-                    found
-                }
-                if (!hasNextAttempt) {
-                    db.execSQL("ALTER TABLE `offline_sale_queue` ADD COLUMN `nextAttemptEpochMs` INTEGER NOT NULL DEFAULT 0")
-                }
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `security_events` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `eventType` TEXT NOT NULL, `severity` TEXT NOT NULL, `actorUid` TEXT NOT NULL,
-                        `actorName` TEXT NOT NULL, `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL,
-                        `summary` TEXT NOT NULL, `prevHash` TEXT NOT NULL, `entryHash` TEXT NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_security_events_businessId_createdEpochMs` ON `security_events` (`businessId`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_security_events_businessId_eventType_createdEpochMs` ON `security_events` (`businessId`, `eventType`, `createdEpochMs`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `automation_rules` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `ruleType` TEXT NOT NULL,
-                        `title` TEXT NOT NULL, `description` TEXT NOT NULL, `enabled` INTEGER NOT NULL,
-                        `thresholdValue` INTEGER NOT NULL, `cooldownMinutes` INTEGER NOT NULL,
-                        `requiresApproval` INTEGER NOT NULL, `lastEvaluatedEpochMs` INTEGER NOT NULL,
-                        `lastTriggeredEpochMs` INTEGER NOT NULL, `lastStatus` TEXT NOT NULL,
-                        `lastResultSummary` TEXT NOT NULL, `updatedByUid` TEXT NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_automation_rules_businessId_enabled` ON `automation_rules` (`businessId`, `enabled`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_automation_rules_businessId_ruleType` ON `automation_rules` (`businessId`, `ruleType`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `automation_run_history` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `ruleId` TEXT NOT NULL,
-                        `ruleType` TEXT NOT NULL, `status` TEXT NOT NULL, `matchedCount` INTEGER NOT NULL,
-                        `actionSummary` TEXT NOT NULL, `errorMessage` TEXT NOT NULL, `retryCount` INTEGER NOT NULL,
-                        `executedByUid` TEXT NOT NULL, `executedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_automation_run_history_businessId_executedEpochMs` ON `automation_run_history` (`businessId`, `executedEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_automation_run_history_businessId_ruleId_executedEpochMs` ON `automation_run_history` (`businessId`, `ruleId`, `executedEpochMs`)")
-            }
-        }
-
-        val MIGRATION_26_27 = object : Migration(26, 27) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `sms_records` (
-                        `localId` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `reference` TEXT NOT NULL, `providerMessageId` TEXT NOT NULL, `providerBulkId` TEXT NOT NULL,
-                        `recipientPhone` TEXT NOT NULL, `customerId` TEXT NOT NULL, `customerName` TEXT NOT NULL,
-                        `senderId` TEXT NOT NULL, `category` TEXT NOT NULL, `templateCode` TEXT NOT NULL,
-                        `messageBody` TEXT NOT NULL, `encoding` TEXT NOT NULL, `partsCount` INTEGER NOT NULL,
-                        `creditsUsed` INTEGER NOT NULL, `estimatedCostMinor` INTEGER NOT NULL, `status` TEXT NOT NULL,
-                        `providerStatusRaw` TEXT NOT NULL, `failureReason` TEXT NOT NULL, `errorCode` TEXT NOT NULL,
-                        `httpStatus` INTEGER NOT NULL, `sourceEntityType` TEXT NOT NULL, `sourceEntityId` TEXT NOT NULL,
-                        `retryCount` INTEGER NOT NULL, `maxRetries` INTEGER NOT NULL, `nextAttemptEpochMs` INTEGER NOT NULL,
-                        `queuedByUid` TEXT NOT NULL, `queuedByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, `sentEpochMs` INTEGER NOT NULL, `deliveredEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`localId`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_records_businessId_createdEpochMs` ON `sms_records` (`businessId`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_records_businessId_status` ON `sms_records` (`businessId`, `status`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sms_records_businessId_category` ON `sms_records` (`businessId`, `category`)")
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sms_records_businessId_reference` ON `sms_records` (`businessId`, `reference`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `sms_templates` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `code` TEXT NOT NULL,
-                        `titleEn` TEXT NOT NULL, `titleSw` TEXT NOT NULL, `category` TEXT NOT NULL,
-                        `bodyEn` TEXT NOT NULL, `bodySw` TEXT NOT NULL, `isSystemProtected` INTEGER NOT NULL,
-                        `isActive` INTEGER NOT NULL, `updatedByUid` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sms_templates_businessId_code` ON `sms_templates` (`businessId`, `code`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `sms_automation_rules` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `ruleKey` TEXT NOT NULL,
-                        `titleEn` TEXT NOT NULL, `titleSw` TEXT NOT NULL, `enabled` INTEGER NOT NULL,
-                        `cooldownMinutes` INTEGER NOT NULL, `quietHoursStartEat` INTEGER NOT NULL,
-                        `quietHoursEndEat` INTEGER NOT NULL, `branchId` TEXT NOT NULL,
-                        `recipientOverridePhone` TEXT NOT NULL, `updatedByUid` TEXT NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_sms_automation_rules_businessId_ruleKey` ON `sms_automation_rules` (`businessId`, `ruleKey`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `sms_business_configs` (
-                        `businessId` TEXT NOT NULL, `backendBaseUrl` TEXT NOT NULL, `connected` INTEGER NOT NULL,
-                        `providerEnabled` INTEGER NOT NULL, `usePlatformManagedKey` INTEGER NOT NULL,
-                        `maskedApiKey` TEXT NOT NULL, `defaultSenderId` TEXT NOT NULL, `senderIdsJson` TEXT NOT NULL,
-                        `cachedBalanceCredits` REAL, `cachedBalanceFormatted` TEXT NOT NULL,
-                        `cachedCurrency` TEXT NOT NULL, `sendingPaused` INTEGER NOT NULL,
-                        `accountName` TEXT NOT NULL, `environment` TEXT NOT NULL,
-                        `lastBalanceCheckedEpochMs` INTEGER NOT NULL, `lastVerifiedEpochMs` INTEGER NOT NULL,
-                        `lastError` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`businessId`)
-                    )
-                    """.trimIndent()
-                )
-            }
-        }
-
         /** Ordered, contiguous chain of migrations; add new ones here when bumping [APP_DATABASE_VERSION]. */
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
@@ -1233,8 +1091,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
             MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
-            MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
-            MIGRATION_26_27
+            MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25
         )
 
         fun getInstance(context: Context): AppDatabase {

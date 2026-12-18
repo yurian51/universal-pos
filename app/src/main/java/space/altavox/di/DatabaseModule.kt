@@ -23,7 +23,6 @@ import space.altavox.data.local.ProductRepository
 import space.altavox.data.local.PromiseToPayDao
 import space.altavox.data.local.SimulationScenarioDao
 import space.altavox.data.local.ServiceOrderDao
-import space.altavox.data.local.SmsDao
 import space.altavox.data.local.StockTransferCacheDao
 import space.altavox.data.local.UniversalTrustDao
 import dagger.Module
@@ -109,9 +108,6 @@ object DatabaseModule {
 
     @Provides
     fun provideUniversalTrustDao(database: AppDatabase): UniversalTrustDao = database.universalTrustDao()
-
-    @Provides
-    fun provideSmsDao(database: AppDatabase): SmsDao = database.smsDao()
 
     @Provides
     @Singleton

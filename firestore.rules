@@ -1543,11 +1543,6 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Encrypted server-side UPESI SMS API credentials live exclusively on Cloud Run / Admin SDK
-    match /sms_server_secrets/{docId} {
-      allow read, write: if false;
-    }
-
     // -------------------------------------------------------------------------
     // /global_announcements/{announcementId}
     // -------------------------------------------------------------------------
@@ -3693,67 +3688,6 @@ service cloud.firestore {
                                 hasAnyPermission(businessId, ['TRUST_MANAGE_SETTINGS']) &&
                                 hasTenant(businessId);
         allow delete: if false;
-      }
-
-      // UPESI SMS Gateway non-secret config metadata (raw/encrypted keys strictly forbidden)
-      match /sms_configs/{docId} {
-        allow get: if isValidId(docId) && canGetBusinessSubdoc(businessId) &&
-                      hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_MANAGE_SETTINGS']);
-        allow list: if canListSub(businessId) && hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_MANAGE_SETTINGS']);
-        allow create, update: if isSignedIn() && isValidId(docId) &&
-                                !('apiKey' in incoming()) &&
-                                !('secretKey' in incoming()) &&
-                                !('apiKeyEncrypted' in incoming()) &&
-                                !('encryptionKey' in incoming()) &&
-                                hasAnyPermission(businessId, ['SMS_MANAGE_SETTINGS']) &&
-                                hasTenant(businessId);
-        allow delete: if false;
-      }
-
-      match /sms_records/{recordId} {
-        allow get: if isValidId(recordId) && canGetBusinessSubdoc(businessId) &&
-                      hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_VIEW_REPORTS']);
-        allow list: if canListSub(businessId) && hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_VIEW_REPORTS']);
-        allow create, update: if isSignedIn() && isValidId(recordId) &&
-                                optStr(incoming(), 'recipientPhone', 32) &&
-                                iRange(incoming().partsCount, 1, 5) &&
-                                hasAnyPermission(businessId, ['SMS_SEND', 'SMS_SEND_BULK']) &&
-                                hasTenant(businessId);
-        allow delete: if false;
-      }
-
-      match /sms_templates/{templateId} {
-        allow get: if isValidId(templateId) && canGetBusinessSubdoc(businessId) &&
-                      hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_MANAGE_TEMPLATES']);
-        allow list: if canListSub(businessId) && hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_MANAGE_TEMPLATES']);
-        allow create, update: if isSignedIn() && isValidId(templateId) &&
-                                hasAnyPermission(businessId, ['SMS_MANAGE_TEMPLATES']) &&
-                                hasTenant(businessId);
-        allow delete: if isSignedIn() && isValidId(templateId) &&
-                        hasAnyPermission(businessId, ['SMS_MANAGE_TEMPLATES']) &&
-                        existing().get('isSystemProtected', false) != true;
-      }
-
-      match /sms_automation_rules/{ruleId} {
-        allow get: if isValidId(ruleId) && canGetBusinessSubdoc(businessId) &&
-                      hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_MANAGE_SETTINGS']);
-        allow list: if canListSub(businessId) && hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_MANAGE_SETTINGS']);
-        allow create, update: if isSignedIn() && isValidId(ruleId) &&
-                                hasAnyPermission(businessId, ['SMS_MANAGE_SETTINGS']) &&
-                                hasTenant(businessId);
-        allow delete: if false;
-      }
-
-      match /sms_audit_logs/{logId} {
-        allow get: if isValidId(logId) && canGetBusinessSubdoc(businessId) &&
-                      hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_VIEW_REPORTS', 'SMS_MANAGE_SETTINGS']);
-        allow list: if canListSub(businessId) && hasAnyPermission(businessId, ['SMS_VIEW', 'SMS_VIEW_REPORTS', 'SMS_MANAGE_SETTINGS']);
-        allow create: if isSignedIn() && isValidId(logId) &&
-                        incoming().actorUid == request.auth.uid &&
-                        isValidTimestamp(incoming().createdAt) &&
-                        hasAnyPermission(businessId, ['SMS_SEND', 'SMS_SEND_BULK', 'SMS_MANAGE_TEMPLATES', 'SMS_MANAGE_SETTINGS']) &&
-                        hasTenant(businessId);
-        allow update, delete: if false;
       }
     }
   }

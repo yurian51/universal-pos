@@ -63,7 +63,6 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -174,15 +173,6 @@ import space.altavox.ui.hardware.ThermalPrinterDevice
 import space.altavox.ui.hardware.ThermalPrinterManager
 import space.altavox.ui.hardware.rememberSeamlessReceiptPrinter
 import space.altavox.ui.screens.engines.QrMatrixCanvas
-import space.altavox.ui.screens.settings.SecurityPrinterBackupTab
-import space.altavox.ui.screens.settings.SettingsEmptyState
-import space.altavox.ui.screens.settings.SettingsIntegrationsTab
-import space.altavox.ui.screens.settings.SettingsMetricCard
-import space.altavox.ui.screens.settings.StaffRoleDialog
-import space.altavox.ui.screens.settings.TaxGroupEditorDialog
-import space.altavox.ui.screens.settings.TaxRateEditorDialog
-import space.altavox.ui.screens.settings.requestCurrentBusinessLocation
-import space.altavox.ui.screens.settings.resolveBusinessLocation
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 import com.google.firebase.Firebase
@@ -211,7 +201,6 @@ fun SettingsScreen(
     onOpenCreativeStudio: () -> Unit = {},
     onOpenCertificateStudio: () -> Unit = {},
     onOpenBusinessProfile: () -> Unit = {},
-    onOpenSmsCenter: () -> Unit = {},
     initialSection: Int = 0
 ) {
     var selectedTab by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 13)) }
@@ -303,6 +292,22 @@ fun SettingsScreen(
     ) else listOf(
         "Overview", "Business OS", state.strings.branches, "People & Access",
         "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close", "Data Verification", "Tally XML Export", "Design & Identity"
+    )
+    val settingsTabDescriptions = listOf(
+        if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
+        if (state.language == "sw") "Wasifu, kodi, muonekano na mipangilio ya risiti." else "Business identity, tax, branding and receipt preferences.",
+        if (state.language == "sw") "Panga matawi na maeneo ya kuhifadhi bidhaa." else "Organize branches and warehouse locations.",
+        if (state.language == "sw") "Dhibiti watumiaji, majukumu na ruhusa." else "Manage team members, roles and permissions.",
+        if (state.language == "sw") "Fuatilia mabadiliko na matukio ya mfumo." else "Review important changes and workspace activity.",
+        if (state.language == "sw") "Linda akaunti na kagua vifaa vilivyounganishwa." else "Protect access and review connected device capabilities.",
+        if (state.language == "sw") "Sanidi muonekano wa ankara na nyaraka." else "Configure invoice layouts and document presentation.",
+        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services.",
+        if (state.language == "sw") "Sanidi lugha, mandhari na mapendeleo ya matumizi." else "Set your app language, appearance and everyday preferences.",
+        if (state.language == "sw") "Rejesha bidhaa zilizowekwa kwenye kumbukumbu ya muda." else "Review and restore archived products without losing their audit history.",
+        if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close.",
+        if (state.language == "sw") "Tafuta makosa ya taarifa kwenye bidhaa, miamala na daftari kuu." else "Find integrity issues across inventory, transactions and the ledger.",
+        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file.",
+        if (state.language == "sw") "Fungua templeti za ankara, QR, vyeti na kadi ya biashara." else "Open invoice layouts, QR identity, certificates and your business card."
     )
 
     Column(
@@ -413,8 +418,15 @@ fun SettingsScreen(
         }
 
         Column(
-            modifier = Modifier.fillMaxWidth().testTag("settings_section_dropdown")
+            modifier = Modifier.fillMaxWidth().testTag("settings_section_dropdown"),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Text(
+                if (state.language == "sw") "SEHEMU" else "SECTIONS",
+                style = MaterialTheme.typography.labelSmall,
+                color = posColors.mutedText,
+                fontWeight = FontWeight.Bold
+            )
             SecondaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 modifier = Modifier.fillMaxWidth().testTag("settings_section_tabs"),
@@ -439,6 +451,12 @@ fun SettingsScreen(
                     )
                 }
             }
+            Text(
+                text = settingsTabDescriptions[selectedTab.coerceIn(0, settingsTabDescriptions.lastIndex)],
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
         }
 
         // Keep the workspace identity, search and section tabs compact above this
@@ -593,7 +611,6 @@ fun SettingsScreen(
                         onDeleteTaxRate = { viewModel.suite.deleteTaxRate(it) },
                         onSaveTaxGroup = { viewModel.suite.saveTaxGroup(it) },
                         onDeleteTaxGroup = { viewModel.suite.deleteTaxGroup(it) },
-                        onOpenSmsCenter = onOpenSmsCenter,
                         onSave = { updated, onResult -> viewModel.updateBusinessSettings(updated, onResult) }
                     )
                 } else {
@@ -1215,13 +1232,102 @@ fun SettingsScreen(
                 }
             }
             7 -> {
-                SettingsIntegrationsTab(
-                    state = state,
-                    onOpenSmsCenter = onOpenSmsCenter,
-                    onAddProvider = { editingIntegration = null; showIntegrationDialog = true },
-                    onEditProvider = { connection -> editingIntegration = connection; showIntegrationDialog = true },
-                    onDeleteProvider = { connection -> integrationToDelete = connection }
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Integration Registry", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Manage provider references without storing raw API secrets in Firestore.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                        }
+                        Button(
+                            enabled = state.activeBusiness != null && state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                            onClick = { editingIntegration = null; showIntegrationDialog = true },
+                            modifier = Modifier.testTag("add_integration")
+                        ) { Text("Add Provider") }
+                    }
+                    if (state.integrationConnections.isEmpty()) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(if (state.language == "sw") "Hakuna miunganisho iliyosanidiwa" else "No integrations configured", fontWeight = FontWeight.SemiBold)
+                                Text(if (state.language == "sw") "Ongeza mtoa huduma na hifadhi rejea ya siri kwenye vault pekee. Uthibitishaji wa muunganisho unahitaji huduma salama ya upande wa seva." else "Add a provider and save only its vault reference. Connection verification requires a server-side provider adapter.", style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            }
+                        }
+                    }
+                    state.integrationConnections.forEach { connection ->
+                        val statusLabel = when (connection.status) {
+                            IntegrationStatus.CONNECTED -> "Connected • provider evidence recorded"
+                            IntegrationStatus.DEGRADED -> "Degraded • provider check failed"
+                            IntegrationStatus.UNVERIFIED -> "Unverified • awaiting provider check"
+                            IntegrationStatus.NEEDS_CONFIGURATION -> "Needs configuration"
+                            IntegrationStatus.DISABLED -> "Disabled"
+                        }
+                        val statusColor = when (connection.status) {
+                            IntegrationStatus.CONNECTED -> posColors.success
+                            IntegrationStatus.DEGRADED, IntegrationStatus.NEEDS_CONFIGURATION -> posColors.warning
+                            else -> posColors.mutedText
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(connection.providerCode.replace('_', ' '), fontWeight = FontWeight.SemiBold)
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = statusColor.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                statusLabel,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = statusColor,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    Text(if (connection.isActive) "ACTIVE" else "INACTIVE", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                                }
+                                Text(
+                                    "Credential reference: ${connection.credentialReference.ifBlank { "Not configured" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    color = posColors.mutedText
+                                )
+                                connection.lastVerifiedAtEpochMs?.let { verifiedAt ->
+                                    Text(
+                                        "Last provider check: ${MoneyFormatter.formatEpochMillis(verifiedAt, state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam", state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { editingIntegration = connection; showIntegrationDialog = true }
+                                    ) { Icon(Icons.Filled.Edit, contentDescription = null); Text("Edit") }
+                                    OutlinedButton(
+                                        enabled = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                                        onClick = { integrationToDelete = connection }
+                                    ) { Icon(Icons.Filled.DeleteForever, contentDescription = null); Text("Remove") }
+                                }
+                            }
+                        }
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Verification security", fontWeight = FontWeight.SemiBold)
+                            Text("The Android client cannot mark an integration CONNECTED. A trusted server-side adapter must test the provider using vault-held credentials and write a timestamp plus provider evidence reference. Until then, status stays UNVERIFIED or NEEDS_CONFIGURATION.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             }
             8 -> {
                 GeneralPreferencesTab(state, prefs, prefsStore, viewModel::switchLanguage)
@@ -1889,6 +1995,58 @@ fun SettingsScreen(
     }
 }
 
+@Composable
+private fun SettingsEmptyState(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SettingsMetricCard(
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.68f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -1904,7 +2062,6 @@ private fun BusinessSettingsEditor(
     onDeleteTaxRate: (String) -> Unit,
     onSaveTaxGroup: (TaxGroup) -> Unit,
     onDeleteTaxGroup: (String) -> Unit,
-    onOpenSmsCenter: () -> Unit = {},
     onSave: (Business, (Result<Unit>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
@@ -3099,15 +3256,6 @@ private fun BusinessSettingsEditor(
                     Text("SMS payment due reminders", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = reminderSms, onCheckedChange = { reminderSms = it }, modifier = Modifier.testTag("reminder_sms_toggle"))
                 }
-                OutlinedButton(
-                    enabled = canManageSettings,
-                    onClick = onOpenSmsCenter,
-                    modifier = Modifier.fillMaxWidth().testTag("configure_upesi_sms_button")
-                ) {
-                    Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isSw) "Sanidi Lango la UPESI Cloud SMS" else "Configure UPESI Cloud SMS Gateway")
-                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("In-app low stock & overdue push alerts", style = MaterialTheme.typography.bodySmall)
                     Switch(enabled = canManageSettings, checked = reminderPush, onCheckedChange = { reminderPush = it }, modifier = Modifier.testTag("reminder_push_toggle"))
@@ -3535,4 +3683,1793 @@ private fun InvoiceTemplateStudioCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SecurityPrinterBackupTab(
+    state: PosUiState,
+    suiteState: BusinessSuiteUiState,
+    viewModel: PosViewModel,
+    prefs: PosLocalPreferences,
+    prefsStore: PosPreferencesStore?,
+    onOpenAbout: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val posColors = LocalPosColors.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var discoveredPrinters by remember { mutableStateOf(ThermalPrinterManager.listAvailablePrinters(context)) }
+    val printerController = rememberSeamlessReceiptPrinter(
+        preferredPrinterAddress = prefs.preferredPrinterAddress,
+        preferredPrinterName = prefs.preferredPrinterName,
+        prefsStore = prefsStore
+    )
+    var showPrinterUtilityDialog by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var backupRetentionCount by remember { mutableIntStateOf(7) }
+    var showPortableBackupDialog by remember { mutableStateOf(false) }
+    var portableBackupMode by remember { mutableStateOf("EXPORT") }
+    var portableBackupPassword by remember { mutableStateOf("") }
+    var exportMenuExpanded by remember { mutableStateOf(false) }
+    var importMenuExpanded by remember { mutableStateOf(false) }
+    var showSelectiveExportDialog by remember { mutableStateOf(false) }
+    var pendingExportModules by remember { mutableStateOf(BackupEntityModule.entries.toSet()) }
+    var restorePreview by remember { mutableStateOf<WorkspaceBackupPreview?>(null) }
 
+    val manualJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Building SHA-256 verified JSON workspace snapshot..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val jsonPayload = EntityWorkspaceBackupEngine.buildSnapshotJson(
+                            business = state.activeBusiness,
+                            selectedModules = pendingExportModules,
+                            products = state.products,
+                            customers = state.customers,
+                            suppliers = state.suppliers,
+                            expenses = state.expenses,
+                            bankAccounts = suiteState.bankAccounts
+                        )
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        } ?: error("Unable to open selected JSON destination.")
+                    }
+                }.onSuccess {
+                    val summary = "Exported JSON snapshot (${pendingExportModules.joinToString { it.key }})."
+                    viewModel.logBackupExport("JSON_SNAPSHOT", summary)
+                    statusText = summary
+                }.onFailure { err ->
+                    statusText = "JSON export failed: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val restoreJsonBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Verifying backup SHA-256 checksum & calculating entity diff..."
+                val previewResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val rawJson = context.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("Unable to read backup file.")
+                        EntityWorkspaceBackupEngine.parseAndPreviewDiff(
+                            rawJson = rawJson,
+                            existingProducts = state.products,
+                            existingCustomers = state.customers,
+                            existingSuppliers = state.suppliers,
+                            existingExpenses = state.expenses,
+                            existingBanks = suiteState.bankAccounts
+                        ).getOrThrow()
+                    }
+                }
+                previewResult.onSuccess { preview ->
+                    restorePreview = preview
+                    statusText = if (preview.checksumVerified) {
+                        "SHA-256 verified. Review entity diff before applying."
+                    } else {
+                        "Legacy backup loaded. Review entity diff before applying."
+                    }
+                }.onFailure { err ->
+                    statusText = "Restore verification failed: ${err.message}"
+                }
+            }
+        }
+    }
+
+    val exportItemsXlsxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildProductsWorkbook(state.activeBusiness, state.products)
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { statusText = "Items exported to Excel (.xlsx)." }
+                .onFailure { statusText = "Items Excel export failed: ${it.message}" }
+        }
+    }
+
+    val importItemsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Unable to open spreadsheet")
+                ExcelWorkbookEngine.parseProductsFromSpreadsheetBytes(bytes, state.activeBranch?.id.orEmpty())
+            }.onSuccess { parsed ->
+                if (parsed.isEmpty()) {
+                    statusText = "No valid product rows found in selected file."
+                } else {
+                    viewModel.importProducts(parsed)
+                    statusText = "Imported ${parsed.size} product rows from spreadsheet."
+                }
+            }.onFailure { err ->
+                statusText = "Item import failed: ${err.message}"
+            }
+        }
+    }
+
+    val exportPartiesXlsxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExcelWorkbookEngine.MIME_XLSX)
+    ) { uri ->
+        if (uri != null) {
+            val sheets = ExcelWorkbookEngine.buildPartiesWorkbook(
+                state.activeBusiness,
+                state.customers,
+                state.suppliers,
+                suiteState.partyPayments
+            )
+            ExcelWorkbookEngine.writeWorkbookToUri(context, uri, sheets)
+                .onSuccess { statusText = "Parties exported to Excel (.xlsx)." }
+                .onFailure { statusText = "Parties Excel export failed: ${it.message}" }
+        }
+    }
+
+    val importPartiesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Unable to open spreadsheet")
+                val table = ExcelWorkbookEngine.parseSpreadsheetBytes(bytes)
+                val header = table.firstOrNull()?.joinToString(" ").orEmpty().lowercase()
+                if (header.contains("supplier") || header.contains("vendor") || header.contains("contactperson")) {
+                    val parsed = ExcelWorkbookEngine.parseSuppliersFromSpreadsheetBytes(bytes)
+                    viewModel.importSuppliers(parsed)
+                    "${parsed.size} suppliers"
+                } else {
+                    val parsed = ExcelWorkbookEngine.parseCustomersFromSpreadsheetBytes(bytes)
+                    viewModel.importCustomers(parsed)
+                    "${parsed.size} customers"
+                }
+            }.onSuccess { summary ->
+                statusText = "Imported $summary from spreadsheet."
+            }.onFailure { err ->
+                statusText = "Party import failed: ${err.message}"
+            }
+        }
+    }
+
+    val btLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            discoveredPrinters = ThermalPrinterManager.listAvailablePrinters(context)
+            statusText = "Found ${discoveredPrinters.size} paired Bluetooth/USB printer(s)."
+        } else {
+            statusText = "Bluetooth permission denied."
+        }
+    }
+
+    val encryptedBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Creating an encrypted device database snapshot..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        check(AndroidKeystoreVault.isAndroidKeystoreKeyActive()) {
+                            "Persistent Android Keystore is unavailable; refusing an export encrypted with an ephemeral test key."
+                        }
+                        val tempDirectory = File(context.cacheDir, "upos-backup-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs()) {
+                            "Unable to create private export staging directory."
+                        }
+                        val snapshot = File.createTempFile("upos-snapshot-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the temporary snapshot destination." }
+                        try {
+                            check(AndroidKeystoreVault.isKeyHardwareBacked()) {
+                                "A hardware-backed Android Keystore is required for a recoverable device backup."
+                            }
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() <= 128L * 1024L * 1024L) {
+                                "Device database exceeds the supported 128 MiB backup limit."
+                            }
+                            val ownerUid = Firebase.auth.currentUser?.uid ?: error("Sign in before exporting a device backup.")
+                            val payload = Base64.encodeToString(snapshot.readBytes(), Base64.NO_WRAP)
+                            val sealed = AndroidKeystoreVault.sealBackupEnvelope(
+                                businessId = PortableBackupArchive.ownerScopeId(ownerUid),
+                                businessName = "This device - local operational data",
+                                jsonPayload = payload
+                            )
+                            val verified = DeviceBackupRestoreManager.verifySameDeviceEnvelope(context, sealed, ownerUid).getOrThrow()
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(sealed.toByteArray(Charsets.UTF_8))
+                                it.flush()
+                            } ?: error("Unable to open the selected backup destination.")
+                            verified
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess { verified ->
+                    statusText = "Encrypted local Room database backup exported & verified (v${verified.schemaVersion}, SHA ${verified.sha256Short}). Device-bound; Firestore/cloud business records are not included."
+                }.onFailure { error ->
+                    statusText = "Device backup export failed: ${error.message}"
+                }
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                statusText = "Validating backup integrity and database schema..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val envelope = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Unable to read the selected backup.")
+                        DeviceBackupRestoreManager.stageRestore(context, envelope, Firebase.auth.currentUser?.uid ?: error("Sign in to the account that created this backup.")).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Backup validated and staged. Close and reopen Universal POS to apply it. Current data remains untouched until the next app start."
+                }.onFailure { error ->
+                    statusText = "Restore validation failed: ${error.message}"
+                }
+            }
+        }
+    }
+
+    val portableExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Creating and verifying portable password-protected database archive..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tempDirectory = File(context.cacheDir, "upos-portable-export")
+                        check(tempDirectory.isDirectory || tempDirectory.mkdirs())
+                        val snapshot = File.createTempFile("upos-portable-", ".db", tempDirectory)
+                        check(snapshot.delete()) { "Unable to prepare the portable snapshot destination." }
+                        try {
+                            DatabaseSnapshotExporter.export(
+                                database = AppDatabase.getInstance(context).openHelper.writableDatabase,
+                                destination = snapshot,
+                                privateStorageRoot = context.cacheDir
+                            )
+                            check(snapshot.length() in 1..(128L * 1024L * 1024L)) {
+                                "Database exceeds the supported 128 MiB portable backup limit."
+                            }
+                            val ownerUid = Firebase.auth.currentUser?.uid ?: error("Sign in before creating a portable backup.")
+                            val archive = PortableBackupArchive.seal(
+                                businessId = PortableBackupArchive.ownerScopeId(ownerUid),
+                                schemaVersion = DeviceBackupRestoreManager.EXPECTED_SCHEMA_VERSION,
+                                payload = snapshot.readBytes(),
+                                password = password
+                            )
+                            val verified = DeviceBackupRestoreManager.verifyPortableBackupArchive(context, archive, password, ownerUid).getOrThrow()
+                            context.contentResolver.openOutputStream(uri)?.use {
+                                it.write(archive)
+                                it.flush()
+                            } ?: error("Unable to open the selected portable backup destination.")
+                            verified
+                        } finally {
+                            snapshot.delete()
+                        }
+                    }
+                }.onSuccess { verified ->
+                    statusText = "Portable backup exported & verified (v${verified.schemaVersion}, SHA ${verified.sha256Short}). Keep the password safe; compatible devices can restore this archive."
+                }.onFailure { error ->
+                    statusText = "Portable backup export failed: ${error.message}"
+                }
+                password.fill('\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
+    val portableRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val password = portableBackupPassword.toCharArray()
+                portableBackupPassword = ""
+                statusText = "Authenticating portable backup and validating database..."
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        val archive = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8 * 1024)
+                            var totalBytes = 0
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                require(totalBytes <= 128 * 1024 * 1024 + 4096) {
+                                    "Portable backup exceeds the supported size limit."
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            require(totalBytes > 0) { "Portable backup file is empty." }
+                            output.toByteArray()
+                        } ?: error("Unable to read the selected portable backup.")
+                        val ownerUid = Firebase.auth.currentUser?.uid
+                            ?: error("Sign in to the same account that created this portable backup.")
+                        DeviceBackupRestoreManager.stagePortableRestore(context, archive, password, ownerUid).getOrThrow()
+                    }
+                }.onSuccess {
+                    statusText = "Portable backup authenticated and staged. Close and reopen Universal POS to apply it."
+                }.onFailure { error ->
+                    statusText = "Portable restore failed: ${error.message}"
+                }
+                password.fill('\u0000')
+            }
+        } else {
+            portableBackupPassword = ""
+        }
+    }
+
+    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+    val profileUser = state.userProfile
+    val profileUserId = profileUser?.userId?.ifBlank { Firebase.auth.currentUser?.uid.orEmpty() }
+        ?: Firebase.auth.currentUser?.uid.orEmpty()
+    val profileDisplayName = profileUser?.displayName?.ifBlank { Firebase.auth.currentUser?.displayName.orEmpty() }
+        ?.ifBlank { if (state.language == "sw") "Mtumiaji" else "User" }
+        ?: if (state.language == "sw") "Mtumiaji" else "User"
+
+    Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        statusText?.let { message ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Text(
+                    message,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (state.language == "sw") "Picha ya akaunti" else "Account photo",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    UserProfileAvatar(
+                        userId = profileUserId,
+                        photoPath = "",
+                        displayName = profileDisplayName,
+                        sizeDp = 72.dp,
+                        contentDescription = if (state.language == "sw") "Picha ya wasifu ya $profileDisplayName" else "$profileDisplayName profile photo"
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(profileDisplayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (state.language == "sw") "Picha binafsi hutoka kwenye akaunti yako iliyoingia (Google au OAuth). Picha ya biashara huwekwa chini ya Nembo ya Biashara." else "Your personal photo syncs from your active sign-in provider. Business photo is set under Business Logo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                }
+                // Existing photoPath data and Storage files are intentionally retained; cleanup requires a separate migration.
+            }
+        }
+
+        val currentFirebaseUser = Firebase.auth.currentUser
+        val googleLinked = currentFirebaseUser?.providerData
+            ?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder,
+            modifier = Modifier.testTag("connected_providers_card")
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
+                    Text(
+                        if (state.language == "sw") "Njia ya Kuingia" else "Sign-In Method",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if (state.language == "sw") {
+                        "Biashara hii inatumia Google Sign-In pekee kwa usalama wa akaunti na hifadhi ya wingu."
+                    } else {
+                        "Workspace access uses Google Sign-In exclusively for verified account security and cloud sync."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Google Sign-In", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (googleLinked) {
+                                currentFirebaseUser?.email?.takeIf { it.isNotBlank() }
+                                    ?: if (state.language == "sw") "Imeunganishwa" else "Connected"
+                            } else {
+                                if (state.language == "sw") "Haijaunganishwa" else "Not connected"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (googleLinked) posColors.success else posColors.mutedText
+                        )
+                    }
+                    PosStatusBadge(
+                        label = if (googleLinked) {
+                            if (state.language == "sw") "HAI" else "ACTIVE"
+                        } else {
+                            if (state.language == "sw") "ZIMA" else "INACTIVE"
+                        },
+                        foreground = if (googleLinked) posColors.success else posColors.mutedText,
+                        container = if (googleLinked) posColors.successContainer else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Print, contentDescription = null, tint = posColors.accentBlue)
+                        Text("Thermal Printer (Bluetooth & USB ESC/POS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    ReceiptPrinterStatusPill(
+                        controller = printerController,
+                        onClick = { showPrinterUtilityDialog = true }
+                    )
+                }
+                Text(
+                    text = "Active Printer: ${prefs.preferredPrinterName.ifBlank { "Auto-detect / System Print" }}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!ThermalPrinterManager.hasBluetoothPermission(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                btLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                            } else {
+                                discoveredPrinters = ThermalPrinterManager.listAvailablePrinters(context)
+                                printerController.refreshPrinters(requestBtIfMissing = false)
+                                statusText = "Found ${discoveredPrinters.size} paired Bluetooth/USB printer(s)."
+                            }
+                        }
+                    ) {
+                        Text("Scan Printers")
+                    }
+                    FilledTonalButton(
+                        onClick = { showPrinterUtilityDialog = true }
+                    ) {
+                        Text("Printer Utility")
+                    }
+                }
+                if (discoveredPrinters.isEmpty()) {
+                    Text("No paired ESC/POS printers found yet. Pair in Android Bluetooth settings or connect USB printer.", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                } else {
+                    discoveredPrinters.forEach { dev: ThermalPrinterDevice ->
+                        FilterChip(
+                            selected = prefs.preferredPrinterAddress == dev.id,
+                            onClick = {
+                                scope.launch {
+                                    prefsStore?.setPreferredPrinter(dev.id, dev.name)
+                                    statusText = "Selected ${dev.name} (${dev.transport})"
+                                }
+                            },
+                            label = { Text("${dev.name} (${dev.transport})") }
+                        )
+                    }
+                }
+            }
+        }
+        if (showPrinterUtilityDialog) {
+            ReceiptPrinterUtilityDialog(
+                controller = printerController,
+                business = state.activeBusiness,
+                onDismiss = { showPrinterUtilityDialog = false }
+            )
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Security, contentDescription = null, tint = posColors.success)
+                    Text("Android Keystore, Session & Device Backup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = AndroidKeystoreVault.getKeystoreStatusSummary(),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFamily
+                )
+                Text(
+                    text = "Device Session ID: ${prefs.deviceSessionId.ifBlank { "Initializing..." }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                Text("Automatic backup retention", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(7, 14, 30).forEach { count ->
+                        FilterChip(
+                            selected = backupRetentionCount == count,
+                            onClick = { backupRetentionCount = count },
+                            label = { Text("$count snapshots") }
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val nextId = prefsStore?.rotateDeviceSessionId().orEmpty()
+                                if (nextId.isNotBlank()) {
+                                    viewModel.updateDeviceSessionId(nextId)
+                                }
+                                statusText = "Rotated terminal session key: $nextId"
+                            }
+                        }
+                    ) { Text("Rotate Session") }
+                    Button(
+                        onClick = {
+                            runCatching { DeviceOperationalBackupScheduler.schedule(context, retentionCount = backupRetentionCount) }
+                                .onSuccess { statusText = "Daily encrypted device backup scheduled with $backupRetentionCount retained snapshots. Local Room data only; same-device restore scope." }
+                                .onFailure { statusText = "Could not schedule device backup: ${it.message}" }
+                        }
+                    ) { Text("Enable Daily Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { DeviceOperationalBackupScheduler.cancel(context) }
+                                .onSuccess { statusText = "Scheduled device backup cancelled." }
+                                .onFailure { statusText = "Could not cancel backup: ${it.message}" }
+                        }
+                    ) { Text("Stop") }
+                    OutlinedButton(
+                        onClick = {
+                            encryptedBackupLauncher.launch("universal_pos_device_backup.json")
+                        }
+                    ) { Text("Export Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            restoreBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+                        }
+                    ) { Text("Restore Backup") }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                statusText = "Validating the latest scheduled device snapshot..."
+                                withContext(Dispatchers.IO) {
+                                    DeviceBackupRestoreManager.stageLatestScheduledBackup(context, Firebase.auth.currentUser?.uid ?: error("Sign in to the account that created this backup."))
+                                }.onSuccess {
+                                    statusText = "Latest scheduled snapshot validated and staged. Close and reopen the app to apply it."
+                                }.onFailure { error ->
+                                    statusText = "Scheduled restore failed: ${error.message}"
+                                }
+                            }
+                        }
+                    ) { Text("Restore Latest Scheduled") }
+                    OutlinedButton(
+                        onClick = {
+                            portableBackupMode = "EXPORT"
+                            portableBackupPassword = ""
+                            showPortableBackupDialog = true
+                        }
+                    ) {
+                        Text(
+                            if (state.language == "sw") "Backup salama kwenda Google Drive"
+                            else "Encrypted Backup to Google Drive"
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            portableBackupMode = "RESTORE"
+                            portableBackupPassword = ""
+                            showPortableBackupDialog = true
+                        }
+                    ) { Text("Portable Restore") }
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Data Import & Export", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    "Export a readable JSON workspace snapshot or import/export Items and Parties via Excel (.xlsx / .csv).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        FilledTonalButton(
+                            onClick = { exportMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth().testTag("manual_export_menu_button")
+                        ) {
+                            Text("Export")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = exportMenuExpanded,
+                            onDismissRequest = { exportMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("JSON workspace backup (Selective)") },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    showSelectiveExportDialog = true
+                                },
+                                modifier = Modifier.testTag("export_manual_json_backup_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Items (.xlsx)") },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    exportItemsXlsxLauncher.launch("universal_pos_items_${System.currentTimeMillis()}.xlsx")
+                                },
+                                modifier = Modifier.testTag("settings_export_items_xlsx_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Parties (.xlsx)") },
+                                onClick = {
+                                    exportMenuExpanded = false
+                                    exportPartiesXlsxLauncher.launch("universal_pos_parties_${System.currentTimeMillis()}.xlsx")
+                                },
+                                modifier = Modifier.testTag("settings_export_parties_xlsx_button")
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { importMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth().testTag("manual_import_menu_button")
+                        ) {
+                            Text("Import")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+                        }
+                        DropdownMenu(
+                            expanded = importMenuExpanded,
+                            onDismissRequest = { importMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("JSON workspace restore (Diff)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    restoreJsonBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                modifier = Modifier.testTag("settings_restore_json_backup_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Items (.xlsx / .csv)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    importItemsLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES)
+                                },
+                                modifier = Modifier.testTag("settings_import_items_button")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Parties (.xlsx / .csv)") },
+                                onClick = {
+                                    importMenuExpanded = false
+                                    importPartiesLauncher.launch(ExcelWorkbookEngine.SPREADSHEET_IMPORT_MIMES)
+                                },
+                                modifier = Modifier.testTag("settings_import_parties_button")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val pendingSyncCount = state.offlineQueue.count {
+            it.syncStatus in setOf("PENDING", "FAILED", "QUEUED", "FAILED_RETRYABLE", "UPLOADING")
+        }
+        val conflictSyncCount = state.offlineQueue.count {
+            it.syncStatus in setOf("CONFLICT", "CONFLICT_REQUIRES_REVIEW", "RECONCILIATION_REQUIRED")
+        }
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Current Device Sync", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    if (state.isOfflineMode) "OFFLINE — operations remain on this device until connectivity returns."
+                    else "ONLINE MODE SELECTED — network connectivity is checked when synchronization runs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isOfflineMode) posColors.warning else posColors.mutedText
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsMetricCard("Pending", pendingSyncCount.toString(), "Local queue", Modifier.weight(1f))
+                    SettingsMetricCard("Conflicts", conflictSyncCount.toString(), "Needs review", Modifier.weight(1f))
+                }
+                Text(
+                    "Terminal: ${prefs.deviceSessionId.ifBlank { "Session not initialized" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = posColors.mutedText
+                )
+                OutlinedButton(
+                    enabled = !state.isOfflineMode && pendingSyncCount > 0,
+                    onClick = {
+                        viewModel.syncOfflineQueueNow()
+                        statusText = "Sync requested. Check the queue and reconciliation results before treating items as synchronized."
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_sync_now")
+                ) { Text("Synchronize Pending Operations") }
+            }
+        }
+
+        RegisteredDevicesCard(
+            devices = suiteState.registeredDevices,
+            currentDeviceSessionId = prefs.deviceSessionId,
+            canManageDevices = state.hasPermission(PosPermission.MANAGE_EMPLOYEES) || state.hasPermission(PosPermission.MANAGE_SETTINGS),
+            language = state.language,
+            onRevokeDevice = { devId, reason -> viewModel.revokeDevice(devId, reason) },
+            onRestoreDevice = { devId -> viewModel.restoreDevice(devId) }
+        )
+
+        HybridBridgeDiagnosticsCard(
+            queuedOfflineCount = state.offlineQueue.size
+        )
+
+        // High-Security Danger Zone: Cascading Account & Workspace Deletion
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = "Account Security & Permanent Deletion",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    text = "Permanently deletes your Firebase Auth account, owned businesses & subcollections, local Room SQLite database, WorkManager sync jobs, and encrypted Keystore n8n vaults. Protected by mandatory secondary authentication.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { showDeleteAccountDialog = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth().testTag("open_delete_account_dialog_button")
+                ) {
+                    Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Delete Account Permanently...")
+                }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = cardBorder
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = posColors.accentBlue)
+                    Text("Developer & Application Information", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                HorizontalDivider()
+                OutlinedButton(onClick = onOpenAbout, modifier = Modifier.fillMaxWidth().testTag("settings_open_about_button")) {
+                    Text("Open Full About & Licensing Page")
+                }
+                    }
+        }
+    }
+
+    if (showPortableBackupDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showPortableBackupDialog = false
+                portableBackupPassword = ""
+            },
+            title = {
+                Text(
+                    if (portableBackupMode == "EXPORT") {
+                        if (state.language == "sw") "Tengeneza Backup Salama"
+                        else "Create Encrypted Backup"
+                    } else {
+                        if (state.language == "sw") "Rejesha Portable Backup"
+                        else "Restore Portable Backup"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (portableBackupMode == "EXPORT") {
+                            if (state.language == "sw") {
+                                "Hii huunda nakala iliyosimbwa ya database ya biashara. Tumia password yenye angalau herufi 12; haijahifadhiwa na haiwezi kurejeshwa ukisahau. Baada ya kuendelea, chagua Google Drive kwenye file picker. Hii ni backup ya mkono, si sync ya moja kwa moja."
+                            } else {
+                                "This creates an encrypted snapshot of the business database. Use a password with at least 12 characters; it is never stored and cannot be recovered if lost. Choose Google Drive in the next file picker to save it. This is a manual backup, not automatic sync."
+                            }
+                        } else {
+                            if (state.language == "sw") {
+                                "Chagua archive ya .upos kutoka Google Drive au eneo lingine, kisha tumia password ileile uliyoweka wakati wa kuitengeneza."
+                            } else {
+                                "Choose the .upos archive from Google Drive or another location, then enter the same password used to create it."
+                            }
+                        }
+                    )
+                    OutlinedTextField(
+                        value = portableBackupPassword,
+                        onValueChange = { portableBackupPassword = it.take(128) },
+                        label = { Text("Backup password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("portable_backup_password")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = portableBackupPassword.length >= 12,
+                    onClick = {
+                        showPortableBackupDialog = false
+                        if (portableBackupMode == "EXPORT") {
+                            portableExportLauncher.launch("universal_pos_portable_backup.upos")
+                        } else {
+                            portableRestoreLauncher.launch(arrayOf("application/octet-stream", "application/x-universal-pos-backup", "*/*"))
+                        }
+                    }
+                ) {
+                    Text(
+                        if (portableBackupMode == "EXPORT") {
+                            if (state.language == "sw") "Chagua eneo la kuhifadhi"
+                            else "Choose Save Location"
+                        } else {
+                            if (state.language == "sw") "Chagua Archive"
+                            else "Choose Archive"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPortableBackupDialog = false
+                    portableBackupPassword = ""
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showSelectiveExportDialog) {
+        SelectiveBackupExportDialog(
+            isSwahili = state.language == "sw",
+            productCount = state.products.size,
+            customerCount = state.customers.size,
+            supplierCount = state.suppliers.size,
+            expenseCount = state.expenses.size,
+            bankCount = suiteState.bankAccounts.size,
+            onDismiss = { showSelectiveExportDialog = false },
+            onConfirm = { chosen ->
+                pendingExportModules = chosen
+                showSelectiveExportDialog = false
+                manualJsonBackupLauncher.launch("universal_pos_workspace_${System.currentTimeMillis()}.json")
+            }
+        )
+    }
+
+    restorePreview?.let { activePreview ->
+        WorkspaceRestoreDiffDialog(
+            preview = activePreview,
+            currentBusinessId = state.activeBusiness?.id.orEmpty(),
+            isSwahili = state.language == "sw",
+            onDismiss = { restorePreview = null },
+            onConfirmRestore = { chosenModules ->
+                restorePreview = null
+                statusText = "Applying selective workspace restore..."
+                viewModel.restoreWorkspaceBackup(activePreview, chosenModules) { res ->
+                    res.onSuccess { msg -> statusText = msg }
+                        .onFailure { err -> statusText = "Restore failed: ${err.message}" }
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountSecurityDialog(
+            state = state,
+            credentialManager = credentialManager,
+            onDismiss = { showDeleteAccountDialog = false },
+            onDeleteConfirmed = { onResetReauth ->
+                viewModel.deleteUserAccount(
+                    onDeleted = {
+                        showDeleteAccountDialog = false
+                        signOutUser(credentialManager = credentialManager, scope = scope)
+                    },
+                    onRequiresRecentAuth = { msg ->
+                        onResetReauth(msg)
+                    },
+                    onError = { msg ->
+                        statusText = msg
+                    }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun DeleteAccountSecurityDialog(
+    state: PosUiState,
+    credentialManager: CredentialManager,
+    onDismiss: () -> Unit,
+    onDeleteConfirmed: (onResetReauth: (String) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val posColors = LocalPosColors.current
+    val user = Firebase.auth.currentUser
+    val userEmail = user?.email ?: state.userProfile?.email.orEmpty()
+    val hasGoogleProvider = remember(user) {
+        user?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
+    }
+
+    var secondaryVerified by remember(hasGoogleProvider) { mutableStateOf(false) }
+    var deviceLockVerified by remember { mutableStateOf(false) }
+    var impactChecked by remember { mutableStateOf(false) }
+    var phraseInput by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var isProcessing by remember { mutableStateOf(false) }
+
+    val keyguardManager = remember(context) {
+        context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    }
+    val deviceSecure = remember(keyguardManager) { keyguardManager?.isDeviceSecure == true }
+
+    @Suppress("DEPRECATION")
+    val deviceLockLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            deviceLockVerified = true
+            authError = null
+        } else {
+            authError = "Device screen-lock verification was cancelled."
+        }
+    }
+
+    val uid = user?.uid ?: state.userProfile?.userId.orEmpty()
+    val ownedCount = state.businesses.count { it.ownerId == uid }
+    val sharedCount = (state.businesses.size - ownedCount).coerceAtLeast(0)
+    val canDelete = secondaryVerified &&
+        (!deviceSecure || deviceLockVerified) &&
+        impactChecked &&
+        phraseInput.trim() == "DELETE MY ACCOUNT" &&
+        !isProcessing
+
+    AlertDialog(
+        onDismissRequest = { if (!isProcessing) onDismiss() },
+        icon = {
+            Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        },
+        title = {
+            Text("High-Security Account Erasure", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Account: ${userEmail.ifBlank { uid }}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Cascading impact: $ownedCount owned workspace(s) + subcollections, $sharedCount shared membership(s), local Room SQLite DB, and AndroidKeystore vaults.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Text("Step 1: Secondary Authentication (Required)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                if (secondaryVerified) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.success, modifier = Modifier.size(18.dp))
+                        Text("Firebase account identity re-verified.", style = MaterialTheme.typography.bodySmall, color = posColors.success, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (hasGoogleProvider) {
+                    OutlinedButton(
+                        enabled = !isProcessing,
+                        onClick = {
+                            isProcessing = true
+                            authError = null
+                            reauthenticateWithGoogle(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onReauthSuccess = {
+                                    isProcessing = false
+                                    secondaryVerified = true
+                                },
+                                onReauthError = { msg ->
+                                    isProcessing = false
+                                    authError = msg
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("verify_google_reauth_button")
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Re-Verify with Google Sign-In")
+                    }
+                }
+
+                if (deviceSecure) {
+                    Text("Step 1B: Device Biometric / PIN Lock", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    if (deviceLockVerified) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = posColors.success, modifier = Modifier.size(18.dp))
+                            Text("Hardware device lock confirmed.", style = MaterialTheme.typography.bodySmall, color = posColors.success, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                @Suppress("DEPRECATION")
+                                val intent = keyguardManager?.createConfirmDeviceCredentialIntent(
+                                    "Confirm Account Deletion",
+                                    "Authenticate with fingerprint, face, or device PIN to authorize permanent data erasure."
+                                )
+                                if (intent != null) {
+                                    deviceLockLauncher.launch(intent)
+                                } else {
+                                    deviceLockVerified = true
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("verify_device_lock_button")
+                        ) {
+                            Text("Verify Biometric / Device Lock")
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text("Step 2: Irreversible Action Confirmation", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { impactChecked = !impactChecked }
+                ) {
+                    Checkbox(
+                        checked = impactChecked,
+                        onCheckedChange = { impactChecked = it },
+                        modifier = Modifier.testTag("delete_account_impact_checkbox")
+                    )
+                    Text(
+                        "I confirm that all Firestore workspaces, Room data, and encryption keys should be permanently erased.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                OutlinedTextField(
+                    value = phraseInput,
+                    onValueChange = { phraseInput = it },
+                    label = { Text("Type DELETE MY ACCOUNT to unlock") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("delete_account_phrase_input")
+                )
+
+                authError?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (isProcessing) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Processing security verification / erasure...", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = canDelete,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_account_button"),
+                onClick = {
+                    isProcessing = true
+                    authError = null
+                    onDeleteConfirmed { reason ->
+                        isProcessing = false
+                        secondaryVerified = false
+                        authError = reason
+                    }
+                }
+            ) {
+                Text("Permanently Delete Account")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isProcessing, onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun HybridBridgeDiagnosticsCard(queuedOfflineCount: Int) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val posColors = LocalPosColors.current
+    val coordinator = remember { space.altavox.nativebridge.pigeon.BridgeOperationCoordinator() }
+    val deviceBridge = remember(context) {
+        space.altavox.nativebridge.services.AndroidDeviceManagementBridge(context.applicationContext, coordinator)
+    }
+    val scannerBridge = remember(context) {
+        space.altavox.nativebridge.hardware.AndroidScannerBridge(context.applicationContext, coordinator)
+    }
+    val nfcBridge = remember(context) {
+        space.altavox.nativebridge.hardware.AndroidNfcBridge(context.applicationContext, coordinator)
+    }
+    val bioBridge = remember(context) {
+        space.altavox.nativebridge.hardware.AndroidBiometricBridge(context.applicationContext, coordinator)
+    }
+    var diagSummary by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Hybrid Kotlin Engine & Pigeon Bridges (${space.altavox.nativebridge.pigeon.PigeonChannelNames.allChannels.size} Channels)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Printers • Scanner • Cash Drawer • NFC • Payment Terminal • Device • Biometrics • Background Sync ($queuedOfflineCount queued) • Encrypted Vault",
+                style = MaterialTheme.typography.labelSmall,
+                color = posColors.mutedText
+            )
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val dev = deviceBridge.getDiagnostics(
+                            space.altavox.nativebridge.pigeon.DeviceDiagnosticsRequest(operationId = "ui-diag-dev")
+                        )
+                        val scan = scannerBridge.getCapabilities(
+                            space.altavox.nativebridge.pigeon.ScannerCapabilityRequest(operationId = "ui-diag-scan")
+                        )
+                        val nfc = nfcBridge.getCapabilities(
+                            space.altavox.nativebridge.pigeon.NfcCapabilityRequest(operationId = "ui-diag-nfc")
+                        )
+                        val bio = bioBridge.checkCapabilities(
+                            space.altavox.nativebridge.pigeon.BiometricCapabilityRequest(operationId = "ui-diag-bio")
+                        )
+                        diagSummary = buildString {
+                            appendLine("${dev.deviceModel} • ${dev.osVersion}")
+                            appendLine("Network: ${if (dev.connectivity.online) "ONLINE" else "OFFLINE"} (${dev.connectivity.transport})")
+                            appendLine("Camera: ${scan.cameraAvailable} (Perm=${scan.cameraPermissionGranted}) • USB HID: ${scan.usbHidScannerAttached}")
+                            appendLine("NFC: HW=${nfc.hardwarePresent}, Enabled=${nfc.nfcEnabled} • Bio/Lock: ${bio.biometricHardwareAvailable}/${bio.deviceSecureLockEnabled}")
+                            append("Keystore: ${dev.capabilities.keystoreSupported} • Battery: ${dev.batteryPercent}%")
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("run_bridge_diagnostics_button")
+            ) {
+                Text("Run Hardware & Bridge Diagnostics")
+            }
+            diagSummary?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFamily,
+                    modifier = Modifier.testTag("bridge_diagnostics_output")
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StaffRoleDialog(
+    existing: BusinessMember?,
+    ownerId: String,
+    branches: List<space.altavox.domain.model.Branch>,
+    roleTemplates: List<CustomRoleTemplate> = emptyList(),
+    onLookupEmail: (String, (Result<UserDirectoryEntry?>) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, PosRole, String, List<String>, Boolean) -> Unit
+) {
+    val posColors = LocalPosColors.current
+    val isEditingOwner = existing != null && existing.userId == ownerId
+    var uid by remember { mutableStateOf(existing?.userId ?: "") }
+    var name by remember { mutableStateOf(existing?.displayName ?: "") }
+    var email by remember { mutableStateOf(existing?.email ?: "") }
+    var isLookingUp by remember { mutableStateOf(false) }
+    var lookupFeedback by remember { mutableStateOf<String?>(null) }
+    var lookupFound by remember { mutableStateOf(false) }
+    var role by remember { mutableStateOf(RolePermissionMatrix.resolveRole(existing?.role) ?: PosRole.CASHIER) }
+    var branchId by remember { mutableStateOf(existing?.branchId ?: (branches.firstOrNull()?.id ?: "")) }
+    var selectedPerms by remember {
+        mutableStateOf(
+            if (existing != null) {
+                RolePermissionMatrix.effectivePermissions(existing).map { it.name }.toSet()
+            } else {
+                RolePermissionMatrix.defaultPermissionsFor(role).map { it.name }.toSet()
+            }
+        )
+    }
+    var isActive by remember { mutableStateOf(existing?.isActive ?: true) }
+    val coreRoles = remember { listOf(PosRole.ADMIN, PosRole.MANAGER, PosRole.CASHIER) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Assign Staff Role" else "Edit Staff & Permissions") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it; lookupFeedback = null },
+                        label = { Text("Account Email") },
+                        placeholder = { Text("cashier@company.com") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("staff_email_input")
+                    )
+                    if (existing == null) {
+                        FilledTonalButton(
+                            enabled = email.contains("@") && !isLookingUp,
+                            onClick = {
+                                isLookingUp = true
+                                lookupFeedback = null
+                                onLookupEmail(email.trim()) { res ->
+                                    isLookingUp = false
+                                    res.onSuccess { entry ->
+                                        if (entry != null && entry.userId.isNotBlank()) {
+                                            uid = entry.userId
+                                            if (name.isBlank()) name = entry.displayName
+                                            if (email.isBlank()) email = entry.email
+                                            lookupFound = true
+                                            lookupFeedback = "Verified user ${entry.displayName} (${entry.userId.take(10)}...)"
+                                        } else {
+                                            lookupFound = false
+                                            lookupFeedback = "No signed-in user directory record yet. Paste their Firebase UID below."
+                                        }
+                                    }.onFailure { err ->
+                                        lookupFound = false
+                                        lookupFeedback = err.message ?: "Lookup failed"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("staff_email_lookup_button")
+                        ) {
+                            if (isLookingUp) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Search, contentDescription = "Lookup account", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Find")
+                            }
+                        }
+                    }
+                }
+                lookupFeedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (lookupFound) posColors.success else posColors.warning
+                    )
+                }
+                OutlinedTextField(
+                    value = uid,
+                    onValueChange = { uid = it },
+                    enabled = existing == null,
+                    label = { Text("Firebase User UID*") },
+                    placeholder = { Text("Auto-filled via Find or paste UID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("staff_uid_input")
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Full Name*") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
+                )
+                if (roleTemplates.isNotEmpty() && !isEditingOwner) {
+                    Text("Custom Role Templates", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        roleTemplates.forEach { tpl ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    role = RolePermissionMatrix.resolveRole(tpl.baseRole) ?: PosRole.CASHIER
+                                    selectedPerms = tpl.permissions.toSet()
+                                },
+                                label = { Text(tpl.name) }
+                            )
+                        }
+                    }
+                }
+                Text("Core Role Presets (Quick Assign)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                val activePreset = CoreRolePreset.fromPosRole(role)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CoreRolePreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = activePreset == preset,
+                            enabled = !isEditingOwner,
+                            onClick = {
+                                role = preset.mappedRole
+                                selectedPerms = RolePermissionMatrix.defaultPermissionsFor(preset.mappedRole).map { it.name }.toSet()
+                            },
+                            label = { Text(preset.label) },
+                            modifier = Modifier.testTag("core_preset_${preset.name}")
+                        )
+                    }
+                }
+                Text(
+                    activePreset.description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                Text("All Workspace Roles (${PosRole.entries.size} Granular)", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PosRole.entries.filterNot { it == PosRole.PLATFORM_SUPER_ADMIN || it == PosRole.ORGANIZATION_OWNER }.forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            enabled = !isEditingOwner || r == PosRole.BUSINESS_OWNER,
+                            onClick = {
+                                role = r
+                                selectedPerms = RolePermissionMatrix.defaultPermissionsFor(r).map { it.name }.toSet()
+                            },
+                            label = { Text(r.label) },
+                            modifier = Modifier.testTag("all_role_chip_${r.name}")
+                        )
+                    }
+                }
+                if (branches.isNotEmpty()) {
+                    Text("Assigned Branch", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = branchId.isBlank(),
+                            onClick = { branchId = "" },
+                            label = { Text("All Branches") }
+                        )
+                        branches.forEach { br ->
+                            FilterChip(
+                                selected = branchId == br.id,
+                                onClick = { branchId = br.id },
+                                label = { Text(br.name) }
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Account Active")
+                        if (isEditingOwner) {
+                            Text("Owner cannot be deactivated", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
+                        }
+                    }
+                    Switch(checked = isActive, enabled = !isEditingOwner, onCheckedChange = { isActive = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Granular Permissions (${selectedPerms.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                    TextButton(onClick = {
+                        selectedPerms = RolePermissionMatrix.defaultPermissionsFor(role).map { it.name }.toSet()
+                    }) {
+                        Text("Reset defaults")
+                    }
+                }
+                PosPermission.entries.forEach { perm ->
+                    val checked = selectedPerms.contains(perm.name)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = checked,
+                            enabled = !isEditingOwner,
+                            onCheckedChange = { c ->
+                                selectedPerms = if (c) selectedPerms + perm.name else selectedPerms - perm.name
+                            }
+                        )
+                        Text(perm.label, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = uid.isNotBlank() && name.isNotBlank(),
+                onClick = {
+                    onSave(uid.trim(), name.trim(), email.trim(), role, branchId, selectedPerms.toList(), isActive)
+                },
+                modifier = Modifier.testTag("save_staff_role_button")
+            ) { Text("Save Role") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaxRateEditorDialog(
+    existing: TaxRate?,
+    onDismiss: () -> Unit,
+    onSave: (TaxRate) -> Unit
+) {
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var ratePctText by remember(existing?.id) {
+        mutableStateOf(if (existing != null) (existing.rateBps / 100.0).toString() else "18.0")
+    }
+    var taxType by remember(existing?.id) { mutableStateOf(existing?.taxType ?: "PERCENTAGE") }
+    var isDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+    var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+    val parsedBps = remember(ratePctText) {
+        val v = ratePctText.toDoubleOrNull()
+        if (v == null || v < 0.0 || v > 50.0) null else (v * 100.0).toLong()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add Tax Rate" else "Edit Tax Rate") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tax Name (e.g. VAT 18%, Zero-Rated)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tax_rate_name_input")
+                )
+                OutlinedTextField(
+                    value = ratePctText,
+                    onValueChange = { ratePctText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Rate % (0 - 50)") },
+                    isError = parsedBps == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tax_rate_pct_input")
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("PERCENTAGE", "FIXED").forEach { mode ->
+                        FilterChip(
+                            selected = taxType == mode,
+                            onClick = { taxType = mode },
+                            label = { Text(mode) }
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Set as default tax rate", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isDefault, onCheckedChange = { isDefault = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Active", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && parsedBps != null,
+                onClick = {
+                    val base = existing ?: TaxRate()
+                    onSave(
+                        base.copy(
+                            name = name.trim(),
+                            rateBps = parsedBps ?: 0L,
+                            taxType = taxType,
+                            isDefault = isDefault,
+                            isActive = isActive
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("save_tax_rate_button")
+            ) { Text("Save Tax Rate") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun TaxGroupEditorDialog(
+    existing: TaxGroup?,
+    availableRates: List<TaxRate>,
+    onDismiss: () -> Unit,
+    onSave: (TaxGroup) -> Unit
+) {
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var selectedRateIds by remember(existing?.id) {
+        mutableStateOf(existing?.componentRateIds?.toSet() ?: emptySet())
+    }
+    var isDefault by remember(existing?.id) { mutableStateOf(existing?.isDefault ?: false) }
+    var isActive by remember(existing?.id) { mutableStateOf(existing?.isActive ?: true) }
+    val combinedBps = remember(selectedRateIds, availableRates) {
+        availableRates.filter { it.id in selectedRateIds }.sumOf { it.rateBps }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "Add Tax Group" else "Edit Tax Group") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Group Name (e.g. VAT + Tourism Levy)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("tax_group_name_input")
+                )
+                Text(
+                    "Combined Rate: ${"%.2f".format(combinedBps / 100.0)}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (availableRates.isEmpty()) {
+                    Text(
+                        "Create individual Tax Rates first before combining them into a group.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    availableRates.forEach { rate ->
+                        val checked = rate.id in selectedRateIds
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                selectedRateIds = if (checked) selectedRateIds - rate.id else selectedRateIds + rate.id
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { c ->
+                                    selectedRateIds = if (c) selectedRateIds + rate.id else selectedRateIds - rate.id
+                                }
+                            )
+                            Text("${rate.name} (${"%.2f".format(rate.rateBps / 100.0)}%)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Set as default group", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isDefault, onCheckedChange = { isDefault = it })
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Active", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = isActive, onCheckedChange = { isActive = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && selectedRateIds.isNotEmpty(),
+                onClick = {
+                    val base = existing ?: TaxGroup()
+                    onSave(
+                        base.copy(
+                            name = name.trim(),
+                            componentRateIds = selectedRateIds.toList(),
+                            combinedRateBps = combinedBps,
+                            isDefault = isDefault,
+                            isActive = isActive
+                        )
+                    )
+                },
+                modifier = Modifier.testTag("save_tax_group_button")
+            ) { Text("Save Tax Group") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+private data class BusinessLocationDetails(
+    val address: String,
+    val country: String
+)
+
+@SuppressLint("MissingPermission")
+private fun requestCurrentBusinessLocation(
+    context: Context,
+    onResult: (Location?) -> Unit
+) {
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (manager == null) {
+        onResult(null)
+        return
+    }
+
+    val hasFineLocation = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    val providers = (if (hasFineLocation) {
+        listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+    } else {
+        listOf(LocationManager.NETWORK_PROVIDER)
+    }).filter { provider ->
+        runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+    }
+    if (providers.isEmpty()) {
+        onResult(null)
+        return
+    }
+
+    val now = System.currentTimeMillis()
+    val recentLastKnownLocation = providers
+        .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+        .filter { location -> now - location.time in 0L..120_000L }
+        .maxByOrNull { it.time }
+    if (recentLastKnownLocation != null) {
+        onResult(recentLastKnownLocation)
+        return
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val handler = Handler(Looper.getMainLooper())
+        var completed = false
+        var remainingProviders = providers.size
+        lateinit var timeout: Runnable
+        fun complete(location: Location?) {
+            if (completed) return
+            completed = true
+            handler.removeCallbacks(timeout)
+            onResult(location)
+        }
+        timeout = Runnable { complete(null) }
+        handler.postDelayed(timeout, 25_000L)
+        providers.forEach { provider ->
+            runCatching {
+                manager.getCurrentLocation(provider, null, context.mainExecutor) { location ->
+                    if (location != null) {
+                        complete(location)
+                    } else {
+                        remainingProviders -= 1
+                        if (remainingProviders == 0) complete(null)
+                    }
+                }
+            }.onFailure {
+                remainingProviders -= 1
+                if (remainingProviders == 0) complete(null)
+            }
+        }
+        return
+    }
+
+    val handler = Handler(Looper.getMainLooper())
+    var completed = false
+    lateinit var listener: LocationListener
+    lateinit var timeout: Runnable
+    fun complete(location: Location?) {
+        if (completed) return
+        completed = true
+        handler.removeCallbacks(timeout)
+        runCatching { manager.removeUpdates(listener) }
+        onResult(location)
+    }
+    listener = object : LocationListener {
+        override fun onLocationChanged(location: Location) = complete(location)
+    }
+    timeout = Runnable { complete(null) }
+    handler.postDelayed(timeout, 25_000L)
+    var remainingProviders = providers.size
+    providers.forEach { provider ->
+        runCatching {
+            manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+        }.onFailure {
+            remainingProviders -= 1
+            if (remainingProviders == 0) complete(null)
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun resolveBusinessLocation(context: Context, location: Location): BusinessLocationDetails {
+    val place = if (Geocoder.isPresent()) {
+        runCatching {
+            Geocoder(context, Locale.getDefault())
+                .getFromLocation(location.latitude, location.longitude, 1)
+                ?.firstOrNull()
+        }.getOrNull()
+    } else {
+        null
+    }
+    val address = listOfNotNull(
+        place?.subLocality,
+        place?.locality,
+        place?.subAdminArea,
+        place?.adminArea,
+        place?.countryName
+    ).map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3).joinToString(", ")
+    val coordinateFallback = String.format(Locale.US, "%.5f, %.5f", location.latitude, location.longitude)
+    return BusinessLocationDetails(
+        address = address.ifBlank { coordinateFallback },
+        country = place?.countryName.orEmpty()
+    )
+}
