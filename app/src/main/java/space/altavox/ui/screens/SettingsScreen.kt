@@ -304,22 +304,6 @@ fun SettingsScreen(
         "Overview", "Business OS", state.strings.branches, "People & Access",
         "Audit Trail", "Security & Devices", "Invoice Templates", "Integrations", "General Preferences", "Recycle Bin", "Financial Year Close", "Data Verification", "Tally XML Export", "Design & Identity"
     )
-    val settingsTabDescriptions = listOf(
-        if (state.language == "sw") "Muhtasari wa biashara, timu na shughuli zako." else "A clear snapshot of your workspace and activity.",
-        if (state.language == "sw") "Wasifu, kodi, muonekano na mipangilio ya risiti." else "Business identity, tax, branding and receipt preferences.",
-        if (state.language == "sw") "Panga matawi na maeneo ya kuhifadhi bidhaa." else "Organize branches and warehouse locations.",
-        if (state.language == "sw") "Dhibiti watumiaji, majukumu na ruhusa." else "Manage team members, roles and permissions.",
-        if (state.language == "sw") "Fuatilia mabadiliko na matukio ya mfumo." else "Review important changes and workspace activity.",
-        if (state.language == "sw") "Linda akaunti na kagua vifaa vilivyounganishwa." else "Protect access and review connected device capabilities.",
-        if (state.language == "sw") "Sanidi muonekano wa ankara na nyaraka." else "Configure invoice layouts and document presentation.",
-        if (state.language == "sw") "Simamia miunganisho ya huduma za nje." else "Manage connections to external services.",
-        if (state.language == "sw") "Sanidi lugha, mandhari na mapendeleo ya matumizi." else "Set your app language, appearance and everyday preferences.",
-        if (state.language == "sw") "Rejesha bidhaa zilizowekwa kwenye kumbukumbu ya muda." else "Review and restore archived products without losing their audit history.",
-        if (state.language == "sw") "Kagua hesabu na mizania kabla ya kufunga mwaka wa fedha." else "Review journals and financial statements before year-end close.",
-        if (state.language == "sw") "Tafuta makosa ya taarifa kwenye bidhaa, miamala na daftari kuu." else "Find integrity issues across inventory, transactions and the ledger.",
-        if (state.language == "sw") "Hamisha journal vouchers kwenda Tally kwa faili la XML." else "Export journal vouchers to a Tally-compatible XML file.",
-        if (state.language == "sw") "Fungua templeti za ankara, QR, vyeti na kadi ya biashara." else "Open invoice layouts, QR identity, certificates and your business card."
-    )
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
