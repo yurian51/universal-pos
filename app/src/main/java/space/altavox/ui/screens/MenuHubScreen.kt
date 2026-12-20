@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -329,6 +330,12 @@ fun MenuHubScreen(
                 if (sw) "Uhakiki wa utambulisho, biashara, UBO, hatari & ukaguzi" else "KYC, KYB, UBO, encrypted vault, risk scoring & audit",
                 "UNIVERSAL_TRUST", Icons.Filled.VerifiedUser, "Workspace & Settings",
                 searchKeywords = "Universal Trust KYC KYB NIDA BRELA TRA TIN UBO verification compliance"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Kituo cha Vitendo (Omnia)" else "Action Center (Omnia)",
+                if (sw) "Foleni, idhini, urejeshaji, uhamisho, ukaguzi & sera" else "Activity queue, approvals, recovery, transfers, audit & policies",
+                "OMNIA_ACTION_CENTER", Icons.Filled.Tune, "Workspace & Settings",
+                searchKeywords = "Omnia Action Center approvals audit recovery recycle bin undo history policies"
             ))
             add(MenuModuleEntry(
                 if (sw) "Ulinzi wa Faida & Hatari" else "Profit & Risk Guard",

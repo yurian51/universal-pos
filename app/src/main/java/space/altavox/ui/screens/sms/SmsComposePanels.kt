@@ -49,8 +49,11 @@ import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Customer
 import space.altavox.domain.sms.SmsCategory
 import space.altavox.domain.sms.SmsEncodingType
+import space.altavox.domain.sms.SmsIntelligenceEngine
 import space.altavox.domain.sms.SmsPartsCalculator
+import space.altavox.domain.sms.SmsRecipientParser
 import space.altavox.domain.sms.SmsTemplateEngine
+import space.altavox.ui.components.ContactPhonePickerIconButton
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
@@ -107,7 +110,14 @@ fun SmsSingleComposePanel(
     val normalizedPhone = remember(phoneInput) { SmsPartsCalculator.normalizeTanzaniaPhone(phoneInput) }
     val metrics = remember(messageInput) { SmsPartsCalculator.calculate(messageInput) }
     val unresolvedVars = remember(messageInput) { SmsTemplateEngine.extractUnresolvedPlaceholders(messageInput) }
-    val canSubmit = canSendSms && !state.isBusy && normalizedPhone != null && metrics.isValid
+    val intelligence = remember(messageInput, normalizedPhone, state.records) {
+        SmsIntelligenceEngine.analyze(
+            message = messageInput,
+            normalizedPhone = normalizedPhone,
+            recentRecords = state.records
+        )
+    }
+    val canSubmit = canSendSms && !state.isBusy && normalizedPhone != null && metrics.isValid && !intelligence.hasBlockingRisk
 
     Column(
         modifier = Modifier
@@ -178,6 +188,13 @@ fun SmsSingleComposePanel(
                     value = phoneInput,
                     onValueChange = { phoneInput = it },
                     label = { Text(if (isSwahili) "Namba ya Simu (07XX / +255...)" else "Phone Number (07XX / 06XX / +255...)") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            onContactPicked = { picked -> phoneInput = picked.phone },
+                            tag = "sms_single_phone_picker_button"
+                        )
+                    },
                     isError = phoneInput.isNotBlank() && normalizedPhone == null,
                     supportingText = {
                         if (phoneInput.isNotBlank()) {
@@ -226,11 +243,11 @@ fun SmsSingleComposePanel(
                                 val cust = selectedCustomer
                                 val vars = mapOf(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "customer_name" to (cust?.name?.ifBlank { "Customer" } ?: "Customer"),
+                                    "customer_name" to (cust?.name?.ifBlank { if (isSwahili) "Mteja" else "Customer" } ?: if (isSwahili) "Mteja" else "Customer"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
                                     "balance" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
-                                    "due_date" to "Today",
+                                    "due_date" to if (isSwahili) "Leo" else "Today",
                                     "reference" to (cust?.id?.take(8) ?: "POS")
                                 )
                                 val rawBody = if (isSwahili) tpl.bodySw else tpl.bodyEn
@@ -295,6 +312,65 @@ fun SmsSingleComposePanel(
 
                 SmsPartsMeterCard(metrics = metrics, isSwahili = isSwahili)
 
+                if (messageInput.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (intelligence.hasBlockingRisk) {
+                            posColors.danger.copy(alpha = 0.12f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("sms_intelligence_guard_card")
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (isSwahili) {
+                                        "Lugha: ${intelligence.detectedLanguage.labelSw}"
+                                    } else {
+                                        "Language: ${intelligence.detectedLanguage.labelEn}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (intelligence.suggestedCategory != selectedCategory && intelligence.suggestedCategory != SmsCategory.CUSTOM) {
+                                    TextButton(
+                                        onClick = { selectedCategory = intelligence.suggestedCategory },
+                                        modifier = Modifier.testTag("sms_apply_suggested_category")
+                                    ) {
+                                        val catLabel = if (isSwahili) intelligence.suggestedCategory.labelSw else intelligence.suggestedCategory.labelEn
+                                        Text(if (isSwahili) "Tumia: $catLabel" else "Use: $catLabel", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            intelligence.sensitiveFindings.forEach { finding ->
+                                Text(
+                                    text = if (isSwahili) finding.labelSw else finding.labelEn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.danger,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            intelligence.duplicateWarning?.let { dup ->
+                                Text(
+                                    text = if (isSwahili) {
+                                        "Tahadhari: Ujumbe sawa ulitumwa kwa namba hii dakika ${dup.minutesAgo} zilizopita (Ref: ${dup.matchingReference})."
+                                    } else {
+                                        "Duplicate alert: Identical SMS sent to this number ${dup.minutesAgo}m ago (Ref: ${dup.matchingReference})."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = posColors.warning,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (unresolvedVars.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -349,6 +425,17 @@ fun SmsSingleComposePanel(
                         Text("Sender ID: $senderIdInput")
                     }
                     Text("${metrics.partsCount} part(s) • ${metrics.encoding.name} • ${metrics.length} chars")
+                    if (unresolvedVars.isNotEmpty()) {
+                        Text(
+                            if (isSwahili) {
+                                "Tahadhari: Alama ambazo hazijajazwa zitatumwa zilivyo (${unresolvedVars.joinToString(", ")})."
+                            } else {
+                                "Warning: Unfilled placeholders will be sent literally (${unresolvedVars.joinToString(", ")})."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.warning
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant
@@ -409,6 +496,7 @@ fun SmsBulkComposePanel(
     var audienceMode by remember { mutableStateOf("DEBTORS") } // ALL, DEBTORS, CREDIT_HOLD, VIP
     var searchQuery by remember { mutableStateOf("") }
     var excludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var pastedRecipientsRaw by remember { mutableStateOf("") }
     var messageTemplate by remember(businessName) {
         mutableStateOf(
             if (isSwahili) {
@@ -432,7 +520,12 @@ fun SmsBulkComposePanel(
         if (remote.isNotEmpty()) remote else parseSenderIdsJson(cfg?.senderIdsJson.orEmpty())
     }
 
+    val pastedParseResult = remember(pastedRecipientsRaw) {
+        SmsRecipientParser.parseAndDeduplicate(pastedRecipientsRaw)
+    }
+
     val eligibleCustomers = remember(customers, audienceMode, searchQuery) {
+        if (audienceMode == "PASTE") return@remember emptyList()
         val q = searchQuery.trim()
         customers.filter { cust ->
             val phoneOk = SmsPartsCalculator.normalizeTanzaniaPhone(cust.phone) != null
@@ -447,37 +540,56 @@ fun SmsBulkComposePanel(
         }
     }
 
-    val selectedTargets = remember(eligibleCustomers, excludedIds, currency, businessName) {
-        val seenPhones = mutableSetOf<String>()
-        eligibleCustomers.filter { it.id !in excludedIds }.mapNotNull { cust ->
-            val e164 = SmsPartsCalculator.normalizeTanzaniaPhone(cust.phone) ?: return@mapNotNull null
-            if (!seenPhones.add(e164)) return@mapNotNull null
-            BulkSmsTarget(
-                customerId = cust.id,
-                customerName = cust.name,
-                rawPhone = e164,
-                variables = mapOf(
-                    "customer_name" to cust.name.ifBlank { "Customer" },
-                    "business_name" to businessName.ifBlank { "Universal POS" },
-                    "currency" to currency,
-                    "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
-                    "balance" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency)
+    val selectedTargets = remember(audienceMode, eligibleCustomers, excludedIds, pastedParseResult, currency, businessName, isSwahili) {
+        if (audienceMode == "PASTE") {
+            pastedParseResult.validRecipients.mapIndexed { idx, rec ->
+                BulkSmsTarget(
+                    customerId = "paste_${idx}_${rec.phoneNormalized}",
+                    customerName = rec.displayName,
+                    rawPhone = rec.phoneNormalized,
+                    variables = mapOf(
+                        "customer_name" to rec.displayName.ifBlank { if (isSwahili) "Mteja" else "Customer" },
+                        "business_name" to businessName.ifBlank { "Universal POS" },
+                        "currency" to currency,
+                        "amount" to "0",
+                        "balance" to "0"
+                    )
                 )
-            )
+            }
+        } else {
+            val seenPhones = mutableSetOf<String>()
+            eligibleCustomers.filter { it.id !in excludedIds }.mapNotNull { cust ->
+                val e164 = SmsPartsCalculator.normalizeTanzaniaPhone(cust.phone) ?: return@mapNotNull null
+                if (!seenPhones.add(e164)) return@mapNotNull null
+                BulkSmsTarget(
+                    customerId = cust.id,
+                    customerName = cust.name,
+                    rawPhone = e164,
+                    variables = mapOf(
+                        "customer_name" to cust.name.ifBlank { if (isSwahili) "Mteja" else "Customer" },
+                        "business_name" to businessName.ifBlank { "Universal POS" },
+                        "currency" to currency,
+                        "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
+                        "balance" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency)
+                    )
+                )
+            }
         }
     }
 
-    val sampleRendered = remember(selectedTargets, messageTemplate, businessName, currency) {
+    val sampleRendered = remember(selectedTargets, messageTemplate, businessName, currency, isSwahili) {
         val sampleTarget = selectedTargets.firstOrNull()
         val vars = sampleTarget?.variables ?: mapOf(
             "customer_name" to "Asha",
             "business_name" to businessName.ifBlank { "Universal POS" },
             "currency" to currency,
             "amount" to "0",
-            "balance" to "0"
+            "balance" to "0",
+            "due_date" to if (isSwahili) "Leo" else "Today"
         )
         SmsTemplateEngine.render(messageTemplate, vars)
     }
+    val sampleUnresolved = remember(sampleRendered) { SmsTemplateEngine.extractUnresolvedPlaceholders(sampleRendered) }
     val sampleMetrics = remember(sampleRendered) { SmsPartsCalculator.calculate(sampleRendered) }
     val estimatedParts = selectedTargets.size * sampleMetrics.partsCount.coerceAtLeast(1)
 
@@ -517,34 +629,87 @@ fun SmsBulkComposePanel(
                         "DEBTORS" to (if (isSwahili) "Wenye Madeni" else "Debtors"),
                         "ALL" to (if (isSwahili) "Wateja Wote" else "All Valid Phones"),
                         "VIP" to "VIP / Wholesale",
-                        "CREDIT_HOLD" to "Credit Hold"
+                        "CREDIT_HOLD" to "Credit Hold",
+                        "PASTE" to (if (isSwahili) "Bandika CSV/Namba" else "Paste CSV / Numbers")
                     ).forEach { (key, label) ->
                         FilterChip(
                             selected = audienceMode == key,
                             onClick = { audienceMode = key },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("sms_bulk_mode_${key.lowercase()}")
                         )
                     }
                 }
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = { Text(if (isSwahili) "Chuja orodha ya wateja" else "Filter recipient list") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("sms_bulk_filter_input")
-                )
+                if (audienceMode == "PASTE") {
+                    OutlinedTextField(
+                        value = pastedRecipientsRaw,
+                        onValueChange = { pastedRecipientsRaw = it },
+                        label = {
+                            Text(if (isSwahili) "Bandika CSV (Jina, 0712345678) au namba kwa mistari" else "Paste CSV (Name, 0712345678) or numbers per line")
+                        },
+                        minLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("sms_bulk_paste_input")
+                    )
+                    if (pastedRecipientsRaw.isNotBlank()) {
+                        Text(
+                            text = if (isSwahili) {
+                                "Halali: ${pastedParseResult.validRecipients.size} • Zilizojirudia (zimeondolewa): ${pastedParseResult.duplicateCount} • Batili: ${pastedParseResult.invalidEntries.size}"
+                            } else {
+                                "Valid: ${pastedParseResult.validRecipients.size} • Duplicates removed: ${pastedParseResult.duplicateCount} • Invalid: ${pastedParseResult.invalidEntries.size}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (pastedParseResult.invalidEntries.isEmpty()) posColors.success else posColors.warning
+                        )
+                        if (pastedParseResult.invalidEntries.isNotEmpty()) {
+                            Text(
+                                text = (if (isSwahili) "Batili: " else "Invalid rows: ") + pastedParseResult.invalidEntries.take(5).joinToString(", "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.danger
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text(if (isSwahili) "Chuja orodha ya wateja" else "Filter recipient list") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sms_bulk_filter_input")
+                    )
+                }
 
-                Text(
-                    if (isSwahili) {
-                        "${selectedTargets.size} wapokeaji wenye namba sahihi (wameondolewa nakala)"
-                    } else {
-                        "${selectedTargets.size} unique verified Tanzania recipient(s)"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = posColors.success,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isSwahili) {
+                            "${selectedTargets.size} wapokeaji wenye namba sahihi"
+                        } else {
+                            "${selectedTargets.size} unique verified recipient(s)"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = posColors.success,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (eligibleCustomers.isNotEmpty()) {
+                        TextButton(
+                            onClick = { excludedIds = emptySet() },
+                            modifier = Modifier.testTag("sms_bulk_select_all")
+                        ) {
+                            Text(if (isSwahili) "Chagua Wote" else "Select All")
+                        }
+                        TextButton(
+                            onClick = { excludedIds = eligibleCustomers.map { it.id }.toSet() },
+                            modifier = Modifier.testTag("sms_bulk_clear_all")
+                        ) {
+                            Text(if (isSwahili) "Ondoa Wote" else "Clear")
+                        }
+                    }
+                }
 
                 eligibleCustomers.take(12).forEach { cust ->
                     val included = cust.id !in excludedIds
@@ -608,6 +773,26 @@ fun SmsBulkComposePanel(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+                val bulkTemplates = remember(state.templates) {
+                    state.templates.filter { it.isActive && it.code != "OTP" }
+                }
+                if (bulkTemplates.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        bulkTemplates.forEach { tpl ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    messageTemplate = if (isSwahili) tpl.bodySw else tpl.bodyEn
+                                },
+                                label = { Text(if (isSwahili) tpl.titleSw else tpl.titleEn) },
+                                modifier = Modifier.testTag("sms_bulk_tpl_${tpl.code.lowercase()}")
+                            )
+                        }
+                    }
+                }
                 if (availableSenders.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         availableSenders.forEach { sid ->
@@ -675,6 +860,17 @@ fun SmsBulkComposePanel(
                     if (cfg?.cachedBalanceCredits != null && cfg.cachedBalanceCredits < estimatedParts) {
                         Text(
                             "Warning: Cached balance (${"%.0f".format(cfg.cachedBalanceCredits)}) may be lower than estimated parts.",
+                            color = posColors.warning,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (sampleUnresolved.isNotEmpty()) {
+                        Text(
+                            if (isSwahili) {
+                                "Tahadhari: Alama ambazo hazijajazwa: ${sampleUnresolved.joinToString(", ")}"
+                            } else {
+                                "Warning: Unfilled placeholders in campaign: ${sampleUnresolved.joinToString(", ")}"
+                            },
                             color = posColors.warning,
                             style = MaterialTheme.typography.bodySmall
                         )

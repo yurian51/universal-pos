@@ -164,8 +164,8 @@ export class UpesiSmsClient {
       success: true,
       requestId: res.requestId,
       data: {
-        id: d.id ? String(d.id) : undefined,
-        name: d.name ? String(d.name) : undefined,
+        id: d.account_id ? String(d.account_id) : d.id ? String(d.id) : undefined,
+        name: d.account ? String(d.account) : d.name ? String(d.name) : undefined,
         email: d.email ? String(d.email) : undefined,
         credits: Number(d.credits ?? 0),
         sender_ids: senderIds,
@@ -176,21 +176,36 @@ export class UpesiSmsClient {
   }
 
   async getBalance(apiKey: string, accountId?: string): Promise<UpesiBalanceResponse> {
-    const res = await this.request<{ success: boolean; data?: Record<string, unknown> }>({
-      method: 'GET',
-      path: '/v1/account/balance',
-      apiKey,
-      accountId,
-    });
-    const d = (res.payload.data || res.payload) as Record<string, unknown>;
-    return {
-      success: true,
-      requestId: res.requestId,
-      data: {
-        credits: Number(d.credits ?? d.balance ?? 0),
-        currency: d.currency ? String(d.currency) : undefined,
-      },
-    };
+    try {
+      const res = await this.request<{ success: boolean; data?: Record<string, unknown> }>({
+        method: 'GET',
+        path: '/v1/account/balance',
+        apiKey,
+        accountId,
+      });
+      const d = (res.payload.data || res.payload) as Record<string, unknown>;
+      return {
+        success: true,
+        requestId: res.requestId,
+        data: {
+          credits: Number(d.credits ?? d.balance ?? 0),
+          currency: d.currency ? String(d.currency) : undefined,
+        },
+      };
+    } catch (err) {
+      if (err instanceof UpesiApiError && err.httpStatus === 404) {
+        const me = await this.getMe(apiKey, accountId);
+        return {
+          success: true,
+          requestId: me.requestId,
+          data: {
+            credits: Number(me.data.credits ?? 0),
+            currency: undefined,
+          },
+        };
+      }
+      throw err;
+    }
   }
 
   async getSenderIds(apiKey: string, accountId?: string): Promise<{ requestId: string; senderIds: UpesiSenderIdItem[] }> {

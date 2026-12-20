@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -201,6 +204,8 @@ fun SettingsScreen(
     onOpenCreativeStudio: () -> Unit = {},
     onOpenCertificateStudio: () -> Unit = {},
     onOpenBusinessProfile: () -> Unit = {},
+    onOpenSmsCenter: () -> Unit = {},
+    onOpenFimiPayHub: () -> Unit = {},
     initialSection: Int = 0
 ) {
     var selectedTab by remember(initialSection) { mutableIntStateOf(initialSection.coerceIn(0, 13)) }
@@ -716,6 +721,7 @@ fun SettingsScreen(
                                         Icon(Icons.Filled.Edit, contentDescription = if (br.isMain) "Edit main branch" else "Edit branch")
                                     }
                                 }
+                                UniversalActionMenuButton(record = br.toOmniaRef())
                             }
                         }
                     }
@@ -750,6 +756,7 @@ fun SettingsScreen(
                                         Icon(Icons.Filled.Edit, contentDescription = "Edit warehouse")
                                     }
                                 }
+                                UniversalActionMenuButton(record = warehouse.toOmniaRef())
                             }
                         }
                     }
@@ -875,6 +882,7 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                                UniversalActionMenuButton(record = m.toOmniaRef())
                             }
                         }
                     }
@@ -1236,6 +1244,82 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Sms,
+                                    contentDescription = "UPESI SMS",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (state.language == "sw") "UPESI SMS (upesisms.com)" else "UPESI SMS (upesisms.com)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        if (state.language == "sw") {
+                                            "Unganisha API key yako ya UPESI moja kwa moja au kupitia Cloud Run kwa risiti, OTP na vikumbusho vya madeni."
+                                        } else {
+                                            "Connect your UPESI API key directly (Keystore-encrypted) or via Cloud Run for receipts, OTP and debt reminders."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = posColors.mutedText
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onOpenSmsCenter,
+                                modifier = Modifier.fillMaxWidth().testTag("open_upesi_sms_setup_button")
+                            ) {
+                                Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (state.language == "sw") "Fungua Kituo cha UPESI SMS" else "Open UPESI SMS Setup")
+                            }
+                        }
+                    }
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                if (state.language == "sw") "FimiPay (Lango la Malipo)" else "FimiPay Payment Gateway",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (state.language == "sw") {
+                                    "Malipo ya simu, checkout links, marejesho, na ulinganisho wa akaunti ya 1022 kupitia seva salama."
+                                } else {
+                                    "Mobile money push, hosted checkout, manual/API refunds, and clearing account (1022) reconciliation via backend proxy."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                            Button(
+                                enabled = state.activeBusiness != null &&
+                                    (state.hasPermission(PosPermission.FIMIPAY_VIEW) || state.hasPermission(PosPermission.FIMIPAY_MANAGE_SETTINGS)),
+                                onClick = onOpenFimiPayHub,
+                                modifier = Modifier.fillMaxWidth().testTag("open_fimipay_settings_button")
+                            ) {
+                                Text(if (state.language == "sw") "Fungua FimiPay Hub" else "Open FimiPay Settings")
+                            }
+                        }
+                    }
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1350,7 +1434,10 @@ fun SettingsScreen(
                     onOpenInvoiceTemplates = onOpenInvoiceTemplates,
                     onOpenCreativeStudio = onOpenCreativeStudio,
                     onOpenCertificateStudio = onOpenCertificateStudio,
-                    onOpenBusinessProfile = onOpenBusinessProfile
+                    onOpenBusinessProfile = onOpenBusinessProfile,
+                    business = state.activeBusiness,
+                    canManageSettings = state.hasPermission(PosPermission.MANAGE_SETTINGS),
+                    onUpdateBusiness = { updated -> viewModel.updateBusinessSettings(updated) }
                 )
             }
             else -> {

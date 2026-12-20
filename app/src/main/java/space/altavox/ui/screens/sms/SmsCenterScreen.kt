@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import space.altavox.data.sms.UpesiSmsGatewayClient
 import space.altavox.domain.model.PosPermission
 import space.altavox.domain.sms.SmsCategory
 import space.altavox.ui.PosUiState
@@ -134,9 +135,14 @@ fun SmsCenterScreen(
                             fontWeight = FontWeight.Bold
                         )
                         val cfg = smsState.config
+                        val modeLabel = if (cfg?.backendBaseUrl?.let { UpesiSmsGatewayClient.isDirectUpesiUrl(it) } == true) {
+                            "Direct"
+                        } else {
+                            "Cloud Run"
+                        }
                         val statusBadge = when {
-                            cfg?.sendingPaused == true -> "Sending Paused (503)"
-                            cfg?.connected == true -> "Connected • ${cfg.defaultSenderId.ifBlank { "Default Sender" }}"
+                            cfg?.sendingPaused == true -> "Sending Paused (503) • $modeLabel"
+                            cfg?.connected == true -> "Connected ($modeLabel) • ${cfg.defaultSenderId.ifBlank { "Default Sender" }}"
                             else -> if (isSwahili) "Haijaunganishwa — Foleni ya Offline iko tayari" else "Not Connected — Offline Queue Ready"
                         }
                         Text(
@@ -352,7 +358,14 @@ fun SmsCenterScreen(
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty()
                         )
-                    }
+                    },
+                    onSendOtp = { phone ->
+                        viewModel.sendOtp(businessId, phone, biz.name.ifBlank { "Universal POS" })
+                    },
+                    onVerifyOtp = { otpId, code ->
+                        viewModel.verifyOtp(businessId, otpId, code)
+                    },
+                    onResetOtp = { viewModel.clearOtpState() }
                 )
             }
         }
@@ -388,15 +401,15 @@ private fun SmsOverviewDashboardTab(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (isSwahili) "Unganisha UPESI SMS Kwanza" else "Connect UPESI SMS Cloud Gateway",
+                        if (isSwahili) "Unganisha UPESI SMS Kwanza" else "Connect UPESI SMS",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         if (isSwahili) {
-                            "Weka URL ya Cloud Run na ufunguo wako wa UPESI SMS ili kuanza kutuma risiti na vikumbusho vya madeni."
+                            "Bandika API key yako ya UPESI SMS (Direct au Cloud Run) ili kuanza kutuma risiti na vikumbusho vya madeni."
                         } else {
-                            "Configure your Cloud Run gateway URL and UPESI API key (stored encrypted server-side) to dispatch live receipts and debt reminders."
+                            "Connect directly with your UPESI API key (encrypted in Android Keystore) or via your Cloud Run gateway to dispatch live receipts, OTPs, and debt reminders."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
@@ -414,6 +427,8 @@ private fun SmsOverviewDashboardTab(
         }
 
         // Metrics from real Room SMS database records only
+        val deliveryRate = if (analytics.totalMessages > 0) (analytics.deliveredCount * 100) / analytics.totalMessages else 0
+        val failureRate = if (analytics.totalMessages > 0) (analytics.failedCount * 100) / analytics.totalMessages else 0
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SmsMetricCard(
                 title = if (isSwahili) "Salio la UPESI" else "UPESI Credits",
@@ -421,22 +436,72 @@ private fun SmsOverviewDashboardTab(
                 modifier = Modifier.weight(1f)
             )
             SmsMetricCard(
-                title = if (isSwahili) "Zilizofika" else "Delivered",
-                value = analytics.deliveredCount.toString(),
+                title = if (isSwahili) "Zilizofika (%)" else "Delivered (%)",
+                value = "${analytics.deliveredCount} ($deliveryRate%)",
                 modifier = Modifier.weight(1f)
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SmsMetricCard(
-                title = if (isSwahili) "Zimetumwa" else "Sent / Total",
+                title = if (isSwahili) "Zimetumwa / Jumla" else "Sent / Total",
                 value = "${analytics.sentCount} / ${analytics.totalMessages}",
                 modifier = Modifier.weight(1f)
             )
             SmsMetricCard(
-                title = if (isSwahili) "Foleni / Zilizoshindwa" else "Queued / Failed",
-                value = "${analytics.queuedOrRetryCount} / ${analytics.failedCount}",
+                title = if (isSwahili) "Foleni / Zimeshindwa" else "Queued / Failed",
+                value = "${analytics.queuedOrRetryCount} / ${analytics.failedCount} ($failureRate%)",
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmsMetricCard(
+                title = if (isSwahili) "Krediti Zilizotumika" else "Credits Consumed",
+                value = analytics.totalCreditsUsed.toString(),
+                modifier = Modifier.weight(1f)
+            )
+            SmsMetricCard(
+                title = if (isSwahili) "Hali Haijulikani" else "Unknown Status",
+                value = analytics.unknownCount.toString(),
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (analytics.byCategory.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (isSwahili) "Mgawanyo kwa Aina ya Ujumbe" else "Distribution by Category",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    analytics.byCategory.entries.sortedByDescending { it.value }.forEach { (catCode, count) ->
+                        val cat = SmsCategory.fromCode(catCode)
+                        val share = if (analytics.totalMessages > 0) count.toFloat() / analytics.totalMessages else 0f
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(if (isSwahili) cat.labelSw else cat.labelEn, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "$count (${(share * 100).toInt()}%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { share.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Card(
@@ -461,7 +526,7 @@ private fun SmsOverviewDashboardTab(
                         Text(if (isSwahili) "Tuma SMS" else "Compose")
                     }
                     OutlinedButton(
-                        enabled = !state.isBusy && cfg?.backendBaseUrl?.isNotBlank() == true,
+                        enabled = !state.isBusy && (cfg?.connected == true || cfg?.backendBaseUrl?.isNotBlank() == true),
                         onClick = onRefreshBalance,
                         modifier = Modifier.weight(1f)
                     ) {

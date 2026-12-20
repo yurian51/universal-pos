@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Single source of truth for the Room schema version; backups validate against it. */
-const val APP_DATABASE_VERSION = 32
+const val APP_DATABASE_VERSION = 29
 
 @Database(
     entities = [
@@ -63,33 +63,18 @@ const val APP_DATABASE_VERSION = 32
         SmsTemplateEntity::class,
         SmsAutomationRuleEntity::class,
         SmsBusinessConfigEntity::class,
-        RecordVersionEntity::class,
-        RecordNoteEntity::class,
-        RecordLockEntity::class,
-        RecordActivityLogEntity::class,
-        CustomActionDefinitionEntity::class,
-        LoyaltyAccountEntity::class,
-        LoyaltyTransactionEntity::class,
-        LoyaltyCouponEntity::class,
-        SubscriptionPlanEntity::class,
-        CustomerSubscriptionEntity::class,
-        RiskCaseEntity::class,
-        CashDenominationCountEntity::class,
-        BusinessRuleEntity::class,
-        RuleExecutionLogEntity::class,
-        FinancialPeriodEntity::class,
-        ReconciliationRunEntity::class,
-        OperationalExceptionEntity::class,
-        ApprovalRequestEntity::class,
-        BulkOperationBatchEntity::class,
-        ImportMigrationJobEntity::class,
-        InstalledPluginEntity::class,
-        ComplianceRecordEntity::class,
-        BulkOperationTemplateEntity::class,
-        ImportCheckpointEntity::class,
-        CommandCustomActionEntity::class,
-        PdpcDataRequestEntity::class,
-        PluginAuditEventEntity::class
+        OmniaActionExecutionEntity::class,
+        OmniaRecordVersionEntity::class,
+        OmniaApprovalRequestEntity::class,
+        OmniaActionPolicyEntity::class,
+        OmniaRecordAnnotationEntity::class,
+        FimiPayConfigEntity::class,
+        FimiPayTransactionEntity::class,
+        FimiPayAttemptEntity::class,
+        FimiPayWebhookEventEntity::class,
+        FimiPayRefundEntity::class,
+        FimiPaySettlementEntity::class,
+        FimiPayAuditLogEntity::class
     ],
     version = APP_DATABASE_VERSION,
     exportSchema = true
@@ -119,10 +104,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun securityEventDao(): SecurityEventDao
     abstract fun automationDao(): AutomationDao
     abstract fun smsDao(): SmsDao
-    abstract fun actionEngineDao(): ActionEngineDao
-    abstract fun enterpriseV3Dao(): EnterpriseV3Dao
-    abstract fun enterpriseV4Dao(): EnterpriseV4Dao
-    abstract fun enterpriseV4P1Dao(): EnterpriseV4P1Dao
+    abstract fun omniaDao(): OmniaDao
+    abstract fun fimiPayDao(): FimiPayDao
 
     companion object {
         @Volatile
@@ -1127,21 +1110,6 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATION_25_26 = object : Migration(25, 26) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                val hasNextAttempt = db.query("PRAGMA table_info(`offline_sale_queue`)").use { cursor ->
-                    val nameIndex = cursor.getColumnIndex("name")
-                    var found = false
-                    while (cursor.moveToNext()) {
-                        if (nameIndex >= 0 && cursor.getString(nameIndex) == "nextAttemptEpochMs") {
-                            found = true
-                            break
-                        }
-                    }
-                    found
-                }
-                if (!hasNextAttempt) {
-                    db.execSQL("ALTER TABLE `offline_sale_queue` ADD COLUMN `nextAttemptEpochMs` INTEGER NOT NULL DEFAULT 0")
-                }
-
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `security_events` (
@@ -1197,13 +1165,14 @@ abstract class AppDatabase : RoomDatabase() {
                         `recipientPhone` TEXT NOT NULL, `customerId` TEXT NOT NULL, `customerName` TEXT NOT NULL,
                         `senderId` TEXT NOT NULL, `category` TEXT NOT NULL, `templateCode` TEXT NOT NULL,
                         `messageBody` TEXT NOT NULL, `encoding` TEXT NOT NULL, `partsCount` INTEGER NOT NULL,
-                        `creditsUsed` INTEGER NOT NULL, `estimatedCostMinor` INTEGER NOT NULL, `status` TEXT NOT NULL,
-                        `providerStatusRaw` TEXT NOT NULL, `failureReason` TEXT NOT NULL, `errorCode` TEXT NOT NULL,
-                        `httpStatus` INTEGER NOT NULL, `sourceEntityType` TEXT NOT NULL, `sourceEntityId` TEXT NOT NULL,
-                        `retryCount` INTEGER NOT NULL, `maxRetries` INTEGER NOT NULL, `nextAttemptEpochMs` INTEGER NOT NULL,
-                        `queuedByUid` TEXT NOT NULL, `queuedByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, `sentEpochMs` INTEGER NOT NULL, `deliveredEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`localId`)
+                        `creditsUsed` INTEGER NOT NULL, `estimatedCostMinor` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL, `providerStatusRaw` TEXT NOT NULL, `failureReason` TEXT NOT NULL,
+                        `errorCode` TEXT NOT NULL, `httpStatus` INTEGER NOT NULL, `sourceEntityType` TEXT NOT NULL,
+                        `sourceEntityId` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `maxRetries` INTEGER NOT NULL,
+                        `nextAttemptEpochMs` INTEGER NOT NULL, `queuedByUid` TEXT NOT NULL,
+                        `queuedByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL, `sentEpochMs` INTEGER NOT NULL,
+                        `deliveredEpochMs` INTEGER NOT NULL, PRIMARY KEY(`localId`)
                     )
                     """.trimIndent()
                 )
@@ -1218,8 +1187,8 @@ abstract class AppDatabase : RoomDatabase() {
                         `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `code` TEXT NOT NULL,
                         `titleEn` TEXT NOT NULL, `titleSw` TEXT NOT NULL, `category` TEXT NOT NULL,
                         `bodyEn` TEXT NOT NULL, `bodySw` TEXT NOT NULL, `isSystemProtected` INTEGER NOT NULL,
-                        `isActive` INTEGER NOT NULL, `updatedByUid` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
+                        `isActive` INTEGER NOT NULL, `updatedByUid` TEXT NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
                 )
@@ -1249,8 +1218,7 @@ abstract class AppDatabase : RoomDatabase() {
                         `cachedCurrency` TEXT NOT NULL, `sendingPaused` INTEGER NOT NULL,
                         `accountName` TEXT NOT NULL, `environment` TEXT NOT NULL,
                         `lastBalanceCheckedEpochMs` INTEGER NOT NULL, `lastVerifiedEpochMs` INTEGER NOT NULL,
-                        `lastError` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`businessId`)
+                        `lastError` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`businessId`)
                     )
                     """.trimIndent()
                 )
@@ -1261,71 +1229,88 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `record_versions` (
+                    CREATE TABLE IF NOT EXISTS `omnia_action_executions` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
+                        `actionId` TEXT NOT NULL, `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL,
+                        `entityTitle` TEXT NOT NULL, `state` TEXT NOT NULL, `riskLevel` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL, `correlationId` TEXT NOT NULL,
+                        `actorUid` TEXT NOT NULL, `actorName` TEXT NOT NULL, `actorRole` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL, `payloadJson` TEXT NOT NULL,
+                        `beforeSnapshotJson` TEXT NOT NULL, `afterSnapshotJson` TEXT NOT NULL,
+                        `resultMessage` TEXT NOT NULL, `errorCode` TEXT NOT NULL,
+                        `reversible` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL,
+                        `maxRetries` INTEGER NOT NULL, `nextRetryEpochMs` INTEGER NOT NULL,
+                        `prevHash` TEXT NOT NULL, `entryHash` TEXT NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        `completedEpochMs` INTEGER, PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_omnia_action_executions_businessId_idempotencyKey` ON `omnia_action_executions` (`businessId`, `idempotencyKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_action_executions_businessId_createdEpochMs` ON `omnia_action_executions` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_action_executions_businessId_entityType_entityId` ON `omnia_action_executions` (`businessId`, `entityType`, `entityId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_action_executions_businessId_state` ON `omnia_action_executions` (`businessId`, `state`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `omnia_record_versions` (
                         `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `entityType` TEXT NOT NULL,
-                        `entityId` TEXT NOT NULL, `entityTitle` TEXT NOT NULL, `versionNumber` INTEGER NOT NULL,
-                        `snapshotJson` TEXT NOT NULL, `changedFieldsJson` TEXT NOT NULL, `changeSummary` TEXT NOT NULL,
-                        `actorUid` TEXT NOT NULL, `actorName` TEXT NOT NULL, `reason` TEXT NOT NULL,
+                        `entityId` TEXT NOT NULL, `versionNumber` INTEGER NOT NULL,
+                        `snapshotJson` TEXT NOT NULL, `diffSummary` TEXT NOT NULL,
+                        `changedByUid` TEXT NOT NULL, `changedByName` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL, `executionId` TEXT NOT NULL,
                         `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_versions_businessId_entityType_entityId_versionNumber` ON `record_versions` (`businessId`, `entityType`, `entityId`, `versionNumber`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_versions_businessId_createdEpochMs` ON `record_versions` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_omnia_record_versions_businessId_entityType_entityId_versionNumber` ON `omnia_record_versions` (`businessId`, `entityType`, `entityId`, `versionNumber`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_record_versions_businessId_createdEpochMs` ON `omnia_record_versions` (`businessId`, `createdEpochMs`)")
 
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `record_notes` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `entityType` TEXT NOT NULL,
-                        `entityId` TEXT NOT NULL, `noteType` TEXT NOT NULL, `body` TEXT NOT NULL,
-                        `authorUid` TEXT NOT NULL, `authorName` TEXT NOT NULL, `isPinned` INTEGER NOT NULL,
-                        `isDeleted` INTEGER NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_notes_businessId_entityType_entityId_createdEpochMs` ON `record_notes` (`businessId`, `entityType`, `entityId`, `createdEpochMs`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `record_locks` (
-                        `recordKey` TEXT NOT NULL, `businessId` TEXT NOT NULL, `entityType` TEXT NOT NULL,
-                        `entityId` TEXT NOT NULL, `isLocked` INTEGER NOT NULL, `lockReason` TEXT NOT NULL,
-                        `lockedByUid` TEXT NOT NULL, `lockedByName` TEXT NOT NULL, `lockedEpochMs` INTEGER NOT NULL,
-                        `unlockedByUid` TEXT NOT NULL, `unlockedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`recordKey`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_locks_businessId_entityType_isLocked` ON `record_locks` (`businessId`, `entityType`, `isLocked`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `record_activity_logs` (
+                    CREATE TABLE IF NOT EXISTS `omnia_approval_requests` (
                         `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL, `action` TEXT NOT NULL,
-                        `actorUid` TEXT NOT NULL, `actorName` TEXT NOT NULL, `summary` TEXT NOT NULL,
-                        `beforeSummary` TEXT NOT NULL, `afterSummary` TEXT NOT NULL, `reason` TEXT NOT NULL,
-                        `prevHash` TEXT NOT NULL, `entryHash` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
+                        `executionId` TEXT NOT NULL, `actionId` TEXT NOT NULL, `actionLabel` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL, `entityTitle` TEXT NOT NULL,
+                        `riskLevel` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL,
+                        `requesterUid` TEXT NOT NULL, `requesterName` TEXT NOT NULL,
+                        `requestReason` TEXT NOT NULL, `payloadJson` TEXT NOT NULL,
+                        `status` TEXT NOT NULL, `reviewerUid` TEXT NOT NULL,
+                        `reviewerName` TEXT NOT NULL, `reviewComment` TEXT NOT NULL,
+                        `expiresEpochMs` INTEGER NOT NULL, `createdEpochMs` INTEGER NOT NULL,
+                        `resolvedEpochMs` INTEGER, PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_activity_logs_businessId_entityType_entityId_createdEpochMs` ON `record_activity_logs` (`businessId`, `entityType`, `entityId`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_record_activity_logs_businessId_createdEpochMs` ON `record_activity_logs` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_approval_requests_businessId_status_createdEpochMs` ON `omnia_approval_requests` (`businessId`, `status`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_approval_requests_businessId_entityType_entityId` ON `omnia_approval_requests` (`businessId`, `entityType`, `entityId`)")
 
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `custom_action_definitions` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `entityType` TEXT NOT NULL,
-                        `labelEn` TEXT NOT NULL, `labelSw` TEXT NOT NULL, `operationType` TEXT NOT NULL,
-                        `requiredPermission` TEXT NOT NULL, `requiresReason` INTEGER NOT NULL,
-                        `defaultNoteTemplate` TEXT NOT NULL, `enabled` INTEGER NOT NULL,
-                        `createdByUid` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
+                    CREATE TABLE IF NOT EXISTS `omnia_action_policies` (
+                        `businessId` TEXT NOT NULL, `actionId` TEXT NOT NULL, `enabled` INTEGER NOT NULL,
+                        `requireConfirmationOverride` TEXT NOT NULL, `requireApproval` INTEGER NOT NULL,
+                        `approvalThresholdMinor` INTEGER NOT NULL, `maxBulkItems` INTEGER NOT NULL,
+                        `allowSelfApproval` INTEGER NOT NULL, `retentionDays` INTEGER NOT NULL,
+                        `version` INTEGER NOT NULL, `updatedByUid` TEXT NOT NULL,
+                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`businessId`, `actionId`)
                     )
                     """.trimIndent()
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_custom_action_definitions_businessId_entityType_enabled` ON `custom_action_definitions` (`businessId`, `entityType`, `enabled`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `omnia_record_annotations` (
+                        `businessId` TEXT NOT NULL, `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL,
+                        `entityTitle` TEXT NOT NULL, `isPinned` INTEGER NOT NULL, `isFavorite` INTEGER NOT NULL,
+                        `isWatched` INTEGER NOT NULL, `isLocked` INTEGER NOT NULL, `lockedByUid` TEXT NOT NULL,
+                        `lockedByName` TEXT NOT NULL, `isFlagged` INTEGER NOT NULL, `flagReason` TEXT NOT NULL,
+                        `tagsJson` TEXT NOT NULL, `notesJson` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`businessId`, `entityType`, `entityId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_omnia_record_annotations_businessId_updatedEpochMs` ON `omnia_record_annotations` (`businessId`, `updatedEpochMs`)")
             }
         }
 
@@ -1333,348 +1318,122 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `loyalty_accounts` (
-                        `accountKey` TEXT NOT NULL, `businessId` TEXT NOT NULL, `customerId` TEXT NOT NULL,
-                        `customerName` TEXT NOT NULL, `pointsBalance` INTEGER NOT NULL, `lifetimePointsEarned` INTEGER NOT NULL,
-                        `tier` TEXT NOT NULL, `isVip` INTEGER NOT NULL, `minorValuePerPoint` INTEGER NOT NULL,
-                        `dailyEarnedPoints` INTEGER NOT NULL, `lastEarnDayIso` TEXT NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`accountKey`)
+                    CREATE TABLE IF NOT EXISTS `fimipay_configs` (
+                        `businessId` TEXT NOT NULL, `enabled` INTEGER NOT NULL,
+                        `environment` TEXT NOT NULL, `backendBaseUrl` TEXT NOT NULL,
+                        `merchantDisplayName` TEXT NOT NULL, `defaultCurrency` TEXT NOT NULL,
+                        `hasSecretKeyOnBackend` INTEGER NOT NULL, `maskedSecretKey` TEXT NOT NULL,
+                        `hasWebhookSecretOnBackend` INTEGER NOT NULL,
+                        `mobileMoneyPushEnabled` INTEGER NOT NULL, `hostedCheckoutEnabled` INTEGER NOT NULL,
+                        `paymentLinksEnabled` INTEGER NOT NULL, `bankTransferEnabled` INTEGER NOT NULL,
+                        `cardEnabled` INTEGER NOT NULL, `refundEnabled` INTEGER NOT NULL,
+                        `payoutEnabled` INTEGER NOT NULL, `settlementReportingEnabled` INTEGER NOT NULL,
+                        `lastConnectionTestEpochMs` INTEGER NOT NULL, `lastConnectionTestOk` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`businessId`)
                     )
                     """.trimIndent()
                 )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_loyalty_accounts_businessId_customerId` ON `loyalty_accounts` (`businessId`, `customerId`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_loyalty_accounts_businessId_tier` ON `loyalty_accounts` (`businessId`, `tier`)")
-
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `loyalty_transactions` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `customerId` TEXT NOT NULL,
-                        `type` TEXT NOT NULL, `pointsDelta` INTEGER NOT NULL, `monetaryEquivalentMinor` INTEGER NOT NULL,
-                        `referenceId` TEXT NOT NULL, `reason` TEXT NOT NULL, `actorUid` TEXT NOT NULL,
-                        `actorName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_loyalty_transactions_businessId_referenceId` ON `loyalty_transactions` (`businessId`, `referenceId`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_loyalty_transactions_businessId_customerId_createdEpochMs` ON `loyalty_transactions` (`businessId`, `customerId`, `createdEpochMs`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `loyalty_coupons` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `code` TEXT NOT NULL,
-                        `kind` TEXT NOT NULL, `discountMinor` INTEGER NOT NULL, `minSpendMinor` INTEGER NOT NULL,
-                        `maxUses` INTEGER NOT NULL, `usedCount` INTEGER NOT NULL, `restrictedCustomerId` TEXT NOT NULL,
-                        `expiresEpochMs` INTEGER NOT NULL, `isActive` INTEGER NOT NULL, `createdByUid` TEXT NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_loyalty_coupons_businessId_code` ON `loyalty_coupons` (`businessId`, `code`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_loyalty_coupons_businessId_isActive` ON `loyalty_coupons` (`businessId`, `isActive`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `subscription_plans` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `name` TEXT NOT NULL,
-                        `billingCycle` TEXT NOT NULL, `priceMinor` INTEGER NOT NULL, `trialDays` INTEGER NOT NULL,
-                        `currency` TEXT NOT NULL, `description` TEXT NOT NULL, `isActive` INTEGER NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_subscription_plans_businessId_isActive` ON `subscription_plans` (`businessId`, `isActive`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `customer_subscriptions` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `customerId` TEXT NOT NULL,
-                        `customerName` TEXT NOT NULL, `planId` TEXT NOT NULL, `planName` TEXT NOT NULL,
-                        `billingCycle` TEXT NOT NULL, `priceMinor` INTEGER NOT NULL, `status` TEXT NOT NULL,
-                        `startEpochMs` INTEGER NOT NULL, `nextBillingEpochMs` INTEGER NOT NULL, `trialEndsEpochMs` INTEGER NOT NULL,
-                        `retryCount` INTEGER NOT NULL, `lastProrationMinor` INTEGER NOT NULL, `cancellationReason` TEXT NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_customer_subscriptions_businessId_status_nextBillingEpochMs` ON `customer_subscriptions` (`businessId`, `status`, `nextBillingEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_customer_subscriptions_businessId_customerId` ON `customer_subscriptions` (`businessId`, `customerId`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `risk_investigation_cases` (
+                    CREATE TABLE IF NOT EXISTS `fimipay_transactions` (
                         `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `title` TEXT NOT NULL, `category` TEXT NOT NULL, `severity` TEXT NOT NULL,
-                        `status` TEXT NOT NULL, `affectedEntityType` TEXT NOT NULL, `affectedEntityId` TEXT NOT NULL,
-                        `evidenceSummary` TEXT NOT NULL, `recommendedAction` TEXT NOT NULL,
-                        `assignedReviewerUid` TEXT NOT NULL, `assignedReviewerName` TEXT NOT NULL,
-                        `resolutionNote` TEXT NOT NULL, `createdByName` TEXT NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_risk_investigation_cases_businessId_status_createdEpochMs` ON `risk_investigation_cases` (`businessId`, `status`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_risk_investigation_cases_businessId_severity` ON `risk_investigation_cases` (`businessId`, `severity`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `cash_denomination_counts` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `drawerName` TEXT NOT NULL, `countType` TEXT NOT NULL, `currency` TEXT NOT NULL,
-                        `denominationsJson` TEXT NOT NULL, `countedTotalMinor` INTEGER NOT NULL,
-                        `expectedTotalMinor` INTEGER NOT NULL, `varianceMinor` INTEGER NOT NULL,
-                        `varianceSeverity` TEXT NOT NULL, `countedByUid` TEXT NOT NULL, `countedByName` TEXT NOT NULL,
-                        `approvalStatus` TEXT NOT NULL, `approvedByName` TEXT NOT NULL, `note` TEXT NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cash_denomination_counts_businessId_drawerName_createdEpochMs` ON `cash_denomination_counts` (`businessId`, `drawerName`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cash_denomination_counts_businessId_approvalStatus` ON `cash_denomination_counts` (`businessId`, `approvalStatus`)")
-            }
-        }
-
-        val MIGRATION_29_30 = object : Migration(29, 30) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `business_rules` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `name` TEXT NOT NULL,
-                        `description` TEXT NOT NULL, `scope` TEXT NOT NULL, `logicMode` TEXT NOT NULL,
-                        `conditionsJson` TEXT NOT NULL, `actionType` TEXT NOT NULL, `actionPayloadJson` TEXT NOT NULL,
-                        `priority` INTEGER NOT NULL, `version` INTEGER NOT NULL, `enabled` INTEGER NOT NULL,
-                        `effectiveFromEpochMs` INTEGER NOT NULL, `effectiveUntilEpochMs` INTEGER NOT NULL,
-                        `createdByUid` TEXT NOT NULL, `createdByName` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_business_rules_businessId_enabled_priority` ON `business_rules` (`businessId`, `enabled`, `priority`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_business_rules_businessId_scope` ON `business_rules` (`businessId`, `scope`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `rule_execution_logs` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `ruleId` TEXT NOT NULL,
-                        `ruleName` TEXT NOT NULL, `ruleVersion` INTEGER NOT NULL, `isDryRun` INTEGER NOT NULL,
-                        `matched` INTEGER NOT NULL, `targetRef` TEXT NOT NULL, `actionType` TEXT NOT NULL,
-                        `summary` TEXT NOT NULL, `actorUid` TEXT NOT NULL, `actorName` TEXT NOT NULL,
-                        `executedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_rule_execution_logs_businessId_ruleId_executedEpochMs` ON `rule_execution_logs` (`businessId`, `ruleId`, `executedEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_rule_execution_logs_businessId_executedEpochMs` ON `rule_execution_logs` (`businessId`, `executedEpochMs`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `financial_periods` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `periodKey` TEXT NOT NULL,
-                        `periodType` TEXT NOT NULL, `startEpochMs` INTEGER NOT NULL, `endExclusiveEpochMs` INTEGER NOT NULL,
-                        `status` TEXT NOT NULL, `closedByUid` TEXT NOT NULL, `closedByName` TEXT NOT NULL,
-                        `closedEpochMs` INTEGER NOT NULL, `reopenReason` TEXT NOT NULL, `reopenedByUid` TEXT NOT NULL,
-                        `reopenedByName` TEXT NOT NULL, `reopenedEpochMs` INTEGER NOT NULL,
-                        `closeSummaryJson` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_financial_periods_businessId_periodKey` ON `financial_periods` (`businessId`, `periodKey`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_financial_periods_businessId_status_startEpochMs` ON `financial_periods` (`businessId`, `status`, `startEpochMs`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `reconciliation_runs` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `periodId` TEXT NOT NULL, `channel` TEXT NOT NULL, `expectedMinor` INTEGER NOT NULL,
-                        `actualMinor` INTEGER NOT NULL, `discrepancyMinor` INTEGER NOT NULL,
-                        `discrepancyCount` INTEGER NOT NULL, `status` TEXT NOT NULL, `evidenceRef` TEXT NOT NULL,
-                        `resolutionNote` TEXT NOT NULL, `performedByUid` TEXT NOT NULL, `performedByName` TEXT NOT NULL,
+                        `idempotencyKey` TEXT NOT NULL, `internalReference` TEXT NOT NULL,
+                        `providerReference` TEXT NOT NULL, `purpose` TEXT NOT NULL,
+                        `saleId` TEXT NOT NULL, `customerId` TEXT NOT NULL, `invoiceId` TEXT NOT NULL,
+                        `channel` TEXT NOT NULL, `amountMinor` INTEGER NOT NULL,
+                        `feeMinor` INTEGER NOT NULL, `refundedMinor` INTEGER NOT NULL,
+                        `currency` TEXT NOT NULL, `customerPhone` TEXT NOT NULL,
+                        `customerName` TEXT NOT NULL, `description` TEXT NOT NULL,
+                        `checkoutUrl` TEXT NOT NULL, `status` TEXT NOT NULL,
+                        `rawProviderStatus` TEXT NOT NULL, `environment` TEXT NOT NULL,
+                        `verifiedEpochMs` INTEGER NOT NULL, `failureReason` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL, `nextRetryEpochMs` INTEGER NOT NULL,
+                        `journalPosted` INTEGER NOT NULL, `debtSettled` INTEGER NOT NULL,
+                        `createdByUid` TEXT NOT NULL, `correlationId` TEXT NOT NULL,
                         `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
                         PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reconciliation_runs_businessId_periodId_createdEpochMs` ON `reconciliation_runs` (`businessId`, `periodId`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_reconciliation_runs_businessId_status` ON `reconciliation_runs` (`businessId`, `status`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_fimipay_transactions_businessId_idempotencyKey` ON `fimipay_transactions` (`businessId`, `idempotencyKey`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_fimipay_transactions_businessId_internalReference` ON `fimipay_transactions` (`businessId`, `internalReference`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_transactions_businessId_status` ON `fimipay_transactions` (`businessId`, `status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_transactions_businessId_createdEpochMs` ON `fimipay_transactions` (`businessId`, `createdEpochMs`)")
 
                 db.execSQL(
                     """
-                    CREATE TABLE IF NOT EXISTS `operational_exceptions` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `sourceModule` TEXT NOT NULL, `severity` TEXT NOT NULL, `status` TEXT NOT NULL,
-                        `title` TEXT NOT NULL, `rootCause` TEXT NOT NULL, `affectedEntityType` TEXT NOT NULL,
-                        `affectedEntityId` TEXT NOT NULL, `retryEligible` INTEGER NOT NULL, `retryCount` INTEGER NOT NULL,
-                        `assignedToUid` TEXT NOT NULL, `assignedToName` TEXT NOT NULL, `resolutionNote` TEXT NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_operational_exceptions_businessId_status_severity_createdEpochMs` ON `operational_exceptions` (`businessId`, `status`, `severity`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_operational_exceptions_businessId_sourceModule` ON `operational_exceptions` (`businessId`, `sourceModule`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `approval_requests` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `requestType` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT NOT NULL,
-                        `affectedEntityType` TEXT NOT NULL, `affectedEntityId` TEXT NOT NULL,
-                        `amountMinor` INTEGER NOT NULL, `currency` TEXT NOT NULL, `status` TEXT NOT NULL,
-                        `currentLevel` INTEGER NOT NULL, `requiredLevels` INTEGER NOT NULL,
-                        `requestedByUid` TEXT NOT NULL, `requestedByName` TEXT NOT NULL,
-                        `assignedApproverUid` TEXT NOT NULL, `assignedApproverName` TEXT NOT NULL,
-                        `delegatedFromUid` TEXT NOT NULL, `delegatedFromName` TEXT NOT NULL,
-                        `decisionByUid` TEXT NOT NULL, `decisionByName` TEXT NOT NULL,
-                        `decisionReason` TEXT NOT NULL, `approvalHistoryJson` TEXT NOT NULL,
-                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_approval_requests_businessId_status_createdEpochMs` ON `approval_requests` (`businessId`, `status`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_approval_requests_businessId_requestedByUid` ON `approval_requests` (`businessId`, `requestedByUid`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_approval_requests_businessId_assignedApproverUid` ON `approval_requests` (`businessId`, `assignedApproverUid`)")
-            }
-        }
-
-        val MIGRATION_30_31 = object : Migration(30, 31) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `bulk_operation_batches` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
-                        `targetEntity` TEXT NOT NULL, `operationType` TEXT NOT NULL,
-                        `parameterSummary` TEXT NOT NULL, `affectedCount` INTEGER NOT NULL,
-                        `status` TEXT NOT NULL, `diffSnapshotJson` TEXT NOT NULL,
-                        `rollbackSnapshotJson` TEXT NOT NULL, `executedByUid` TEXT NOT NULL,
-                        `executedByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bulk_operation_batches_businessId_createdEpochMs` ON `bulk_operation_batches` (`businessId`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bulk_operation_batches_businessId_targetEntity` ON `bulk_operation_batches` (`businessId`, `targetEntity`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `import_migration_jobs` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `entityType` TEXT NOT NULL,
-                        `sourceFileName` TEXT NOT NULL, `contentSha256` TEXT NOT NULL,
-                        `duplicateStrategy` TEXT NOT NULL, `totalRows` INTEGER NOT NULL,
-                        `acceptedRows` INTEGER NOT NULL, `rejectedRows` INTEGER NOT NULL,
-                        `mappingJson` TEXT NOT NULL, `rejectionSampleJson` TEXT NOT NULL,
-                        `status` TEXT NOT NULL, `performedByUid` TEXT NOT NULL,
-                        `performedByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_migration_jobs_businessId_createdEpochMs` ON `import_migration_jobs` (`businessId`, `createdEpochMs`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_import_migration_jobs_businessId_entityType` ON `import_migration_jobs` (`businessId`, `entityType`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `installed_plugins` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `pluginId` TEXT NOT NULL,
-                        `name` TEXT NOT NULL, `version` TEXT NOT NULL, `author` TEXT NOT NULL,
-                        `category` TEXT NOT NULL, `scopesJson` TEXT NOT NULL, `hooksJson` TEXT NOT NULL,
-                        `webhookUrl` TEXT NOT NULL, `enabled` INTEGER NOT NULL,
-                        `trustStatus` TEXT NOT NULL, `manifestJson` TEXT NOT NULL,
-                        `lastCheckNote` TEXT NOT NULL, `installedByUid` TEXT NOT NULL,
-                        `installedByName` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_installed_plugins_businessId_pluginId` ON `installed_plugins` (`businessId`, `pluginId`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_installed_plugins_businessId_enabled` ON `installed_plugins` (`businessId`, `enabled`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `compliance_records` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `framework` TEXT NOT NULL,
-                        `controlCode` TEXT NOT NULL, `title` TEXT NOT NULL, `status` TEXT NOT NULL,
-                        `evidenceRef` TEXT NOT NULL, `expiryDateIso` TEXT NOT NULL,
-                        `ownerName` TEXT NOT NULL, `notes` TEXT NOT NULL,
-                        `reviewedByUid` TEXT NOT NULL, `reviewedByName` TEXT NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_compliance_records_businessId_controlCode` ON `compliance_records` (`businessId`, `controlCode`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_compliance_records_businessId_status` ON `compliance_records` (`businessId`, `status`)")
-            }
-        }
-
-        val MIGRATION_31_32 = object : Migration(31, 32) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `bulk_operation_templates` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `name` TEXT NOT NULL,
-                        `targetEntity` TEXT NOT NULL, `operationType` TEXT NOT NULL,
-                        `defaultValue` TEXT NOT NULL, `filterField` TEXT NOT NULL,
-                        `filterOperator` TEXT NOT NULL, `filterValue` TEXT NOT NULL,
-                        `createdByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bulk_operation_templates_businessId_targetEntity` ON `bulk_operation_templates` (`businessId`, `targetEntity`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `import_checkpoints` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `jobId` TEXT NOT NULL,
-                        `sourceFormat` TEXT NOT NULL, `totalChunks` INTEGER NOT NULL,
-                        `completedChunks` INTEGER NOT NULL, `reconciliationJson` TEXT NOT NULL,
-                        `rollbackJournalJson` TEXT NOT NULL, `profileJson` TEXT NOT NULL,
-                        `checkpointStatus` TEXT NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_import_checkpoints_businessId_jobId` ON `import_checkpoints` (`businessId`, `jobId`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `command_custom_actions` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `slash` TEXT NOT NULL,
-                        `title` TEXT NOT NULL, `description` TEXT NOT NULL,
-                        `targetRoute` TEXT NOT NULL, `v4TabIndex` INTEGER,
-                        `isFavorite` INTEGER NOT NULL, `usageCount` INTEGER NOT NULL,
-                        `lastUsedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_command_custom_actions_businessId_slash` ON `command_custom_actions` (`businessId`, `slash`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `pdpc_data_requests` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `requestType` TEXT NOT NULL,
-                        `subjectName` TEXT NOT NULL, `summary` TEXT NOT NULL,
-                        `legalRetentionHold` INTEGER NOT NULL, `status` TEXT NOT NULL,
-                        `resolutionNote` TEXT NOT NULL, `createdByUid` TEXT NOT NULL,
-                        `createdByName` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
-                        `updatedEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdpc_data_requests_businessId_status` ON `pdpc_data_requests` (`businessId`, `status`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdpc_data_requests_businessId_createdEpochMs` ON `pdpc_data_requests` (`businessId`, `createdEpochMs`)")
-
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `plugin_audit_events` (
-                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `pluginId` TEXT NOT NULL,
-                        `action` TEXT NOT NULL, `detail` TEXT NOT NULL,
-                        `actorUid` TEXT NOT NULL, `actorName` TEXT NOT NULL,
+                    CREATE TABLE IF NOT EXISTS `fimipay_attempts` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `transactionId` TEXT NOT NULL,
+                        `action` TEXT NOT NULL, `requestId` TEXT NOT NULL, `httpStatus` INTEGER NOT NULL,
+                        `outcome` TEXT NOT NULL, `errorCode` TEXT NOT NULL, `errorMessage` TEXT NOT NULL,
                         `createdEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`)
                     )
                     """.trimIndent()
                 )
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_plugin_audit_events_businessId_createdEpochMs` ON `plugin_audit_events` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_attempts_businessId_transactionId` ON `fimipay_attempts` (`businessId`, `transactionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_attempts_createdEpochMs` ON `fimipay_attempts` (`createdEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fimipay_webhook_events` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `providerEventId` TEXT NOT NULL,
+                        `providerReference` TEXT NOT NULL, `eventType` TEXT NOT NULL,
+                        `signatureValid` INTEGER NOT NULL, `processedStatus` TEXT NOT NULL,
+                        `payloadHash` TEXT NOT NULL, `receivedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_fimipay_webhook_events_businessId_providerEventId` ON `fimipay_webhook_events` (`businessId`, `providerEventId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_webhook_events_businessId_providerReference` ON `fimipay_webhook_events` (`businessId`, `providerReference`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fimipay_refunds` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `transactionId` TEXT NOT NULL,
+                        `amountMinor` INTEGER NOT NULL, `currency` TEXT NOT NULL, `reason` TEXT NOT NULL,
+                        `mode` TEXT NOT NULL, `status` TEXT NOT NULL, `evidenceReference` TEXT NOT NULL,
+                        `providerRefundReference` TEXT NOT NULL, `requestedByUid` TEXT NOT NULL,
+                        `approvedByUid` TEXT NOT NULL, `journalPosted` INTEGER NOT NULL,
+                        `createdEpochMs` INTEGER NOT NULL, `updatedEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_refunds_businessId_transactionId` ON `fimipay_refunds` (`businessId`, `transactionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_refunds_businessId_status` ON `fimipay_refunds` (`businessId`, `status`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fimipay_settlements` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `settlementReference` TEXT NOT NULL,
+                        `grossAmountMinor` INTEGER NOT NULL, `feesMinor` INTEGER NOT NULL,
+                        `netAmountMinor` INTEGER NOT NULL, `currency` TEXT NOT NULL,
+                        `status` TEXT NOT NULL, `bankAccountHint` TEXT NOT NULL,
+                        `settledEpochMs` INTEGER NOT NULL, `journalPosted` INTEGER NOT NULL,
+                        `recordedByUid` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_fimipay_settlements_businessId_settlementReference` ON `fimipay_settlements` (`businessId`, `settlementReference`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_settlements_businessId_createdEpochMs` ON `fimipay_settlements` (`businessId`, `createdEpochMs`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `fimipay_audit_logs` (
+                        `id` TEXT NOT NULL, `businessId` TEXT NOT NULL, `branchId` TEXT NOT NULL,
+                        `action` TEXT NOT NULL, `entityType` TEXT NOT NULL, `entityId` TEXT NOT NULL,
+                        `actorUid` TEXT NOT NULL, `actorRole` TEXT NOT NULL, `summary` TEXT NOT NULL,
+                        `correlationId` TEXT NOT NULL, `prevHash` TEXT NOT NULL,
+                        `entryHash` TEXT NOT NULL, `createdEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_audit_logs_businessId_createdEpochMs` ON `fimipay_audit_logs` (`businessId`, `createdEpochMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_fimipay_audit_logs_businessId_entityId` ON `fimipay_audit_logs` (`businessId`, `entityId`)")
             }
         }
 
@@ -1686,8 +1445,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18,
             MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
             MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26,
-            MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30,
-            MIGRATION_30_31, MIGRATION_31_32
+            MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29
         )
 
         fun getInstance(context: Context): AppDatabase {

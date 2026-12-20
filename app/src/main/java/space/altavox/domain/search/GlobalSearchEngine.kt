@@ -9,6 +9,8 @@ import space.altavox.domain.model.Product
 import space.altavox.domain.model.RolePermissionMatrix
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.SaleDocument
+import space.altavox.data.local.SmsRecordEntity
+import space.altavox.data.local.SmsTemplateEntity
 import space.altavox.domain.model.Customer
 
 enum class SearchCategory(val labelEn: String, val labelSw: String) {
@@ -20,6 +22,8 @@ enum class SearchCategory(val labelEn: String, val labelSw: String) {
     EXPENSES("Expenses", "Matumizi"),
     DEBTS("Debts", "Madeni"),
     INVOICES_QUOTES("Invoices & Quotes", "Ankara & Nukuu"),
+    MESSAGES("Messages", "Ujumbe (SMS)"),
+    TEMPLATES("Templates", "Templeti"),
     REPORTS("Reports & Jump", "Ripoti & Njia")
 }
 
@@ -37,6 +41,8 @@ data class SearchPermissions(
     val canViewExpenses: Boolean = false,
     val canViewDebts: Boolean = false,
     val canViewInvoicesQuotes: Boolean = false,
+    val canViewMessages: Boolean = false,
+    val canViewTemplates: Boolean = false,
     val canViewReports: Boolean = false
 ) {
     companion object {
@@ -50,11 +56,15 @@ data class SearchPermissions(
                     canViewExpenses = true,
                     canViewDebts = true,
                     canViewInvoicesQuotes = true,
+                    canViewMessages = true,
+                    canViewTemplates = true,
                     canViewReports = true
                 )
             }
             val canSales = RolePermissionMatrix.hasPermission(member, PosPermission.VIEW_SALES)
             val canFin = RolePermissionMatrix.hasPermission(member, PosPermission.ACCESS_FINANCIALS)
+            val canSms = RolePermissionMatrix.hasPermission(member, PosPermission.SMS_VIEW) ||
+                RolePermissionMatrix.hasPermission(member, PosPermission.SMS_SEND)
             return SearchPermissions(
                 canViewProducts = RolePermissionMatrix.hasPermission(member, PosPermission.CREATE_SALES) ||
                     RolePermissionMatrix.hasPermission(member, PosPermission.MANAGE_INVENTORY),
@@ -67,6 +77,8 @@ data class SearchPermissions(
                     RolePermissionMatrix.hasPermission(member, PosPermission.VIEW_CUSTOMER_DEBTS) ||
                     RolePermissionMatrix.hasPermission(member, PosPermission.RECORD_DEBT_PAYMENTS),
                 canViewInvoicesQuotes = canSales,
+                canViewMessages = canSms,
+                canViewTemplates = canSms || RolePermissionMatrix.hasPermission(member, PosPermission.SMS_MANAGE_TEMPLATES),
                 canViewReports = RolePermissionMatrix.hasPermission(member, PosPermission.VIEW_REPORTS) ||
                     RolePermissionMatrix.hasPermission(member, PosPermission.VIEW_INTELLIGENCE)
             )
@@ -87,6 +99,8 @@ data class GlobalSearchRequest(
     val partyPayments: List<PartyPayment> = emptyList(),
     val expenses: List<Expense> = emptyList(),
     val saleDocuments: List<SaleDocument> = emptyList(),
+    val smsRecords: List<SmsRecordEntity> = emptyList(),
+    val smsTemplates: List<SmsTemplateEntity> = emptyList(),
     val reportCommands: List<GlobalReportJumpItem> = emptyList()
 )
 
@@ -305,6 +319,45 @@ object GlobalSearchEngine {
                             amountMinor = doc.totalMinor,
                             badge = doc.status,
                             route = "DOCUMENTS",
+                            score = score
+                        )
+                    )
+                }
+            }
+        }
+
+        if (perms.canViewMessages) {
+            for (msg in request.smsRecords) {
+                if (!matchesBranch(msg.branchId)) continue
+                val score = matchScore(msg.recipientPhone, msg.customerName, msg.reference, msg.messageBody, msg.status)
+                if (score > 0) {
+                    allMatches.add(
+                        SearchResultItem(
+                            id = "sms_${msg.localId}",
+                            category = SearchCategory.MESSAGES,
+                            title = msg.customerName.ifBlank { msg.recipientPhone },
+                            subtitle = "${msg.recipientPhone} • ${msg.messageBody.take(60)}",
+                            badge = msg.status,
+                            route = "SMS_CENTER",
+                            score = score
+                        )
+                    )
+                }
+            }
+        }
+
+        if (perms.canViewTemplates) {
+            for (tpl in request.smsTemplates) {
+                val score = matchScore(tpl.code, tpl.titleEn, tpl.titleSw, tpl.category, tpl.bodyEn, tpl.bodySw)
+                if (score > 0) {
+                    allMatches.add(
+                        SearchResultItem(
+                            id = "tpl_${tpl.id}",
+                            category = SearchCategory.TEMPLATES,
+                            title = "${tpl.code} — ${tpl.titleEn}",
+                            subtitle = tpl.category,
+                            badge = if (tpl.isActive) "ACTIVE" else "OFF",
+                            route = "SMS_CENTER:TEMPLATES",
                             score = score
                         )
                     )

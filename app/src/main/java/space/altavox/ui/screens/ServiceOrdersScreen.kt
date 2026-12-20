@@ -38,6 +38,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -454,6 +456,7 @@ fun ServiceOrdersScreen(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
+                        UniversalActionMenuButton(record = order.toOmniaRef(currency))
                     }
                     val dialablePhone = PhoneDialHelper.sanitizeForDialer(order.customerPhone)
                     Row(

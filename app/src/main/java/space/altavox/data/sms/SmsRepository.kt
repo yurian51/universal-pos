@@ -53,8 +53,15 @@ data class BulkSmsDispatchOutcome(
 class SmsRepository @Inject constructor(
     private val smsDao: SmsDao,
     private val gatewayClient: UpesiSmsGatewayClient,
-    private val prefsStore: PosPreferencesStore
+    private val prefsStore: PosPreferencesStore,
+    private val keyVault: UpesiSmsKeyVault
 ) {
+    constructor(
+        smsDao: SmsDao,
+        gatewayClient: UpesiSmsGatewayClient,
+        prefsStore: PosPreferencesStore
+    ) : this(smsDao, gatewayClient, prefsStore, UpesiSmsKeyVault.noOp())
+
     companion object {
         private const val EAT_ZONE_ID = "Africa/Dar_es_Salaam"
         private const val FIVE_MINUTES_MS = 5 * 60_000L
@@ -63,14 +70,17 @@ class SmsRepository @Inject constructor(
             val appCtx = context.applicationContext
             val db = AppDatabase.getInstance(appCtx)
             val auth = runCatching { Firebase.auth }.getOrNull()
+            val keyVault = UpesiSmsKeyVault.createStandalone(appCtx)
             val gateway = UpesiSmsGatewayClient.createStandalone(
                 okHttpClient = OkHttpN8nTransport.defaultOkHttpClient(),
-                firebaseAuth = auth
+                firebaseAuth = auth,
+                directApiKeyProvider = { bizId -> keyVault.getApiKey(bizId) }
             )
             return SmsRepository(
                 smsDao = db.smsDao(),
                 gatewayClient = gateway,
-                prefsStore = PosPreferencesStore(appCtx)
+                prefsStore = PosPreferencesStore(appCtx),
+                keyVault = keyVault
             )
         }
 
@@ -215,16 +225,21 @@ class SmsRepository @Inject constructor(
         }
         prefsStore.setSmsGatewayPreferences(validatedUrl, featureEnabled = true)
 
+        val cleanApiKey = apiKeyInput?.trim()?.takeIf { it.isNotBlank() }
+        val isDirect = gatewayClient.isDirectMode(validatedUrl)
         return when (
             val res = gatewayClient.connectBusiness(
                 baseUrl = validatedUrl,
                 businessId = businessId,
-                apiKeyInput = apiKeyInput,
+                apiKeyInput = cleanApiKey,
                 usePlatformFallbackKey = usePlatformManagedKey,
                 defaultSenderId = defaultSenderId
             )
         ) {
             is GatewayResult.Success -> {
+                if (isDirect && cleanApiKey != null) {
+                    keyVault.saveApiKey(businessId, cleanApiKey)
+                }
                 val entity = mapSettingsToEntity(businessId, validatedUrl, res.data)
                 smsDao.upsertConfig(entity)
                 GatewayResult.Success(entity, res.httpStatus)
@@ -249,14 +264,25 @@ class SmsRepository @Inject constructor(
             return GatewayResult.Failure(
                 httpStatus = 400,
                 errorCode = "backend_not_configured",
-                message = "Configure Cloud Run SMS backend URL first."
+                message = "Configure UPESI SMS URL first."
             )
         }
+        val current = smsDao.getConfig(businessId)
         return when (val res = gatewayClient.getSettings(baseUrl, businessId)) {
             is GatewayResult.Success -> {
-                val entity = mapSettingsToEntity(businessId, baseUrl, res.data)
-                smsDao.upsertConfig(entity)
-                GatewayResult.Success(entity, res.httpStatus)
+                val isDirect = gatewayClient.isDirectMode(baseUrl)
+                val baseEntity = mapSettingsToEntity(businessId, baseUrl, res.data)
+                val merged = if (isDirect && current != null) {
+                    baseEntity.copy(
+                        defaultSenderId = current.defaultSenderId.ifBlank { baseEntity.defaultSenderId },
+                        sendingPaused = current.sendingPaused,
+                        lastError = if (current.sendingPaused) current.lastError else baseEntity.lastError
+                    )
+                } else {
+                    baseEntity
+                }
+                smsDao.upsertConfig(merged)
+                GatewayResult.Success(merged, res.httpStatus)
             }
             is GatewayResult.Failure -> res
         }
@@ -271,7 +297,17 @@ class SmsRepository @Inject constructor(
     ): GatewayResult<SmsBusinessConfigEntity> {
         val baseUrl = resolveBackendUrl(businessId)
         if (baseUrl.isBlank()) {
-            return GatewayResult.Failure(400, "backend_not_configured", "Configure Cloud Run SMS backend URL first.")
+            return GatewayResult.Failure(400, "backend_not_configured", "Configure UPESI SMS URL first.")
+        }
+        if (gatewayClient.isDirectMode(baseUrl)) {
+            val current = smsDao.getConfig(businessId)
+                ?: SmsBusinessConfigEntity(businessId = businessId, backendBaseUrl = baseUrl)
+            val updated = current.copy(
+                defaultSenderId = defaultSenderId?.trim() ?: current.defaultSenderId,
+                updatedEpochMs = System.currentTimeMillis()
+            )
+            smsDao.upsertConfig(updated)
+            return GatewayResult.Success(updated)
         }
         return when (
             val res = gatewayClient.updateSettings(
@@ -294,8 +330,13 @@ class SmsRepository @Inject constructor(
 
     suspend fun disconnectBusiness(businessId: String): GatewayResult<SmsBusinessConfigEntity> {
         val baseUrl = resolveBackendUrl(businessId)
-        if (baseUrl.isBlank()) {
-            val cleared = SmsBusinessConfigEntity(businessId = businessId, updatedEpochMs = System.currentTimeMillis())
+        keyVault.deleteApiKey(businessId)
+        if (baseUrl.isBlank() || gatewayClient.isDirectMode(baseUrl)) {
+            val cleared = SmsBusinessConfigEntity(
+                businessId = businessId,
+                backendBaseUrl = baseUrl,
+                updatedEpochMs = System.currentTimeMillis()
+            )
             smsDao.upsertConfig(cleared)
             return GatewayResult.Success(cleared)
         }
@@ -312,18 +353,24 @@ class SmsRepository @Inject constructor(
     suspend fun refreshBalance(businessId: String): GatewayResult<SmsBalanceInfo> {
         val baseUrl = resolveBackendUrl(businessId)
         if (baseUrl.isBlank()) {
-            return GatewayResult.Failure(400, "backend_not_configured", "Configure Cloud Run SMS backend URL first.")
+            return GatewayResult.Failure(400, "backend_not_configured", "Configure UPESI SMS URL first.")
         }
         return when (val res = gatewayClient.getBalance(baseUrl, businessId)) {
             is GatewayResult.Success -> {
-                val current = smsDao.getConfig(businessId) ?: SmsBusinessConfigEntity(businessId = businessId, backendBaseUrl = baseUrl)
+                val current = smsDao.getConfig(businessId)
+                    ?: SmsBusinessConfigEntity(businessId = businessId, backendBaseUrl = baseUrl)
+                // Per UPESI docs: GET /v1/me keeps working during sending_paused and never reports the pause.
+                // Preserve sendingPaused and lastError until an actual send succeeds.
                 smsDao.upsertConfig(
                     current.copy(
                         cachedBalanceCredits = res.data.credits,
                         cachedBalanceFormatted = res.data.balanceFormatted,
                         cachedCurrency = res.data.currency,
+                        accountName = res.data.accountName.ifBlank { current.accountName },
+                        environment = res.data.environment.ifBlank { current.environment },
                         lastBalanceCheckedEpochMs = res.data.fetchedAtEpochMs,
-                        lastError = "",
+                        sendingPaused = current.sendingPaused,
+                        lastError = if (current.sendingPaused) current.lastError else "",
                         updatedEpochMs = System.currentTimeMillis()
                     )
                 )
@@ -522,6 +569,14 @@ class SmsRepository @Inject constructor(
                             updatedEpochMs = nowMs
                         )
                     )
+                } else if (cfg.sendingPaused) {
+                    smsDao.upsertConfig(
+                        cfg.copy(
+                            sendingPaused = false,
+                            lastError = "",
+                            updatedEpochMs = nowMs
+                        )
+                    )
                 }
                 updated
             }
@@ -547,10 +602,10 @@ class SmsRepository @Inject constructor(
                     updatedEpochMs = nowMs
                 )
                 smsDao.upsertRecord(updated)
-                if (res.isSendingPaused) {
+                if (res.isSendingPaused || res.httpStatus in setOf(401, 402, 403)) {
                     smsDao.upsertConfig(
                         cfg.copy(
-                            sendingPaused = true,
+                            sendingPaused = res.isSendingPaused || cfg.sendingPaused,
                             lastError = res.message,
                             updatedEpochMs = nowMs
                         )
@@ -715,29 +770,85 @@ class SmsRepository @Inject constructor(
             is GatewayResult.Success -> {
                 val byRef = res.data.associateBy { it.reference }
                 var sent = 0
+                var retryCount = 0
+                var anySendingPaused = false
+                var firstPausedReason = ""
+                val balanceAfter = res.data.firstOrNull { it.balanceAfter != null }?.balanceAfter
                 prepared.forEach { rec ->
                     val resp = byRef[rec.reference]
-                    val nextStatus = if (resp != null) SmsDeliveryStatus.fromCode(resp.status).code else SmsDeliveryStatus.QUEUED.code
-                    if (nextStatus != SmsDeliveryStatus.FAILED.code) sent++
+                    val nextStatus = if (resp != null) {
+                        SmsDeliveryStatus.fromCode(resp.status).code
+                    } else {
+                        SmsDeliveryStatus.QUEUED.code
+                    }
+                    val itemErrorCode = resp?.errorCode.orEmpty()
+                    val isPausedItem = itemErrorCode == "sending_paused"
+                    if (isPausedItem) {
+                        anySendingPaused = true
+                        if (firstPausedReason.isBlank()) {
+                            firstPausedReason = resp?.errorMessage?.ifBlank {
+                                "UPESI sending is temporarily paused (503)."
+                            } ?: "UPESI sending is temporarily paused (503)."
+                        }
+                    }
+                    when (nextStatus) {
+                        SmsDeliveryStatus.AWAITING_RETRY.code,
+                        SmsDeliveryStatus.LOCALLY_QUEUED.code -> retryCount++
+                        SmsDeliveryStatus.FAILED.code,
+                        SmsDeliveryStatus.UNDELIVERED.code,
+                        SmsDeliveryStatus.REJECTED.code -> Unit
+                        else -> sent++
+                    }
                     smsDao.upsertRecord(
                         rec.copy(
                             providerMessageId = resp?.providerMessageId.orEmpty(),
                             providerBulkId = resp?.providerBatchId.orEmpty().ifBlank { batchRef },
                             creditsUsed = resp?.creditsUsed ?: 0,
+                            partsCount = resp?.partsCount?.coerceAtLeast(1) ?: rec.partsCount,
                             status = nextStatus,
-                            errorCode = resp?.errorCode.orEmpty(),
+                            providerStatusRaw = resp?.status.orEmpty(),
+                            errorCode = itemErrorCode,
                             failureReason = resp?.errorMessage.orEmpty(),
-                            sentEpochMs = nowMs,
+                            nextAttemptEpochMs = if (isPausedItem) nowMs + FIVE_MINUTES_MS else rec.nextAttemptEpochMs,
+                            sentEpochMs = if (nextStatus == SmsDeliveryStatus.AWAITING_RETRY.code || nextStatus == SmsDeliveryStatus.FAILED.code) 0L else nowMs,
                             updatedEpochMs = nowMs
                         )
                     )
+                }
+                if (anySendingPaused) {
+                    smsDao.upsertConfig(
+                        cfg.copy(
+                            cachedBalanceCredits = balanceAfter ?: cfg.cachedBalanceCredits,
+                            cachedBalanceFormatted = balanceAfter?.let { "%.0f credits".format(it) } ?: cfg.cachedBalanceFormatted,
+                            lastBalanceCheckedEpochMs = if (balanceAfter != null) nowMs else cfg.lastBalanceCheckedEpochMs,
+                            sendingPaused = true,
+                            lastError = firstPausedReason,
+                            updatedEpochMs = nowMs
+                        )
+                    )
+                } else if (balanceAfter != null || (sent > 0 && cfg.sendingPaused)) {
+                    smsDao.upsertConfig(
+                        cfg.copy(
+                            cachedBalanceCredits = balanceAfter ?: cfg.cachedBalanceCredits,
+                            cachedBalanceFormatted = balanceAfter?.let { "%.0f credits".format(it) } ?: cfg.cachedBalanceFormatted,
+                            lastBalanceCheckedEpochMs = if (balanceAfter != null) nowMs else cfg.lastBalanceCheckedEpochMs,
+                            sendingPaused = if (sent > 0) false else cfg.sendingPaused,
+                            lastError = if (sent > 0) "" else cfg.lastError,
+                            updatedEpochMs = nowMs
+                        )
+                    )
+                }
+                val summary = if (retryCount > 0) {
+                    "Submitted $sent/${prepared.size} bulk SMS; $retryCount queued for automatic retry."
+                } else {
+                    "Submitted $sent/${prepared.size} bulk SMS to UPESI."
                 }
                 Result.success(
                     BulkSmsDispatchOutcome(
                         queuedCount = prepared.size,
                         sentCount = sent,
                         rejectedPhones = rejected,
-                        userMessage = "Submitted $sent/${prepared.size} bulk SMS to UPESI."
+                        userMessage = summary
                     )
                 )
             }
@@ -747,6 +858,7 @@ class SmsRepository @Inject constructor(
                 } else {
                     SmsDeliveryStatus.FAILED.code
                 }
+                val backoffMs = if (res.isSendingPaused) FIVE_MINUTES_MS else 60_000L
                 prepared.forEach { rec ->
                     smsDao.upsertRecord(
                         rec.copy(
@@ -754,7 +866,16 @@ class SmsRepository @Inject constructor(
                             errorCode = res.errorCode,
                             failureReason = res.message,
                             httpStatus = res.httpStatus,
-                            nextAttemptEpochMs = nowMs + 60_000L,
+                            nextAttemptEpochMs = nowMs + backoffMs,
+                            updatedEpochMs = nowMs
+                        )
+                    )
+                }
+                if (res.isSendingPaused || res.httpStatus in setOf(401, 402, 403)) {
+                    smsDao.upsertConfig(
+                        cfg.copy(
+                            sendingPaused = res.isSendingPaused || cfg.sendingPaused,
+                            lastError = res.message,
                             updatedEpochMs = nowMs
                         )
                     )
@@ -779,7 +900,14 @@ class SmsRepository @Inject constructor(
             return GatewayResult.Failure(400, "backend_not_configured", "Configure Cloud Run SMS backend URL first.")
         }
         val remoteId = existing.providerMessageId.ifBlank { existing.reference }
-        return when (val res = gatewayClient.refreshMessageStatus(baseUrl, existing.businessId, remoteId)) {
+        return when (
+            val res = gatewayClient.refreshMessageStatus(
+                baseUrl = baseUrl,
+                businessId = existing.businessId,
+                recordId = remoteId,
+                referenceFallback = existing.reference
+            )
+        ) {
             is GatewayResult.Success -> {
                 val nowMs = System.currentTimeMillis()
                 val mapped = SmsDeliveryStatus.fromCode(res.data.status).code
@@ -796,6 +924,36 @@ class SmsRepository @Inject constructor(
             }
             is GatewayResult.Failure -> res
         }
+    }
+
+    suspend fun sendOtp(
+        businessId: String,
+        rawPhone: String,
+        brand: String,
+        purpose: String = "verification"
+    ): GatewayResult<Pair<String, Int>> {
+        val baseUrl = resolveBackendUrl(businessId)
+        if (baseUrl.isBlank()) {
+            return GatewayResult.Failure(400, "backend_not_configured", "Configure UPESI SMS URL first.")
+        }
+        val normalized = SmsPartsCalculator.normalizeTanzaniaPhone(rawPhone)
+            ?: return GatewayResult.Failure(422, "invalid_phone", "Enter a valid Tanzania mobile number (07XX / 255...).")
+        return gatewayClient.sendOtp(baseUrl, businessId, normalized, brand.ifBlank { "Universal POS" }, purpose)
+    }
+
+    suspend fun verifyOtp(
+        businessId: String,
+        otpId: String,
+        code: String
+    ): GatewayResult<Boolean> {
+        val baseUrl = resolveBackendUrl(businessId)
+        if (baseUrl.isBlank()) {
+            return GatewayResult.Failure(400, "backend_not_configured", "Configure UPESI SMS URL first.")
+        }
+        if (otpId.isBlank() || code.trim().length < 4) {
+            return GatewayResult.Failure(422, "invalid_otp", "Enter the OTP verification code you received.")
+        }
+        return gatewayClient.verifyOtp(baseUrl, businessId, otpId.trim(), code.trim())
     }
 
     suspend fun drainPendingQueue(businessId: String? = null): Int {
@@ -826,9 +984,40 @@ class SmsRepository @Inject constructor(
     }
 
     suspend fun refreshPendingDeliveryStatuses(businessId: String): Int {
-        val pending = smsDao.getPendingDeliveryRefresh(businessId, limit = 20)
+        val baseUrl = resolveBackendUrl(businessId)
+        val pending = smsDao.getPendingDeliveryRefresh(businessId, limit = 100)
+        if (pending.isEmpty()) return 0
         var refreshed = 0
+        val withProviderId = pending.filter { it.providerMessageId.isNotBlank() }
+        val handledLocalIds = mutableSetOf<String>()
+        if (baseUrl.isNotBlank() && gatewayClient.isDirectMode(baseUrl) && withProviderId.isNotEmpty()) {
+            val byMsgId = withProviderId.associateBy { it.providerMessageId }
+            val batchRes = gatewayClient.refreshMessageStatusesBatch(
+                baseUrl = baseUrl,
+                businessId = businessId,
+                messageIds = withProviderId.map { it.providerMessageId }
+            )
+            if (batchRes is GatewayResult.Success) {
+                val nowMs = System.currentTimeMillis()
+                batchRes.data.forEach { item ->
+                    val existing = byMsgId[item.providerMessageId] ?: return@forEach
+                    val mapped = SmsDeliveryStatus.fromCode(item.status).code
+                    smsDao.upsertRecord(
+                        existing.copy(
+                            status = mapped,
+                            providerStatusRaw = item.status,
+                            creditsUsed = if (item.creditsUsed > 0) item.creditsUsed else existing.creditsUsed,
+                            deliveredEpochMs = if (mapped == SmsDeliveryStatus.DELIVERED.code) nowMs else existing.deliveredEpochMs,
+                            updatedEpochMs = nowMs
+                        )
+                    )
+                    handledLocalIds.add(existing.localId)
+                    refreshed++
+                }
+            }
+        }
         for (item in pending) {
+            if (item.localId in handledLocalIds) continue
             if (refreshRecordStatus(item.localId) is GatewayResult.Success) {
                 refreshed++
             }
@@ -855,7 +1044,14 @@ class SmsRepository @Inject constructor(
         val cfg = smsDao.getConfig(businessId) ?: return null
         if (!cfg.connected || !cfg.providerEnabled || cfg.backendBaseUrl.isBlank()) return null
 
-        val rule = smsDao.getAutomationRule(businessId, category.code) ?: return null
+        val fallbackRuleKey = when (category) {
+            SmsCategory.PARTIAL_PAYMENT -> SmsCategory.PAYMENT_CONFIRMATION.code
+            SmsCategory.INVOICE_OVERDUE -> SmsCategory.INVOICE_NOTIFICATION.code
+            else -> category.code
+        }
+        val rule = smsDao.getAutomationRule(businessId, category.code)
+            ?: smsDao.getAutomationRule(businessId, fallbackRuleKey)
+            ?: return null
         if (!rule.enabled) return null
         if (rule.branchId.isNotBlank() && branchId.isNotBlank() && rule.branchId != branchId) return null
 

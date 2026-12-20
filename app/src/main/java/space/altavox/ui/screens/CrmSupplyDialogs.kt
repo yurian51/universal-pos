@@ -16,8 +16,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +53,7 @@ import space.altavox.domain.finance.CreditControlEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.OpenBill
 import space.altavox.domain.finance.PurchaseCostCalculator
+import space.altavox.domain.finance.SupplierOrderCatalogHelper
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.material.icons.filled.Email
@@ -298,8 +301,10 @@ fun SupplierStatementDialog(
     val supReturns = purchaseReturns.filter { it.supplierId == supplier.id }
     val supRates = partyItemRates.filter { it.partyId == supplier.id && it.partyType == "SUPPLIER" }
 
+    val orderableProducts = remember(products) { SupplierOrderCatalogHelper.filterOrderableGoods(products) }
     var showAddRate by remember { mutableStateOf(false) }
-    var selectedRateProd by remember { mutableStateOf(products.firstOrNull()) }
+    var rateSearchQuery by remember { mutableStateOf("") }
+    var selectedRateProd by remember(orderableProducts) { mutableStateOf(orderableProducts.firstOrNull()) }
     var customRateStr by remember { mutableStateOf("") }
 
     data class StatementRow(val timeMs: Long, val label: String, val deltaMinor: Long, val runningMinor: Long)
@@ -371,9 +376,27 @@ fun SupplierStatementDialog(
                     Text("Party-Wise Item Rates (${supRates.size})", style = MaterialTheme.typography.labelLarge)
                     TextButton(onClick = { showAddRate = !showAddRate }) { Text(if (showAddRate) "Hide" else "+ Set Rate") }
                 }
-                if (showAddRate && products.isNotEmpty()) {
+                if (showAddRate && orderableProducts.isNotEmpty()) {
+                    val matchedRateProducts = remember(orderableProducts, rateSearchQuery) {
+                        SupplierOrderCatalogHelper.searchOrderableGoods(orderableProducts, rateSearchQuery, limit = 12)
+                    }
+                    OutlinedTextField(
+                        value = rateSearchQuery,
+                        onValueChange = { rateSearchQuery = it },
+                        label = { Text(if (isSwahili) "Tafuta bidhaa..." else "Search product...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (rateSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { rateSearchQuery = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = if (isSwahili) "Futa utafutaji" else "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("supplier_rate_search_input")
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        products.take(8).forEach { p ->
+                        matchedRateProducts.forEach { p ->
                             FilterChip(
                                 selected = selectedRateProd?.id == p.id,
                                 onClick = {
@@ -388,7 +411,7 @@ fun SupplierStatementDialog(
                         OutlinedTextField(
                             value = customRateStr,
                             onValueChange = { customRateStr = it },
-                            label = { Text("Custom Buy Rate ($currency)") },
+                            label = { Text(if (isSwahili) "Bei Maalum ($currency)" else "Custom Buy Rate ($currency)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -410,14 +433,20 @@ fun SupplierStatementDialog(
                                 )
                                 showAddRate = false
                             }
-                        ) { Text("Save") }
+                        ) { Text(if (isSwahili) "Hifadhi" else "Save") }
                     }
+                } else if (showAddRate) {
+                    Text(
+                        if (isSwahili) "Hakuna bidhaa za kawaida (huduma haziagizwi kwa msambazaji)." else "No physical products available (services cannot be assigned supplier buy rates).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
                 }
                 supRates.forEach { rate ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${rate.productName}: ${MoneyFormatter.format(rate.customRateMinor, currency)}", style = MaterialTheme.typography.bodySmall)
-                        IconButton(onClick = { onDeleteRate(rate.id) }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete item rate", modifier = Modifier.size(16.dp))
+                        Text("${rate.productName}: ${MoneyFormatter.format(rate.customRateMinor, currency)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { onDeleteRate(rate.id) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = "Delete item rate", modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -767,15 +796,32 @@ fun MultiItemPurchaseOrderDialog(
     onCreate: (supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean) -> Unit,
     onCreateWithStage: ((supplier: Supplier, lines: List<PurchaseLineInput>, paidMinor: Long, invoice: String, notes: String, receiveNow: Boolean, initialStatus: String) -> Unit)? = null
 ) {
+    val orderableProducts = remember(products) { SupplierOrderCatalogHelper.filterOrderableGoods(products) }
+    val excludedServiceCount = remember(products) { SupplierOrderCatalogHelper.countExcludedServices(products) }
+
     var selectedSupplier by remember(suppliers, initialSupplier?.id) {
         mutableStateOf(suppliers.firstOrNull { it.id == initialSupplier?.id } ?: suppliers.firstOrNull())
     }
-    var pickingProduct by remember { mutableStateOf(products.firstOrNull()) }
+    // Dual entry mode: SELECT from physical catalog OR TYPE a new product manually
+    var entryMode by remember(orderableProducts.isEmpty()) {
+        mutableStateOf(if (orderableProducts.isNotEmpty()) "SELECT" else "MANUAL")
+    }
+    var productQuery by remember { mutableStateOf("") }
+    val matchingProducts = remember(orderableProducts, productQuery) {
+        SupplierOrderCatalogHelper.searchOrderableGoods(orderableProducts, productQuery, limit = 16)
+    }
+    var pickingProduct by remember(orderableProducts) { mutableStateOf(orderableProducts.firstOrNull()) }
+
+    var customProductName by remember { mutableStateOf("") }
+    var customProductUnit by remember { mutableStateOf("Pcs") }
+    var customSellPriceStr by remember { mutableStateOf("") }
+    var customCategory by remember { mutableStateOf("General") }
+
     var addQtyStr by remember { mutableStateOf("10") }
     var addCostMode by remember { mutableStateOf(CostEntryMode.UNIT_COST) }
     var addCostStr by remember {
         mutableStateOf(
-            products.firstOrNull()?.purchasePriceMinor?.takeIf { it > 0L }?.let {
+            orderableProducts.firstOrNull()?.purchasePriceMinor?.takeIf { it > 0L }?.let {
                 MoneyFormatter.minorToPlainInput(it, currency)
             } ?: "0"
         )
@@ -788,21 +834,39 @@ fun MultiItemPurchaseOrderDialog(
     val receiveNow = docStage == "RECEIVED"
 
     val totalCostMinor = lines.sumOf { it.orderedQty * it.unitCostMinor }
+    val posColors = LocalPosColors.current
+
+    fun addOrMergeLine(prod: Product, qty: Long, unitCostMinor: Long) {
+        if (qty <= 0L || prod.name.isBlank()) return
+        val idx = lines.indexOfFirst {
+            if (prod.id.isNotBlank()) it.product.id == prod.id
+            else it.product.id.isBlank() &&
+                it.product.name.equals(prod.name, ignoreCase = true) &&
+                it.product.unit.equals(prod.unit, ignoreCase = true)
+        }
+        if (idx >= 0) {
+            lines[idx] = PurchaseLineInput(prod, lines[idx].orderedQty + qty, unitCostMinor)
+        } else {
+            lines.add(PurchaseLineInput(prod, qty, unitCostMinor))
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isSwahili) "Oda ya Manunuzi (PR / PO / GRN)" else "Procurement: PR / Purchase Order / GRN") },
+        title = { Text(if (isSwahili) "Oda ya Bidhaa (PR / PO / GRN)" else "Order Goods: PR / PO / GRN") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (suppliers.isEmpty() || products.isEmpty()) {
-                    Text("Create at least one supplier and one product first.")
+                if (suppliers.isEmpty()) {
+                    Text(
+                        if (isSwahili) "Sajili angalau msambazaji mmoja kwanza." else "Create at least one supplier first."
+                    )
                 } else {
                     Text(if (isSwahili) "Chagua Msambazaji" else "Supplier", style = MaterialTheme.typography.labelMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        suppliers.take(8).forEach { sup ->
+                        suppliers.take(12).forEach { sup ->
                             FilterChip(
                                 selected = selectedSupplier?.id == sup.id,
                                 onClick = { selectedSupplier = sup },
@@ -811,20 +875,170 @@ fun MultiItemPurchaseOrderDialog(
                         }
                     }
                     HorizontalDivider()
-                    Text(if (isSwahili) "Ongeza Bidhaa Kwenye Oda" else "Add Item Line", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        products.take(10).forEach { prod ->
-                            FilterChip(
-                                selected = pickingProduct?.id == prod.id,
-                                onClick = {
-                                    pickingProduct = prod
-                                    addCostMode = CostEntryMode.UNIT_COST
-                                    addCostStr = MoneyFormatter.minorToPlainInput(prod.purchasePriceMinor, currency)
+                    Text(
+                        if (isSwahili) "Ongeza Bidhaa Kwenye Oda (Bidhaa pekee)" else "Add Physical Product Line",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (excludedServiceCount > 0) {
+                        Text(
+                            if (isSwahili) {
+                                "Huduma $excludedServiceCount zimeondolewa kwenye orodha hii — oda ya msambazaji ni kwa bidhaa pekee."
+                            } else {
+                                "$excludedServiceCount service item(s) hidden — supplier orders are for physical goods only."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = entryMode == "SELECT",
+                            onClick = { entryMode = "SELECT" },
+                            label = {
+                                Text(
+                                    if (isSwahili) "Chagua Bidhaa (${orderableProducts.size})" else "Select Product (${orderableProducts.size})",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("po_entry_mode_select")
+                        )
+                        FilterChip(
+                            selected = entryMode == "MANUAL",
+                            onClick = { entryMode = "MANUAL" },
+                            label = {
+                                Text(
+                                    if (isSwahili) "Andika Bidhaa Mpya" else "Type New Product",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("po_entry_mode_manual")
+                        )
+                    }
+
+                    if (entryMode == "SELECT") {
+                        OutlinedTextField(
+                            value = productQuery,
+                            onValueChange = { next ->
+                                productQuery = next
+                                val nextMatches = SupplierOrderCatalogHelper.searchOrderableGoods(orderableProducts, next, limit = 16)
+                                if (pickingProduct == null || nextMatches.none { it.id == pickingProduct?.id }) {
+                                    val autoPick = nextMatches.firstOrNull()
+                                    pickingProduct = autoPick
+                                    if (autoPick != null) {
+                                        addCostMode = CostEntryMode.UNIT_COST
+                                        addCostStr = MoneyFormatter.minorToPlainInput(autoPick.purchasePriceMinor, currency)
+                                    }
+                                }
+                            },
+                            label = {
+                                Text(if (isSwahili) "Andika kutafuta bidhaa, SKU, au barcode..." else "Type to search product, SKU, or barcode...")
+                            },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (productQuery.isNotEmpty()) {
+                                    IconButton(onClick = { productQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = if (isSwahili) "Futa utafutaji" else "Clear search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("po_product_search_input")
+                        )
+                        if (matchingProducts.isEmpty()) {
+                            Text(
+                                if (orderableProducts.isEmpty()) {
+                                    if (isSwahili) "Hakuna bidhaa zilizosajiliwa bado. Tumia 'Andika Bidhaa Mpya' hapo juu."
+                                    else "No physical products in catalog yet. Switch to 'Type New Product' above."
+                                } else {
+                                    if (isSwahili) "Hakuna bidhaa inayolingana na \"$productQuery\"."
+                                    else "No product matches \"$productQuery\"."
                                 },
-                                label = { Text("${prod.name} (${prod.stockQty})", style = MaterialTheme.typography.labelSmall) }
+                                style = MaterialTheme.typography.bodySmall,
+                                color = posColors.mutedText
+                            )
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                matchingProducts.forEach { prod ->
+                                    FilterChip(
+                                        selected = pickingProduct?.id == prod.id,
+                                        onClick = {
+                                            pickingProduct = prod
+                                            addCostMode = CostEntryMode.UNIT_COST
+                                            addCostStr = MoneyFormatter.minorToPlainInput(prod.purchasePriceMinor, currency)
+                                        },
+                                        label = {
+                                            Text(
+                                                "${prod.name} (${prod.stockQty} ${prod.unit})",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("po_pick_product_${prod.id}")
+                                    )
+                                }
+                            }
+                        }
+                        if (productQuery.trim().isNotEmpty() && !SupplierOrderCatalogHelper.hasExactMatch(orderableProducts, productQuery)) {
+                            OutlinedButton(
+                                onClick = {
+                                    customProductName = productQuery.trim()
+                                    addCostMode = CostEntryMode.UNIT_COST
+                                    addCostStr = "0"
+                                    entryMode = "MANUAL"
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("po_switch_to_custom_from_search")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    if (isSwahili) "Andika kama bidhaa mpya: \"${productQuery.trim()}\""
+                                    else "Add as new product: \"${productQuery.trim()}\""
+                                )
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = customProductName,
+                            onValueChange = { customProductName = it.take(160) },
+                            label = { Text(if (isSwahili) "Jina la Bidhaa*" else "Product Name*") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("po_custom_product_name_input")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = customProductUnit,
+                                onValueChange = { customProductUnit = it.take(30) },
+                                label = { Text(if (isSwahili) "Kipimo (Unit)" else "Unit") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("po_custom_product_unit_input")
+                            )
+                            OutlinedTextField(
+                                value = customSellPriceStr,
+                                onValueChange = { customSellPriceStr = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                                label = { Text(if (isSwahili) "Bei ya Kuuza" else "Sell Price") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("po_custom_product_sell_price_input")
                             )
                         }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SupplierOrderCatalogHelper.COMMON_UNITS.take(8).forEach { unitLabel ->
+                                FilterChip(
+                                    selected = customProductUnit.equals(unitLabel, ignoreCase = true),
+                                    onClick = { customProductUnit = unitLabel },
+                                    label = { Text(unitLabel, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = customCategory,
+                            onValueChange = { customCategory = it.take(80) },
+                            label = { Text(if (isSwahili) "Kundi la Bidhaa" else "Category") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = addCostMode == CostEntryMode.UNIT_COST,
@@ -842,14 +1056,18 @@ fun MultiItemPurchaseOrderDialog(
                     val draftQty = addQtyStr.toLongOrNull() ?: 0L
                     val draftRawCost = MoneyFormatter.parseInputToMinor(addCostStr, currency)
                     val draftUnitCost = PurchaseCostCalculator.resolveUnitCostMinor(draftRawCost, draftQty, addCostMode)
+                    val canAddLine = draftQty > 0L && (
+                        (entryMode == "SELECT" && pickingProduct != null) ||
+                            (entryMode == "MANUAL" && customProductName.trim().isNotEmpty())
+                        )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = addQtyStr,
                             onValueChange = { addQtyStr = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Qty") },
+                            label = { Text(if (isSwahili) "Idadi" else "Qty") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("po_line_qty_input")
                         )
                         OutlinedTextField(
                             value = addCostStr,
@@ -864,11 +1082,11 @@ fun MultiItemPurchaseOrderDialog(
                             },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("po_line_cost_input")
                         )
                         OutlinedButton(
+                            enabled = canAddLine,
                             onClick = {
-                                val prod = pickingProduct ?: return@OutlinedButton
                                 val q = addQtyStr.toLongOrNull() ?: 0L
                                 val c = PurchaseCostCalculator.resolveUnitCostMinor(
                                     enteredAmountMinor = MoneyFormatter.parseInputToMinor(addCostStr, currency),
@@ -876,17 +1094,30 @@ fun MultiItemPurchaseOrderDialog(
                                     mode = addCostMode
                                 )
                                 if (q > 0L) {
-                                    val idx = lines.indexOfFirst { it.product.id == prod.id }
-                                    if (idx >= 0) {
-                                        lines[idx] = PurchaseLineInput(prod, lines[idx].orderedQty + q, c)
+                                    if (entryMode == "SELECT") {
+                                        val prod = pickingProduct ?: return@OutlinedButton
+                                        addOrMergeLine(prod, q, c)
                                     } else {
-                                        lines.add(PurchaseLineInput(prod, q, c))
+                                        val name = customProductName.trim()
+                                        if (name.isNotEmpty()) {
+                                            val sellMinor = MoneyFormatter.parseInputToMinor(customSellPriceStr, currency)
+                                            val draft = SupplierOrderCatalogHelper.buildCustomGoodDraft(
+                                                name = name,
+                                                unit = customProductUnit,
+                                                unitCostMinor = c,
+                                                sellingPriceMinor = sellMinor,
+                                                category = customCategory
+                                            )
+                                            addOrMergeLine(draft, q, c)
+                                            customProductName = ""
+                                            customSellPriceStr = ""
+                                        }
                                     }
                                 }
                             },
                             modifier = Modifier.testTag("add_po_line_button")
                         ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Add item to PO")
+                            Icon(Icons.Filled.Add, contentDescription = if (isSwahili) "Ongeza bidhaa kwenye oda" else "Add product to PO")
                         }
                     }
                     if (draftQty > 0L && draftRawCost > 0L) {
@@ -899,9 +1130,11 @@ fun MultiItemPurchaseOrderDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val picked = pickingProduct
-                    if (picked != null && addCostMode == CostEntryMode.UNIT_COST &&
-                        PurchaseCostCalculator.isSuspiciousBatchTotalCost(draftUnitCost, picked.sellingPriceMinor, draftQty)
+                    val picked = if (entryMode == "SELECT") pickingProduct else null
+                    val compareSellPrice = picked?.sellingPriceMinor
+                        ?: MoneyFormatter.parseInputToMinor(customSellPriceStr, currency)
+                    if (compareSellPrice > 0L && addCostMode == CostEntryMode.UNIT_COST &&
+                        PurchaseCostCalculator.isSuspiciousBatchTotalCost(draftUnitCost, compareSellPrice, draftQty)
                     ) {
                         OutlinedButton(
                             onClick = { addCostMode = CostEntryMode.TOTAL_BATCH_COST },
@@ -925,19 +1158,31 @@ fun MultiItemPurchaseOrderDialog(
                             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 lines.forEachIndexed { idx, line ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            "${line.product.name}: ${line.orderedQty} × ${MoneyFormatter.format(line.unitCostMinor, currency)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(onClick = { lines.removeAt(idx) }, modifier = Modifier.size(28.dp)) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Remove PO item", modifier = Modifier.size(16.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            val newTag = if (line.product.id.isBlank()) {
+                                                if (isSwahili) " [MPYA]" else " [NEW]"
+                                            } else ""
+                                            Text(
+                                                "${line.product.name}$newTag: ${line.orderedQty} ${line.product.unit} × ${MoneyFormatter.format(line.unitCostMinor, currency)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (line.product.id.isBlank()) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                            if (line.product.id.isBlank()) {
+                                                Text(
+                                                    if (isSwahili) "Itasajiliwa stoo moja kwa moja kama bidhaa" else "Will be added to inventory as a new product",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = posColors.accentBlue
+                                                )
+                                            }
+                                        }
+                                        IconButton(onClick = { lines.removeAt(idx) }) {
+                                            Icon(Icons.Filled.Delete, contentDescription = if (isSwahili) "Ondoa bidhaa" else "Remove PO item", modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
                                 HorizontalDivider()
                                 Text(
-                                    "Total Cost: ${MoneyFormatter.format(totalCostMinor, currency)}",
+                                    (if (isSwahili) "Jumla ya Gharama: " else "Total Cost: ") + MoneyFormatter.format(totalCostMinor, currency),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -948,7 +1193,7 @@ fun MultiItemPurchaseOrderDialog(
                         OutlinedTextField(
                             value = paidStr,
                             onValueChange = { paidStr = it },
-                            label = { Text("Paid ($currency)") },
+                            label = { Text(if (isSwahili) "Imelipwa ($currency)" else "Paid ($currency)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -956,7 +1201,7 @@ fun MultiItemPurchaseOrderDialog(
                         OutlinedTextField(
                             value = invoice,
                             onValueChange = { invoice = it },
-                            label = { Text("Supplier Bill #") },
+                            label = { Text(if (isSwahili) "Namba ya Bili" else "Supplier Bill #") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -964,7 +1209,7 @@ fun MultiItemPurchaseOrderDialog(
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
-                        label = { Text("Notes") },
+                        label = { Text(if (isSwahili) "Maelezo" else "Notes") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1029,8 +1274,9 @@ fun PurchaseReturnDialog(
     val itemMaps = purchase.items
     val candidateIds = itemMaps.mapNotNull { it["productId"] as? String }.toSet()
     val selectableProducts = remember(purchase.id, products) {
-        val fromPo = products.filter { it.id in candidateIds }
-        fromPo.ifEmpty { products }
+        val goods = SupplierOrderCatalogHelper.filterOrderableGoods(products)
+        val fromPo = goods.filter { it.id in candidateIds }
+        fromPo.ifEmpty { goods }
     }
     var selectedProduct by remember { mutableStateOf(selectableProducts.firstOrNull()) }
     var returnQtyStr by remember { mutableStateOf("1") }

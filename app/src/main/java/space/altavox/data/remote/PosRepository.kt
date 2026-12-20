@@ -7058,6 +7058,9 @@ class PosRepository(
             val uid = requireUserId()
             require(orderedQty > 0L) { "Order quantity must be positive." }
             require(unitCostMinor >= 0L) { "Purchase unit cost cannot be negative." }
+            require(!product.isService && !product.itemType.equals("SERVICE", ignoreCase = true)) {
+                "Services cannot be ordered from suppliers. Select physical products only."
+            }
             val totalCost = Math.multiplyExact(orderedQty, unitCostMinor)
             val cappedPaid = paidMinor.coerceIn(0L, totalCost)
             val poId = newDocId("po")
@@ -7070,6 +7073,9 @@ class PosRepository(
             db.runTransaction { tx ->
                 val prodSnap = tx.get(prodRef)
                 val supSnap = tx.get(supRef)
+                if (prodSnap.exists() && prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) {
+                    throw IllegalStateException("${product.name} is a service and cannot be ordered from a supplier.")
+                }
                 val prevQty = prodSnap.getLong("stockQty") ?: 0L
                 val receivedQty = if (receiveImmediately) orderedQty else 0L
                 val status = if (receiveImmediately) "RECEIVED" else "ORDERED"

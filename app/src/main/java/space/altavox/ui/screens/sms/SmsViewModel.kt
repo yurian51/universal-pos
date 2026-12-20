@@ -37,7 +37,11 @@ data class SmsCenterUiState(
     val analytics: SmsAnalyticsSummary = SmsAnalyticsSummary(),
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val activeOtpId: String = "",
+    val activeOtpPhone: String = "",
+    val activeOtpExpiresInSec: Int = 0,
+    val otpVerified: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,7 +58,11 @@ class SmsViewModel @Inject constructor(
         val senderIds: List<SmsSenderIdInfo> = emptyList(),
         val isBusy: Boolean = false,
         val statusMessage: String? = null,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        val activeOtpId: String = "",
+        val activeOtpPhone: String = "",
+        val activeOtpExpiresInSec: Int = 0,
+        val otpVerified: Boolean = false
     )
 
     private val persistedFlow = activeBusinessId.flatMapLatest { bizId ->
@@ -97,7 +105,11 @@ class SmsViewModel @Inject constructor(
             analytics = smsRepository.summarizeAnalytics(slice.records),
             isBusy = eph.isBusy,
             statusMessage = eph.statusMessage,
-            errorMessage = eph.errorMessage
+            errorMessage = eph.errorMessage,
+            activeOtpId = eph.activeOtpId,
+            activeOtpPhone = eph.activeOtpPhone,
+            activeOtpExpiresInSec = eph.activeOtpExpiresInSec,
+            otpVerified = eph.otpVerified
         )
     }.stateIn(
         scope = viewModelScope,
@@ -268,11 +280,14 @@ class SmsViewModel @Inject constructor(
                 if (!outcome.sentImmediately) {
                     syncScheduler.enqueueImmediateDrain(businessId)
                 }
+                val isTerminalFailure = outcome.record.status in setOf("FAILED", "REJECTED", "UNDELIVERED")
                 ephemeralState.update {
                     it.copy(
                         isBusy = false,
-                        statusMessage = outcome.userMessage,
-                        errorMessage = if (outcome.record.status == "FAILED") outcome.record.failureReason else null
+                        statusMessage = if (isTerminalFailure) null else outcome.userMessage,
+                        errorMessage = if (isTerminalFailure) {
+                            outcome.record.failureReason.ifBlank { outcome.userMessage }
+                        } else null
                     )
                 }
             }.onFailure { err ->
@@ -420,6 +435,67 @@ class SmsViewModel @Inject constructor(
             ephemeralState.update {
                 it.copy(statusMessage = "${rule.titleEn} ${if (rule.enabled) "enabled" else "paused"}.")
             }
+        }
+    }
+
+    fun sendOtp(
+        businessId: String,
+        rawPhone: String,
+        brand: String,
+        purpose: String = "verification"
+    ) {
+        if (businessId.isBlank()) return
+        viewModelScope.launch {
+            ephemeralState.update {
+                it.copy(isBusy = true, statusMessage = null, errorMessage = null, otpVerified = false)
+            }
+            when (val res = smsRepository.sendOtp(businessId, rawPhone, brand, purpose)) {
+                is GatewayResult.Success -> {
+                    val (otpId, expiresIn) = res.data
+                    ephemeralState.update {
+                        it.copy(
+                            isBusy = false,
+                            activeOtpId = otpId,
+                            activeOtpPhone = rawPhone,
+                            activeOtpExpiresInSec = expiresIn,
+                            otpVerified = false,
+                            statusMessage = "OTP code sent to $rawPhone (expires in ${expiresIn}s)."
+                        )
+                    }
+                }
+                is GatewayResult.Failure -> ephemeralState.update {
+                    it.copy(isBusy = false, errorMessage = res.message)
+                }
+            }
+        }
+    }
+
+    fun verifyOtp(businessId: String, otpId: String, code: String) {
+        if (businessId.isBlank()) return
+        viewModelScope.launch {
+            ephemeralState.update { it.copy(isBusy = true, statusMessage = null, errorMessage = null) }
+            when (val res = smsRepository.verifyOtp(businessId, otpId, code)) {
+                is GatewayResult.Success -> {
+                    val ok = res.data
+                    ephemeralState.update {
+                        it.copy(
+                            isBusy = false,
+                            otpVerified = ok,
+                            statusMessage = if (ok) "OTP verified successfully." else null,
+                            errorMessage = if (!ok) "Invalid or expired OTP code." else null
+                        )
+                    }
+                }
+                is GatewayResult.Failure -> ephemeralState.update {
+                    it.copy(isBusy = false, otpVerified = false, errorMessage = res.message)
+                }
+            }
+        }
+    }
+
+    fun clearOtpState() {
+        ephemeralState.update {
+            it.copy(activeOtpId = "", activeOtpPhone = "", activeOtpExpiresInSec = 0, otpVerified = false)
         }
     }
 }

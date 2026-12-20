@@ -61,11 +61,93 @@ const ROLE_DEFAULT_SMS_PERMS: Record<string, ReadonlySet<SmsPermission>> = {
   CUSTOMER_SUPPORT: new Set(['SMS_VIEW', 'SMS_SEND']),
 };
 
+export type PaymentPermission =
+  | 'FIMIPAY_VIEW'
+  | 'FIMIPAY_INITIATE_PAYMENT'
+  | 'FIMIPAY_VERIFY_TRANSACTION'
+  | 'FIMIPAY_REQUEST_REFUND'
+  | 'FIMIPAY_APPROVE_REFUND'
+  | 'FIMIPAY_MANAGE_SETTLEMENTS'
+  | 'FIMIPAY_EXPORT_AUDIT'
+  | 'FIMIPAY_MANAGE_SETTINGS';
+
+export type TenantPermission = SmsPermission | PaymentPermission;
+
+const ROLE_DEFAULT_PAYMENT_PERMS: Record<string, ReadonlySet<PaymentPermission>> = {
+  ORGANIZATION_OWNER: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_INITIATE_PAYMENT',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+    'FIMIPAY_APPROVE_REFUND',
+    'FIMIPAY_MANAGE_SETTLEMENTS',
+    'FIMIPAY_EXPORT_AUDIT',
+    'FIMIPAY_MANAGE_SETTINGS',
+  ]),
+  BUSINESS_OWNER: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_INITIATE_PAYMENT',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+    'FIMIPAY_APPROVE_REFUND',
+    'FIMIPAY_MANAGE_SETTLEMENTS',
+    'FIMIPAY_EXPORT_AUDIT',
+    'FIMIPAY_MANAGE_SETTINGS',
+  ]),
+  ADMIN: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_INITIATE_PAYMENT',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+    'FIMIPAY_APPROVE_REFUND',
+    'FIMIPAY_MANAGE_SETTLEMENTS',
+    'FIMIPAY_EXPORT_AUDIT',
+    'FIMIPAY_MANAGE_SETTINGS',
+  ]),
+  GENERAL_MANAGER: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_INITIATE_PAYMENT',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+  ]),
+  MANAGER: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_INITIATE_PAYMENT',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+  ]),
+  BRANCH_MANAGER: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_INITIATE_PAYMENT',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+  ]),
+  ACCOUNTANT: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+    'FIMIPAY_APPROVE_REFUND',
+    'FIMIPAY_MANAGE_SETTLEMENTS',
+    'FIMIPAY_EXPORT_AUDIT',
+  ]),
+  FINANCE_MANAGER: new Set([
+    'FIMIPAY_VIEW',
+    'FIMIPAY_VERIFY_TRANSACTION',
+    'FIMIPAY_REQUEST_REFUND',
+    'FIMIPAY_APPROVE_REFUND',
+    'FIMIPAY_MANAGE_SETTLEMENTS',
+    'FIMIPAY_EXPORT_AUDIT',
+  ]),
+  CASHIER: new Set(['FIMIPAY_VIEW', 'FIMIPAY_INITIATE_PAYMENT']),
+  SALESPERSON: new Set(['FIMIPAY_VIEW', 'FIMIPAY_INITIATE_PAYMENT']),
+  AUDITOR: new Set(['FIMIPAY_VIEW', 'FIMIPAY_EXPORT_AUDIT']),
+};
+
 export interface BusinessAuthorizationProvider {
   authorize(params: {
     uid: string;
     businessId: string;
-    requiredPermission: SmsPermission;
+    requiredPermission: TenantPermission;
     isPlatformAdmin: boolean;
   }): Promise<{ allowed: boolean; role: string; branchId: string; reason?: string }>;
 }
@@ -76,7 +158,7 @@ export class FirestoreBusinessAuthorizationProvider implements BusinessAuthoriza
   async authorize(params: {
     uid: string;
     businessId: string;
-    requiredPermission: SmsPermission;
+    requiredPermission: TenantPermission;
     isPlatformAdmin: boolean;
   }): Promise<{ allowed: boolean; role: string; branchId: string; reason?: string }> {
     const cleanBiz = (params.businessId || '').trim();
@@ -127,14 +209,25 @@ export class FirestoreBusinessAuthorizationProvider implements BusinessAuthoriza
       return { allowed: true, role, branchId };
     }
 
+    const isPaymentPerm = params.requiredPermission.startsWith('FIMIPAY_');
+    const roleDefaultAllowed = isPaymentPerm
+      ? Boolean(ROLE_DEFAULT_PAYMENT_PERMS[role]?.has(params.requiredPermission as PaymentPermission))
+      : Boolean(ROLE_DEFAULT_SMS_PERMS[role]?.has(params.requiredPermission as SmsPermission));
+
     const allowed =
       explicitPerms.length > 0
         ? explicitPerms.includes(params.requiredPermission) ||
-          (params.requiredPermission === 'SMS_MANAGE_SETTINGS' && explicitPerms.includes('MANAGE_SETTINGS'))
-        : Boolean(ROLE_DEFAULT_SMS_PERMS[role]?.has(params.requiredPermission));
+          (params.requiredPermission === 'SMS_MANAGE_SETTINGS' && explicitPerms.includes('MANAGE_SETTINGS')) ||
+          (params.requiredPermission === 'FIMIPAY_MANAGE_SETTINGS' && explicitPerms.includes('MANAGE_SETTINGS'))
+        : roleDefaultAllowed;
 
     return allowed
       ? { allowed: true, role, branchId }
       : { allowed: false, role, branchId, reason: `Missing permission ${params.requiredPermission}` };
   }
 }
+
+export function isPaymentPermissionAllowedForRole(role: string, perm: PaymentPermission): boolean {
+  return Boolean(ROLE_DEFAULT_PAYMENT_PERMS[role.toUpperCase()]?.has(perm));
+}
+

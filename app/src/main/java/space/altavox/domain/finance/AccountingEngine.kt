@@ -70,6 +70,7 @@ object AccountingEngine {
     val DEFAULT_ACCOUNTS = listOf(
         AccountSpec("1010", "Cash on Hand & Drawer", "ASSET", "DEBIT"),
         AccountSpec("1020", "Bank & Mobile Money Clearing", "ASSET", "DEBIT"),
+        AccountSpec("1022", "FimiPay Clearing Account", "ASSET", "DEBIT"),
         AccountSpec("1025", "Cheques in Hand", "ASSET", "DEBIT"),
         AccountSpec("1200", "Accounts Receivable", "ASSET", "DEBIT"),
         AccountSpec("1300", "Inventory Asset", "ASSET", "DEBIT"),
@@ -78,7 +79,8 @@ object AccountingEngine {
         AccountSpec("4000", "Sales Revenue", "REVENUE", "CREDIT"),
         AccountSpec("4100", "Other Income", "REVENUE", "CREDIT"),
         AccountSpec("5000", "Cost of Goods Sold", "EXPENSE", "DEBIT"),
-        AccountSpec("6000", "Operating Expenses", "EXPENSE", "DEBIT")
+        AccountSpec("6000", "Operating Expenses", "EXPENSE", "DEBIT"),
+        AccountSpec("6050", "Payment Processing Fees", "EXPENSE", "DEBIT")
     )
 
     fun buildValidatedJournal(

@@ -23,8 +23,12 @@ import space.altavox.data.local.ProductRepository
 import space.altavox.data.local.PromiseToPayDao
 import space.altavox.data.local.SimulationScenarioDao
 import space.altavox.data.local.ServiceOrderDao
-import space.altavox.data.local.SmsDao
 import space.altavox.data.local.StockTransferCacheDao
+import space.altavox.data.local.AutomationDao
+import space.altavox.data.local.SecurityEventDao
+import space.altavox.data.local.SmsDao
+import space.altavox.data.local.OmniaDao
+import space.altavox.data.local.FimiPayDao
 import space.altavox.data.local.UniversalTrustDao
 import dagger.Module
 import dagger.Provides
@@ -111,23 +115,19 @@ object DatabaseModule {
     fun provideUniversalTrustDao(database: AppDatabase): UniversalTrustDao = database.universalTrustDao()
 
     @Provides
+    fun provideSecurityEventDao(database: AppDatabase): SecurityEventDao = database.securityEventDao()
+
+    @Provides
+    fun provideAutomationDao(database: AppDatabase): AutomationDao = database.automationDao()
+
+    @Provides
     fun provideSmsDao(database: AppDatabase): SmsDao = database.smsDao()
 
     @Provides
-    fun provideActionEngineDao(database: AppDatabase): space.altavox.data.local.ActionEngineDao =
-        database.actionEngineDao()
+    fun provideOmniaDao(database: AppDatabase): OmniaDao = database.omniaDao()
 
     @Provides
-    fun provideEnterpriseV3Dao(database: AppDatabase): space.altavox.data.local.EnterpriseV3Dao =
-        database.enterpriseV3Dao()
-
-    @Provides
-    fun provideEnterpriseV4Dao(database: AppDatabase): space.altavox.data.local.EnterpriseV4Dao =
-        database.enterpriseV4Dao()
-
-    @Provides
-    fun provideEnterpriseV4P1Dao(database: AppDatabase): space.altavox.data.local.EnterpriseV4P1Dao =
-        database.enterpriseV4P1Dao()
+    fun provideFimiPayDao(database: AppDatabase): FimiPayDao = database.fimiPayDao()
 
     @Provides
     @Singleton

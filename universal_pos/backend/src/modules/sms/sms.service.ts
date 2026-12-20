@@ -17,6 +17,7 @@ import {
   SmsRecord,
   SmsTemplateRecord,
 } from './sms.types';
+import { analyzeMessageIntelligence } from './sms.intelligence';
 import {
   calculateSmsParts,
   normalizeTanzaniaPhone,
@@ -372,6 +373,14 @@ export class SmsService {
         message: `Message uses ${metrics.parts} ${metrics.encoding} parts; UPESI SMS max is 5 parts.`,
       });
     }
+    const intelligence = analyzeMessageIntelligence(renderedBody);
+    if (intelligence.hasBlockingRisk) {
+      throw new UpesiApiError({
+        httpStatus: 422,
+        providerCode: 'sensitive_content_blocked',
+        message: intelligence.sensitiveFindings.map((f) => f.message).join('; '),
+      });
+    }
 
     const config = await this.store.getBusinessConfig(params.businessId);
     const apiKey = this.resolveApiKey(config, params.businessId);
@@ -620,13 +629,20 @@ export class SmsService {
           status: resItem
             ? resItem.success
               ? mapUpesiProviderStatus(resItem.status || 'queued')
-              : 'FAILED'
+              : resItem.error?.code === 'sending_paused' ||
+                  resItem.error?.code === 'rate_limited' ||
+                  resItem.error?.code === 'server_error'
+                ? 'AWAITING_RETRY'
+                : 'FAILED'
             : mapUpesiProviderStatus(providerRes.data.status || 'queued'),
           errorCode: resItem?.error?.code || '',
           errorMessage: resItem?.error?.message || '',
           requestId: providerRes.requestId,
           retryCount: 0,
-          nextAttemptAtMs: 0,
+          nextAttemptAtMs:
+            resItem && !resItem.success && resItem.error?.code === 'sending_paused'
+              ? nowMs + 5 * 60 * 1000
+              : 0,
           createdByUid: params.actorUid,
           createdByName: params.actorName || '',
           sourceEntityType: 'BULK_BATCH',

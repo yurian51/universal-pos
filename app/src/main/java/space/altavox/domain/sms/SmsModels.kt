@@ -33,16 +33,16 @@ enum class SmsDeliveryStatus(val code: String, val labelEn: String, val labelSw:
     UNKNOWN("UNKNOWN", "Unknown Status", "Hali Haijulikani", false);
 
     companion object {
-        fun fromCode(raw: String): SmsDeliveryStatus = when (raw.uppercase()) {
+        fun fromCode(raw: String): SmsDeliveryStatus = when (raw.trim().uppercase()) {
             "LOCALLY_QUEUED" -> LOCALLY_QUEUED
             "AWAITING_RETRY", "RETRYING" -> AWAITING_RETRY
-            "QUEUED", "PENDING" -> QUEUED
+            "QUEUED", "PENDING", "SCHEDULED", "AWAITING_APPROVAL" -> QUEUED
             "PROCESSING", "ACCEPTED" -> PROCESSING
-            "SENT", "SUBMITTED" -> SENT
-            "DELIVERED" -> DELIVERED
+            "SENT", "SUBMITTED", "ENROUTE", "EN_ROUTE" -> SENT
+            "DELIVERED", "DELIVRD" -> DELIVERED
             "FAILED" -> FAILED
-            "UNDELIVERED" -> UNDELIVERED
-            "REJECTED" -> REJECTED
+            "UNDELIVERED", "UNDELIV", "EXPIRED", "EXIRD" -> UNDELIVERED
+            "REJECTED", "REJECTD", "DND", "OPTED_OUT" -> REJECTED
             else -> UNKNOWN
         }
     }

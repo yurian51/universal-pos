@@ -20,6 +20,8 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,11 +48,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import space.altavox.data.sms.UpesiSmsGatewayClient
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.settings.CloudReadinessDiagnostics
-import space.altavox.domain.sms.SmsCategory
 import space.altavox.domain.sms.SmsPartsCalculator
+import space.altavox.ui.components.ContactPhonePickerIconButton
 import space.altavox.ui.screens.CloudChecklistRow
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
@@ -68,14 +73,32 @@ fun SmsConnectSettingsPanel(
     onSaveSettings: (backendUrl: String, defaultSenderId: String?, quietHoursEnabled: Boolean?, quietStart: Int?, quietEnd: Int?) -> Unit,
     onRefreshBalanceAndSenders: () -> Unit,
     onDisconnect: () -> Unit,
-    onSendTestSms: (phone: String, message: String, senderId: String) -> Unit
+    onSendTestSms: (phone: String, message: String, senderId: String) -> Unit,
+    onSendOtp: (phone: String) -> Unit = {},
+    onVerifyOtp: (otpId: String, code: String) -> Unit = { _, _ -> },
+    onResetOtp: () -> Unit = {}
 ) {
     val posColors = LocalPosColors.current
     val cfg = state.config
+    val initialDirectMode = remember(cfg?.businessId, cfg?.backendBaseUrl) {
+        val raw = cfg?.backendBaseUrl.orEmpty()
+        raw.isBlank() || UpesiSmsGatewayClient.isDirectUpesiUrl(raw)
+    }
+    var useDirectUpesi by remember(cfg?.businessId, cfg?.backendBaseUrl) {
+        mutableStateOf(initialDirectMode)
+    }
     var backendUrlInput by remember(cfg?.businessId, cfg?.backendBaseUrl) {
-        mutableStateOf(cfg?.backendBaseUrl.orEmpty())
+        val saved = cfg?.backendBaseUrl.orEmpty()
+        mutableStateOf(
+            if (saved.isBlank() || UpesiSmsGatewayClient.isDirectUpesiUrl(saved)) {
+                UpesiSmsGatewayClient.DIRECT_UPESI_DISPLAY_URL
+            } else {
+                saved
+            }
+        )
     }
     var apiKeyInput by remember { mutableStateOf("") }
+    var showApiKey by remember { mutableStateOf(false) }
     var usePlatformKey by remember(cfg?.businessId, cfg?.usePlatformManagedKey) {
         mutableStateOf(cfg?.usePlatformManagedKey ?: false)
     }
@@ -86,11 +109,21 @@ fun SmsConnectSettingsPanel(
     var testMessageInput by remember(businessName) {
         mutableStateOf("Hello from ${businessName.ifBlank { "Universal POS" }} via UPESI SMS.")
     }
+    var otpPhoneInput by remember { mutableStateOf("") }
+    var otpCodeInput by remember { mutableStateOf("") }
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showSetupChecklist by remember(cfg?.connected) { mutableStateOf(cfg?.connected != true) }
 
+    val effectiveBackendUrl = if (useDirectUpesi) {
+        UpesiSmsGatewayClient.DIRECT_UPESI_DISPLAY_URL
+    } else {
+        backendUrlInput.trim()
+    }
+    val effectivePlatformKey = !useDirectUpesi && usePlatformKey
+
     val readinessReport = remember(
         cfg?.backendBaseUrl,
+        effectiveBackendUrl,
         cfg?.connected,
         cfg?.sendingPaused,
         cfg?.usePlatformManagedKey,
@@ -101,7 +134,7 @@ fun SmsConnectSettingsPanel(
             firebaseConfigured = true,
             localDatabaseReady = true,
             localDatabaseFileExists = true,
-            smsBackendUrl = cfg?.backendBaseUrl.orEmpty(),
+            smsBackendUrl = cfg?.backendBaseUrl?.takeIf { it.isNotBlank() } ?: effectiveBackendUrl,
             smsConnected = cfg?.connected == true,
             smsSendingPaused = cfg?.sendingPaused == true,
             smsUsePlatformManagedKey = cfg?.usePlatformManagedKey == true,
@@ -140,15 +173,27 @@ fun SmsConnectSettingsPanel(
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (isSwahili) "Uunganishaji Salama wa UPESI SMS" else "Secure UPESI SMS Cloud Run Gateway",
+                        if (useDirectUpesi) {
+                            if (isSwahili) "UPESI SMS Moja kwa Moja (Keystore)" else "Direct UPESI SMS API (Keystore Vault)"
+                        } else {
+                            if (isSwahili) "Uunganishaji Salama wa UPESI SMS" else "Secure UPESI SMS Cloud Run Gateway"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        if (isSwahili) {
-                            "API key huhifadhiwa kwa usimbaji fiche (AES-256-GCM) kwenye seva ya Cloud Run pekee. Haihifadhiwi kwenye simu."
+                        if (useDirectUpesi) {
+                            if (isSwahili) {
+                                "API key inasimbwa fiche kwenye kifaa hiki kwa Android Keystore (AES-256-GCM) na kutumwa kupitia HTTPS moja kwa moja kwenda upesisms.com/v1."
+                            } else {
+                                "Your UPESI key is encrypted locally via Android Keystore (AES-256-GCM) and sent only over HTTPS to upesisms.com/v1. Never share keys in chat."
+                            }
                         } else {
-                            "API keys are encrypted server-side (AES-256-GCM) on Cloud Run. Raw keys are never stored on this device or in Firestore client docs."
+                            if (isSwahili) {
+                                "API key huhifadhiwa kwa usimbaji fiche (AES-256-GCM) kwenye seva ya Cloud Run pekee. Haihifadhiwi kwenye simu."
+                            } else {
+                                "API keys are encrypted server-side (AES-256-GCM) on Cloud Run. Raw keys are never stored on this device or in Firestore client docs."
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = posColors.mutedText
@@ -157,7 +202,7 @@ fun SmsConnectSettingsPanel(
             }
         }
 
-        // Guided 3-step Cloud Run Checklist (collapsible to keep UI clean once connected)
+        // Guided 3-step Checklist (collapsible to keep UI clean once connected)
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -171,7 +216,11 @@ fun SmsConnectSettingsPanel(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        if (isSwahili) "Mwongozo wa Cloud Run (Hatua 3)" else "Cloud Run Setup Checklist",
+                        if (useDirectUpesi) {
+                            if (isSwahili) "Mwongozo wa UPESI Direct (Hatua 3)" else "UPESI Direct Setup Checklist"
+                        } else {
+                            if (isSwahili) "Mwongozo wa Cloud Run (Hatua 3)" else "Cloud Run Setup Checklist"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -231,7 +280,7 @@ fun SmsConnectSettingsPanel(
                         )
                     }
                     OutlinedButton(
-                        enabled = !state.isBusy && cfg?.backendBaseUrl?.isNotBlank() == true,
+                        enabled = !state.isBusy && (cfg?.connected == true || cfg?.backendBaseUrl?.isNotBlank() == true),
                         onClick = onRefreshBalanceAndSenders,
                         modifier = Modifier.testTag("sms_refresh_balance_button")
                     ) {
@@ -300,43 +349,96 @@ fun SmsConnectSettingsPanel(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                OutlinedTextField(
-                    enabled = canManageSettings && !state.isBusy,
-                    value = backendUrlInput,
-                    onValueChange = { backendUrlInput = it },
-                    label = { Text("Cloud Run SMS Gateway URL") },
-                    placeholder = { Text("https://universal-pos-sms-prod-xxxx.a.run.app") },
-                    supportingText = { Text("HTTPS endpoint of your deployed Cloud Run UPESI SMS gateway.") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("sms_backend_url_input")
-                )
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (isSwahili) "Tumia Ufunguo wa Jukwaa" else "Use Platform-Managed UPESI Account",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            if (isSwahili) "Ruhusu seva kutumia siri ya Cloud Run kama huna API key yako" else "Route via platform Secret Manager key when no own key is entered",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = posColors.mutedText
-                        )
-                    }
-                    Switch(
-                        enabled = canManageSettings && !state.isBusy,
-                        checked = usePlatformKey,
-                        onCheckedChange = { usePlatformKey = it },
-                        modifier = Modifier.testTag("sms_platform_key_switch")
+                    FilterChip(
+                        selected = useDirectUpesi,
+                        onClick = {
+                            if (canManageSettings && !state.isBusy) {
+                                useDirectUpesi = true
+                                usePlatformKey = false
+                            }
+                        },
+                        label = { Text(if (isSwahili) "Direct UPESI API" else "Direct UPESI API") },
+                        modifier = Modifier.testTag("sms_mode_direct_chip")
+                    )
+                    FilterChip(
+                        selected = !useDirectUpesi,
+                        onClick = {
+                            if (canManageSettings && !state.isBusy) {
+                                useDirectUpesi = false
+                                if (UpesiSmsGatewayClient.isDirectUpesiUrl(backendUrlInput)) {
+                                    backendUrlInput = ""
+                                }
+                            }
+                        },
+                        label = { Text(if (isSwahili) "Cloud Run Gateway" else "Cloud Run Gateway") },
+                        modifier = Modifier.testTag("sms_mode_cloud_run_chip")
                     )
                 }
 
-                if (!usePlatformKey) {
+                if (useDirectUpesi) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("sms_direct_endpoint_card")
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (isSwahili) "Anuani ya UPESI API (Imefungwa HTTPS)" else "UPESI Direct Endpoint (HTTPS Enforced)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                            Text(
+                                UpesiSmsGatewayClient.DIRECT_UPESI_DISPLAY_URL,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = JetBrainsMonoFamily
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        enabled = canManageSettings && !state.isBusy,
+                        value = backendUrlInput,
+                        onValueChange = { backendUrlInput = it },
+                        label = { Text("Cloud Run SMS Gateway URL") },
+                        placeholder = { Text("https://universal-pos-sms-prod-xxxx.a.run.app") },
+                        supportingText = { Text("HTTPS endpoint of your deployed Cloud Run UPESI SMS gateway.") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sms_backend_url_input")
+                    )
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (isSwahili) "Tumia Ufunguo wa Jukwaa" else "Use Platform-Managed UPESI Account",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                if (isSwahili) "Ruhusu seva kutumia siri ya Cloud Run kama huna API key yako" else "Route via platform Secret Manager key when no own key is entered",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = posColors.mutedText
+                            )
+                        }
+                        Switch(
+                            enabled = canManageSettings && !state.isBusy,
+                            checked = usePlatformKey,
+                            onCheckedChange = { usePlatformKey = it },
+                            modifier = Modifier.testTag("sms_platform_key_switch")
+                        )
+                    }
+                }
+
+                if (!effectivePlatformKey) {
                     OutlinedTextField(
                         enabled = canManageSettings && !state.isBusy,
                         value = apiKeyInput,
@@ -350,7 +452,29 @@ fun SmsConnectSettingsPanel(
                                 }
                             )
                         },
-                        visualTransformation = PasswordVisualTransformation(),
+                        supportingText = {
+                            Text(
+                                if (useDirectUpesi) {
+                                    if (isSwahili) "Bandika ufunguo kutoka upesisms.com -> API keys. Huthibitishwa na /v1/me."
+                                    else "Paste from upesisms.com -> API & developers -> API keys. Verified live against /v1/me."
+                                } else {
+                                    if (isSwahili) "Huthibitishwa na kuhifadhiwa kwenye seva ya Cloud Run pekee."
+                                    else "Verified and encrypted server-side on Cloud Run."
+                                }
+                            )
+                        },
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showApiKey = !showApiKey },
+                                modifier = Modifier.testTag("sms_api_key_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showApiKey) "Hide API key" else "Show API key"
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("sms_api_key_input")
                     )
@@ -382,12 +506,12 @@ fun SmsConnectSettingsPanel(
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        enabled = canManageSettings && !state.isBusy && backendUrlInput.isNotBlank(),
+                        enabled = canManageSettings && !state.isBusy && effectiveBackendUrl.isNotBlank(),
                         onClick = {
                             onConnect(
-                                backendUrlInput,
+                                effectiveBackendUrl,
                                 apiKeyInput.takeIf { it.isNotBlank() },
-                                usePlatformKey,
+                                effectivePlatformKey,
                                 defaultSenderInput.takeIf { it.isNotBlank() }
                             )
                             apiKeyInput = ""
@@ -404,7 +528,7 @@ fun SmsConnectSettingsPanel(
                             enabled = canManageSettings && !state.isBusy,
                             onClick = {
                                 onSaveSettings(
-                                    backendUrlInput,
+                                    effectiveBackendUrl,
                                     defaultSenderInput.takeIf { it.isNotBlank() },
                                     null,
                                     null,
@@ -452,6 +576,13 @@ fun SmsConnectSettingsPanel(
                     value = testPhoneInput,
                     onValueChange = { testPhoneInput = it },
                     label = { Text("Recipient Phone (07XXXXXXXX / 255...)") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            onContactPicked = { picked -> testPhoneInput = picked.phone },
+                            tag = "sms_test_phone_picker_button"
+                        )
+                    },
                     supportingText = {
                         if (testPhoneInput.isNotBlank()) {
                             Text(
@@ -487,6 +618,109 @@ fun SmsConnectSettingsPanel(
                 }
             }
         }
+
+        // UPESI OTP Verification Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        ) {
+            val normalizedOtp = SmsPartsCalculator.normalizeTanzaniaPhone(otpPhoneInput)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (isSwahili) "Uthibitisho wa OTP (UPESI)" else "UPESI OTP Verification",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (state.activeOtpId.isNotBlank()) {
+                        TextButton(onClick = {
+                            otpCodeInput = ""
+                            onResetOtp()
+                        }) {
+                            Text(if (isSwahili) "Weka Upya" else "Reset")
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    enabled = canSendSms && !state.isBusy,
+                    value = otpPhoneInput,
+                    onValueChange = { otpPhoneInput = it },
+                    label = { Text(if (isSwahili) "Namba ya Simu ya OTP (07XX / 255...)" else "OTP Phone Number (07XX / 255...)") },
+                    trailingIcon = {
+                        ContactPhonePickerIconButton(
+                            isSwahili = isSwahili,
+                            onContactPicked = { picked -> otpPhoneInput = picked.phone },
+                            tag = "sms_otp_phone_picker_button"
+                        )
+                    },
+                    supportingText = {
+                        if (otpPhoneInput.isNotBlank()) {
+                            Text(
+                                text = normalizedOtp?.let { "Normalized: $it" } ?: "Invalid Tanzania format",
+                                color = if (normalizedOtp != null) posColors.success else posColors.danger
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("sms_otp_phone_input")
+                )
+                Button(
+                    enabled = canSendSms && !state.isBusy && cfg?.connected == true && normalizedOtp != null,
+                    onClick = { onSendOtp(normalizedOtp!!) },
+                    modifier = Modifier.fillMaxWidth().testTag("sms_otp_send_button")
+                ) {
+                    Text(if (isSwahili) "Tuma Namba ya OTP" else "Send OTP Code")
+                }
+
+                if (state.activeOtpId.isNotBlank()) {
+                    Text(
+                        if (isSwahili) {
+                            "OTP imetumwa kwenda ${state.activeOtpPhone} (inaisha ndani ya sek ${state.activeOtpExpiresInSec})."
+                        } else {
+                            "OTP sent to ${state.activeOtpPhone} (expires in ${state.activeOtpExpiresInSec}s)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.mutedText
+                    )
+                    OutlinedTextField(
+                        enabled = canSendSms && !state.isBusy && !state.otpVerified,
+                        value = otpCodeInput,
+                        onValueChange = { otpCodeInput = it.filter(Char::isDigit).take(8) },
+                        label = { Text(if (isSwahili) "Weka Koodi ya OTP" else "Enter OTP Code") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("sms_otp_code_input")
+                    )
+                    if (!state.otpVerified) {
+                        OutlinedButton(
+                            enabled = canSendSms && !state.isBusy && otpCodeInput.length >= 4,
+                            onClick = { onVerifyOtp(state.activeOtpId, otpCodeInput) },
+                            modifier = Modifier.fillMaxWidth().testTag("sms_otp_verify_button")
+                        ) {
+                            Text(if (isSwahili) "Thibitisha OTP" else "Verify OTP")
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("sms_otp_verified_label")
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = "OTP verified", tint = posColors.success, modifier = Modifier.size(18.dp))
+                            Text(
+                                if (isSwahili) "Namba imethibitishwa kwa OTP!" else "Phone verified via UPESI OTP!",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = posColors.success
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showDisconnectDialog) {
@@ -495,10 +729,18 @@ fun SmsConnectSettingsPanel(
             title = { Text(if (isSwahili) "Tenganisha UPESI SMS?" else "Disconnect UPESI SMS?") },
             text = {
                 Text(
-                    if (isSwahili) {
-                        "Ufunguo wa API uliosimbwa utafutwa kutoka kwenye seva. Historia ya ujumbe itabaki salama."
+                    if (cfg?.backendBaseUrl?.let { UpesiSmsGatewayClient.isDirectUpesiUrl(it) } == true || useDirectUpesi) {
+                        if (isSwahili) {
+                            "Ufunguo wa API uliosimbwa utafutwa kutoka kwenye Android Keystore ya kifaa hiki. Historia ya ujumbe itabaki salama."
+                        } else {
+                            "The encrypted UPESI API key will be wiped from this device's Android Keystore. Existing SMS audit history stays preserved."
+                        }
                     } else {
-                        "The encrypted UPESI API key will be removed from the backend vault. Existing SMS audit history stays preserved."
+                        if (isSwahili) {
+                            "Ufunguo wa API uliosimbwa utafutwa kutoka kwenye seva. Historia ya ujumbe itabaki salama."
+                        } else {
+                            "The encrypted UPESI API key will be removed from the backend vault. Existing SMS audit history stays preserved."
+                        }
                     }
                 )
             },

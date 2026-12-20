@@ -12,6 +12,14 @@ data class DefaultSmsTemplateSpec(
     val isSystemProtected: Boolean = false
 )
 
+data class TemplateValidationResult(
+    val isValid: Boolean,
+    val errors: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val detectedVariables: List<String> = emptyList(),
+    val blockedSensitiveVariables: List<String> = emptyList()
+)
+
 object SmsTemplateEngine {
     val DEFAULT_TEMPLATES: List<DefaultSmsTemplateSpec> = listOf(
         DefaultSmsTemplateSpec(
@@ -47,6 +55,30 @@ object SmsTemplateEngine {
             bodySw = "Malipo ya awamu {currency} {amount} yamepokelewa na {business_name}. Deni lililobaki: {currency} {balance}."
         ),
         DefaultSmsTemplateSpec(
+            code = "PAYMENT_FAILED",
+            titleEn = "Payment Failed Notice",
+            titleSw = "Malipo Hayakukamilika",
+            category = SmsCategory.PAYMENT_CONFIRMATION,
+            bodyEn = "Hi {customer_name|Customer}, your payment of {currency} {amount} to {business_name} did not complete. Ref: {reference}. Please retry.",
+            bodySw = "Habari {customer_name|Mteja}, malipo yako ya {currency} {amount} kwenda {business_name} hayakukamilika. Kumb: {reference}. Tafadhali jaribu tena."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "REFUND_CONFIRMATION",
+            titleEn = "Refund Confirmation",
+            titleSw = "Uthibitisho wa Urejesho",
+            category = SmsCategory.PAYMENT_CONFIRMATION,
+            bodyEn = "Refund of {currency} {amount} from {business_name} has been processed. Ref: {reference}. Thank you for your patience.",
+            bodySw = "Urejesho wa {currency} {amount} kutoka {business_name} umeshughulikiwa. Kumb: {reference}. Asante kwa uvumilivu wako."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "ORDER_CONFIRMATION",
+            titleEn = "Order Confirmation",
+            titleSw = "Uthibitisho wa Oda",
+            category = SmsCategory.SALES_RECEIPT,
+            bodyEn = "Order {order_number} confirmed at {business_name}. Total: {currency} {amount}. We will notify you when ready.",
+            bodySw = "Oda {order_number} imethibitishwa ({business_name}). Jumla: {currency} {amount}. Tutakujulisha ikikamilika."
+        ),
+        DefaultSmsTemplateSpec(
             code = "INVOICE_NOTIFICATION",
             titleEn = "Invoice Notification",
             titleSw = "Taarifa ya Ankara",
@@ -69,6 +101,22 @@ object SmsTemplateEngine {
             category = SmsCategory.SALES_RECEIPT,
             bodyEn = "Thank you for shopping at {business_name}! Receipt #{receipt_number}, Total: {currency} {amount}.",
             bodySw = "Asante kwa manunuzi {business_name}! Risiti #{receipt_number}, Jumla: {currency} {amount}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "FEEDBACK_REQUEST",
+            titleEn = "Customer Feedback Request",
+            titleSw = "Ombi la Maoni ya Mteja",
+            category = SmsCategory.CUSTOM,
+            bodyEn = "Hi {customer_first_name|Customer}, thank you for visiting {business_name}! Reply with your feedback to help us serve you better.",
+            bodySw = "Habari {customer_first_name|Mteja}, asante kwa kutembelea {business_name}! Tutumie maoni yako tuboreshe huduma."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "DAILY_SUMMARY",
+            titleEn = "Daily Business Summary",
+            titleSw = "Muhtasari wa Mauzo wa Siku",
+            category = SmsCategory.CUSTOM,
+            bodyEn = "{business_name} Daily Summary ({transaction_date}): Sales {currency} {total_amount}, Balance Due {currency} {balance}.",
+            bodySw = "Muhtasari wa {business_name} ({transaction_date}): Mauzo {currency} {total_amount}, Madeni {currency} {balance}."
         ),
         DefaultSmsTemplateSpec(
             code = "ACCOUNT_VERIFICATION",
@@ -105,14 +153,187 @@ object SmsTemplateEngine {
         )
     )
 
-    private val PLACEHOLDER_REGEX = Regex("\\{([a-zA-Z0-9_]+)\\}")
+    val AVAILABLE_VARIABLES: List<String> = listOf(
+        "customer_name",
+        "customer_first_name",
+        "business_name",
+        "branch_name",
+        "currency",
+        "amount",
+        "balance",
+        "due_date",
+        "reference",
+        "invoice_number",
+        "receipt_number",
+        "order_number",
+        "payment_method",
+        "payment_status",
+        "product_name",
+        "qty",
+        "min_qty",
+        "transaction_date",
+        "cashier_name",
+        "support_contact"
+    )
+
+    /** Variables strictly forbidden inside user-editable messaging templates. */
+    private val SENSITIVE_VARIABLES: Set<String> = setOf(
+        "api_key", "apikey", "secret_key", "secretkey", "password", "pin",
+        "card_number", "cardnumber", "cvv", "cvc", "access_token", "webhook_secret",
+        "private_key", "auth_token", "bearer_token", "session_token"
+    )
+
+    private val TEMPLATE_VAR_ALIASES: Map<String, List<String>> = mapOf(
+        "business_name" to listOf("businessName"),
+        "businessName" to listOf("business_name"),
+        "branch_name" to listOf("branchName"),
+        "branchName" to listOf("branch_name"),
+        "customer_name" to listOf("customerName"),
+        "customerName" to listOf("customer_name"),
+        "customer_first_name" to listOf("customerFirstName", "customer_name", "customerName"),
+        "customerFirstName" to listOf("customer_first_name", "customer_name", "customerName"),
+        "customer_phone" to listOf("customerPhone", "phone"),
+        "customer_email" to listOf("customerEmail", "email"),
+        "business_phone" to listOf("businessPhone", "support_contact"),
+        "business_address" to listOf("businessAddress"),
+        "due_date" to listOf("dueDate"),
+        "dueDate" to listOf("due_date"),
+        "invoice_number" to listOf("invoiceRef", "invoiceNumber", "reference"),
+        "invoiceRef" to listOf("invoice_number", "invoiceNumber", "reference"),
+        "receipt_number" to listOf("receiptNumber", "reference"),
+        "receiptNumber" to listOf("receipt_number", "reference"),
+        "order_number" to listOf("orderNumber", "reference"),
+        "orderNumber" to listOf("order_number", "reference"),
+        "transaction_id" to listOf("transactionId", "reference"),
+        "transactionId" to listOf("transaction_id", "reference"),
+        "product_name" to listOf("productName"),
+        "productName" to listOf("product_name"),
+        "qty" to listOf("quantity", "remainingQty", "remaining_qty"),
+        "quantity" to listOf("qty", "remainingQty", "remaining_qty"),
+        "remainingQty" to listOf("qty", "quantity", "remaining_qty"),
+        "min_qty" to listOf("threshold"),
+        "threshold" to listOf("min_qty"),
+        "otp_code" to listOf("code"),
+        "code" to listOf("otp_code"),
+        "amount" to listOf("payment_amount", "paymentAmount", "total_amount", "totalAmount"),
+        "payment_amount" to listOf("amount", "paymentAmount", "total_amount"),
+        "total_amount" to listOf("amount", "totalAmount", "payment_amount"),
+        "paid_amount" to listOf("paidAmount"),
+        "paidAmount" to listOf("paid_amount"),
+        "payment_method" to listOf("paymentMethod"),
+        "paymentMethod" to listOf("payment_method"),
+        "payment_status" to listOf("paymentStatus"),
+        "paymentStatus" to listOf("payment_status"),
+        "expiry_minutes" to listOf("expiryMinutes"),
+        "expiryMinutes" to listOf("expiry_minutes"),
+        "cashier_name" to listOf("cashierName"),
+        "transaction_date" to listOf("transactionDate", "date"),
+        "transaction_time" to listOf("transactionTime", "time"),
+        "support_contact" to listOf("supportContact", "business_phone")
+    )
+
+    // Supports both {{variable}}, {{variable|fallback}}, {variable}, and {variable|fallback}
+    private val PLACEHOLDER_REGEX = Regex("\\{\\{?([a-zA-Z0-9_]+)(?:\\|([^}]*))?\\}?\\}")
 
     fun render(templateBody: String, variables: Map<String, String>): String {
         return PLACEHOLDER_REGEX.replace(templateBody) { match ->
             val key = match.groupValues[1]
-            variables[key] ?: match.value
+            val fallback = match.groupValues[2].takeIf { match.value.contains('|') }?.trim()
+            if (key.lowercase() in SENSITIVE_VARIABLES) {
+                return@replace "[REDACTED]"
+            }
+            val direct = variables[key]?.takeIf { it.isNotBlank() }
+            val resolved = direct ?: TEMPLATE_VAR_ALIASES[key]?.firstNotNullOfOrNull { alias ->
+                variables[alias]?.takeIf { it.isNotBlank() }
+            }
+            val finalValue = when {
+                resolved == null -> fallback ?: match.value
+                key == "customer_first_name" || key == "customerFirstName" -> {
+                    resolved.trim().substringBefore(" ")
+                }
+                else -> resolved
+            }
+            finalValue
         }
     }
+
+    fun validateTemplate(templateBody: String, isSystemProtected: Boolean = false): TemplateValidationResult {
+        val body = templateBody.trim()
+        val errors = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+
+        if (body.isEmpty()) {
+            errors.add("Template body cannot be empty.")
+        }
+
+        val openCount = body.count { it == '{' }
+        val closeCount = body.count { it == '}' }
+        if (openCount != closeCount) {
+            errors.add("Unbalanced variable braces detected ({ vs }).")
+        }
+
+        val detected = PLACEHOLDER_REGEX.findAll(body).map { it.groupValues[1] }.distinct().toList()
+        val blocked = detected.filter { it.lowercase() in SENSITIVE_VARIABLES }
+        if (blocked.isNotEmpty()) {
+            errors.add("Sensitive variable(s) not allowed in templates: ${blocked.joinToString(", ")}")
+        }
+        if (!isSystemProtected && detected.any { it == "otp_code" || it == "code" }) {
+            warnings.add("OTP variables should only be used in protected OTP templates.")
+        }
+
+        val preview = samplePreview(body)
+        val parts = SmsPartsCalculator.calculate(preview)
+        if (!parts.isValid) {
+            warnings.add("Sample rendered preview exceeds 5-part SMS limit (${parts.partsCount} parts).")
+        } else if (parts.encoding == SmsEncodingType.UNICODE) {
+            warnings.add("Contains Unicode characters (70 chars/part instead of 160 GSM-7 chars/part).")
+        }
+
+        return TemplateValidationResult(
+            isValid = errors.isEmpty(),
+            errors = errors,
+            warnings = warnings,
+            detectedVariables = detected,
+            blockedSensitiveVariables = blocked
+        )
+    }
+
+    fun samplePreview(
+        templateBody: String,
+        businessName: String = "Universal POS",
+        currency: String = "TZS",
+        isSwahili: Boolean = false
+    ): String = render(
+        templateBody,
+        mapOf(
+            "business_name" to businessName.ifBlank { "Universal POS" },
+            "branch_name" to if (isSwahili) "Tawi Kuu" else "Main Branch",
+            "customer_name" to if (isSwahili) "Asha Juma" else "Asha Mwita",
+            "currency" to currency.ifBlank { "TZS" },
+            "amount" to "50,000",
+            "total_amount" to "50,000",
+            "balance" to "25,000",
+            "paid_amount" to "25,000",
+            "discount" to "0",
+            "due_date" to if (isSwahili) "25/12/2026" else "25 Dec 2026",
+            "reference" to "INV-1024",
+            "invoice_number" to "INV-1024",
+            "receipt_number" to "RCP-408",
+            "order_number" to "ORD-305",
+            "transaction_id" to "TX-90012",
+            "payment_method" to "M-Pesa",
+            "payment_status" to if (isSwahili) "YAMEKAMILIKA" else "CONFIRMED",
+            "product_name" to if (isSwahili) "Karatasi A4" else "A4 Paper Ream",
+            "qty" to "3",
+            "min_qty" to "10",
+            "otp_code" to "123456",
+            "cashier_name" to "Baraka",
+            "transaction_date" to "19/12/2026",
+            "transaction_time" to "10:45",
+            "support_contact" to "+255712000000",
+            "summary" to if (isSwahili) "Kuingia kwenye kifaa kipya" else "New device sign-in"
+        )
+    )
 
     fun extractUnresolvedPlaceholders(rendered: String): List<String> =
         PLACEHOLDER_REGEX.findAll(rendered).map { it.groupValues[1] }.distinct().toList()

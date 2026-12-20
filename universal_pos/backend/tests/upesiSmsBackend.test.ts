@@ -18,6 +18,7 @@ import {
   renderSmsTemplate,
   validateDateYyyyMmDd,
   validateSenderId,
+  validateTemplateVariables,
 } from '../src/modules/sms/sms.validation';
 
 describe('UPESI SMS Validation, Parts, Vault & Logging', () => {
@@ -77,6 +78,45 @@ describe('UPESI SMS Validation, Parts, Vault & Logging', () => {
       renderSmsTemplate('Hello {customerName}, balance {amount}', { customerName: 'Juma', amount: 'TZS 5,000' }),
       'Hello Juma, balance TZS 5,000',
     );
+    // Bi-directional snake_case <-> camelCase alias resolution
+    assert.equal(
+      renderSmsTemplate(
+        'Habari {customer_name}, deni {currency} {amount} ({invoice_number}) - {business_name}, kabla {due_date}.',
+        {
+          customerName: 'Asha',
+          currency: 'TZS',
+          amount: '15,000',
+          invoiceRef: 'INV-42',
+          businessName: 'Altavox Shop',
+          dueDate: '2026-12-31',
+        },
+      ),
+      'Habari Asha, deni TZS 15,000 (INV-42) - Altavox Shop, kabla 2026-12-31.',
+    );
+    assert.equal(
+      renderSmsTemplate(
+        'Low stock: {productName} ({remainingQty} left, min {threshold})',
+        { product_name: 'A4 Paper', qty: '3', min_qty: '10' },
+      ),
+      'Low stock: A4 Paper (3 left, min 10)',
+    );
+    // Double-brace, fallback syntax, customer_first_name extraction & sensitive redaction
+    assert.equal(
+      renderSmsTemplate(
+        'Hello {{customer_first_name|Friend}}, order {{order_number}} confirmed at {{business_name}}. Key={{api_key}}',
+        { customer_name: 'Asha Mwita', order_number: 'ORD-77', business_name: 'Altavox', api_key: 'sk_live_secret' },
+      ),
+      'Hello Asha, order ORD-77 confirmed at Altavox. Key=[REDACTED]',
+    );
+    assert.equal(
+      renderSmsTemplate('Hi {{customer_first_name|Valued Customer}}, welcome!', {}),
+      'Hi Valued Customer, welcome!',
+    );
+    const blockedCheck = validateTemplateVariables('Hello {{customer_name}}, secret {{secret_key}}');
+    assert.equal(blockedCheck.isValid, false);
+    assert.deepEqual(blockedCheck.blockedSensitiveVariables, ['secret_key']);
+    const unbalancedCheck = validateTemplateVariables('Hello {{customer_name}');
+    assert.equal(unbalancedCheck.isValid, false);
   });
 
   test('encrypts and decrypts tenant API key with AAD isolation and masks output', () => {
@@ -131,6 +171,32 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
     corsAllowedOrigins: ['https://portal.altavox.space'],
     smsRetryBaseMs: 100,
     smsMaxRetries: 3,
+    enableInProcessRetryWorker: false,
+    internalJobSecret: 'test-internal-job-secret-xyz',
+    trustProxyHops: 1,
+    fimiPay: {
+      baseUrl: 'http://127.0.0.1:0',
+      environment: 'sandbox',
+      publicId: '',
+      secretKey: '',
+      webhookSecret: '',
+      encryptionMasterSecret: 'test-master-encryption-key-32bytes!!',
+      authHeaderStyle: 'bearer',
+      webhookSignatureHeader: 'x-fimipay-signature',
+      webhookTimestampHeader: 'x-fimipay-timestamp',
+      webhookToleranceSeconds: 300,
+      requestTimeoutMs: 5000,
+      paths: {
+        createPayment: '/payments',
+        hostedCheckout: '/checkout/sessions',
+        paymentStatus: '/payments/{reference}',
+        paymentLink: '/payment-links',
+        refund: '/payments/{reference}/refunds',
+        payout: '/payouts',
+        payoutStatus: '/payouts/{reference}',
+        settlements: '/settlements',
+      },
+    },
   };
 
   const mockFetch = async (input: string, init?: RequestInit): Promise<Response> => {
@@ -470,5 +536,50 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
     assert.equal(verifyRes.status, 200);
     const verifyJson = (await verifyRes.json()) as { data: { verified: boolean } };
     assert.equal(verifyJson.data.verified, true);
+  });
+
+  test('Cloud Run root, health probes, JSON 404, malformed JSON 400, CORS 403, and scheduler job auth', async () => {
+    const rootRes = await fetch(`${baseUrl}/`);
+    assert.equal(rootRes.status, 200);
+    const rootJson = (await rootRes.json()) as { service: string; apiBase: string };
+    assert.equal(rootJson.service, 'universal-pos-backend');
+    assert.equal(rootJson.apiBase, '/api/v1');
+
+    const liveRes = await fetch(`${baseUrl}/health/live`);
+    assert.equal(liveRes.status, 200);
+    const readyRes = await fetch(`${baseUrl}/health/ready`);
+    assert.equal(readyRes.status, 200);
+
+    const notFoundRes = await fetch(`${baseUrl}/does-not-exist`);
+    assert.equal(notFoundRes.status, 404);
+    const notFoundJson = (await notFoundRes.json()) as { error: { code: string } };
+    assert.equal(notFoundJson.error.code, 'not_found');
+
+    const badJsonRes = await fetch(`${baseUrl}/internal/jobs/sms-retry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    });
+    assert.equal(badJsonRes.status, 400);
+
+    const corsDeniedRes = await fetch(`${baseUrl}/health/live`, {
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(corsDeniedRes.status, 403);
+
+    const jobDeniedRes = await fetch(`${baseUrl}/internal/jobs/sms-retry`, {
+      method: 'POST',
+      headers: { 'X-Internal-Job-Secret': 'wrong-secret' },
+    });
+    assert.equal(jobDeniedRes.status, 403);
+
+    const jobOkRes = await fetch(`${baseUrl}/internal/jobs/sms-retry`, {
+      method: 'POST',
+      headers: { 'X-Internal-Job-Secret': 'test-internal-job-secret-xyz' },
+    });
+    assert.equal(jobOkRes.status, 200);
+    const jobJson = (await jobOkRes.json()) as { success: boolean; data: { processed: number } };
+    assert.equal(jobJson.success, true);
+    assert.equal(typeof jobJson.data.processed, 'number');
   });
 });

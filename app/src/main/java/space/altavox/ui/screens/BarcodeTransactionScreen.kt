@@ -51,13 +51,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.altavox.R
@@ -68,6 +72,7 @@ import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.ui.PosUiState
 import space.altavox.ui.PosViewModel
 import space.altavox.ui.components.PrivacyBalanceToggleButton
+import space.altavox.ui.components.rememberCheckoutTotalScaleState
 import space.altavox.ui.hardware.BarcodeScanResult
 import space.altavox.ui.hardware.ProductBarcodeScannerView
 import space.altavox.ui.theme.JetBrainsMonoFamily
@@ -803,12 +808,29 @@ private fun TransactionCartPane(
                     Text(displayMoney(state.cartTotals.taxMinor), style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    val scanTotalUnits = remember(state.cartItems) {
+                        state.cartItems.sumOf { it.qty.coerceAtLeast(1L) }.toString()
+                    }
+                    val scanTotalScale = rememberCheckoutTotalScaleState(
+                        totalMinor = state.cartTotals.totalMinor,
+                        itemCount = state.cartItems.size,
+                        unitsKey = scanTotalUnits
+                    )
+                    val scanTotalPivotX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 0f else 1f
                     Text(if (isSw) "Jumla ya Kulipa" else "Total Due", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
                         text = displayMoney(state.cartTotals.totalMinor),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val s = scanTotalScale.value
+                                scaleX = s
+                                scaleY = s
+                                transformOrigin = TransformOrigin(scanTotalPivotX, 0.5f)
+                            }
+                            .testTag("scan_checkout_total")
                     )
                 }
             }

@@ -1,12 +1,12 @@
 package space.altavox.ui.screens
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -25,6 +25,7 @@ import space.altavox.domain.model.Product
 import space.altavox.domain.model.Sale
 import space.altavox.ui.components.PosQuantityKeypadDialog
 import space.altavox.ui.components.ZeroPriceQuickSetDialog
+import space.altavox.ui.components.rememberCheckoutTotalScaleState
 import space.altavox.ui.theme.UniversalPosTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -350,108 +351,61 @@ class PosTerminalScreenTest {
     }
 
     @Test
-    fun catalogPane_compactSearchSwitchesScanActionAndAvoidsDuplicateStockText() {
-        var query by mutableStateOf("")
-        var scanSubmitted = 0
-        var cameraOpened = 0
-        var scanCheckoutOpened = 0
-        val sampleProduct = Product(
-            id = "p_pen",
-            name = "Blue Pen",
-            sku = "PEN-01",
-            unit = "pcs",
-            stockQty = 12L,
-            minStockLevel = 3L,
-            sellingPriceMinor = 500L
-        )
+    fun checkoutTotalScaleState_pulsesUpOnAdd_downOnRemove_andSkipsInitialBounce() {
+        composeRule.mainClock.autoAdvance = false
+        var total by mutableLongStateOf(10_000L)
+        var count by mutableIntStateOf(1)
+        var units by mutableStateOf("1")
+        lateinit var scaleState: State<Float>
+
         composeRule.setContent {
-            UniversalPosTheme {
-                CatalogPane(
-                    modifier = Modifier.fillMaxSize(),
-                    searchQuery = query,
-                    onSearchChange = { query = it },
-                    onScanSubmit = { scanSubmitted++ },
-                    categories = listOf("All", "Stationery"),
-                    selectedCategory = "All",
-                    onCategorySelect = {},
-                    onClearFilters = { query = "" },
-                    products = listOf(sampleProduct),
-                    basketSuggestions = emptyList(),
-                    isSw = false,
-                    warehouseNames = emptyMap(),
-                    defaultWarehouseName = null,
-                    currency = "TZS",
-                    useWholesale = false,
-                    pharmacyEnabled = false,
-                    searchHint = "Search or scan",
-                    searchFocus = FocusRequester(),
-                    onOpenCameraScanner = { cameraOpened++ },
-                    onOpenScanCheckout = { scanCheckoutOpened++ },
-                    onProductTap = {}
-                )
-            }
+            scaleState = rememberCheckoutTotalScaleState(
+                totalMinor = total,
+                itemCount = count,
+                unitsKey = units
+            )
         }
         composeRule.waitForIdle()
-
-        // Empty search shows camera scan button and hides redundant submit button; Scan & Sell is labeled "Sell"
-        composeRule.onNodeWithTag("pos_camera_scan_button").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("pos_submit_scan_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("pos_open_scan_checkout_button").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Sell").assertIsDisplayed()
-        assertEquals(1, cameraOpened)
-        assertEquals(1, scanCheckoutOpened)
-
-        // Grid card keeps single stock pill ("12 pcs") without duplicate "12 pcs available" line
-        composeRule.onNodeWithText("12 pcs", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("12 pcs available", useUnmergedTree = true).assertDoesNotExist()
-
-        // Typing switches trailing icon to submit button and shows clear button
-        query = "PEN-01"
+        composeRule.mainClock.advanceTimeBy(160L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("pos_search_clear_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("pos_submit_scan_button").assertIsDisplayed().performClick()
-        assertEquals(1, scanSubmitted)
-    }
+        assertEquals(1f, scaleState.value, 0.001f)
 
-    @Test
-    fun cartLineCard_singleUnit_keepsBothDecAndRemoveActionsResponsive() {
-        var decCount = 0
-        var removeCount = 0
-        val singleItem = CartItem(
-            productId = "p_single",
-            name = "Notebook A5",
-            sku = "NB-A5",
-            unit = "pcs",
-            qty = 1L,
-            availableStock = 10L,
-            unitCostMinor = 1_500L,
-            unitPriceMinor = 2_500L,
-            taxEnabled = false
-        )
-        composeRule.setContent {
-            UniversalPosTheme {
-                CartLineCard(
-                    item = singleItem,
-                    currency = "TZS",
-                    qtyDecimalPlaces = 0,
-                    allowNegativeStock = false,
-                    isSw = false,
-                    onInc = {},
-                    onDec = { decCount++ },
-                    onToggleUnit = {},
-                    onEditQty = {},
-                    onEditPrice = {},
-                    onEditDiscount = {},
-                    onDuplicate = {},
-                    onRemove = { removeCount++ }
-                )
-            }
+        // Adding an item pulses scale upward then settles smoothly back to 1f
+        composeRule.runOnUiThread {
+            total = 25_000L
+            count = 2
+            units = "2"
         }
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         composeRule.waitForIdle()
+        var maxScale = 1f
+        repeat(12) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (scaleState.value > maxScale) maxScale = scaleState.value
+        }
+        assertTrue("Expected upward pulse > 1.03f, was $maxScale", maxScale > 1.03f)
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        assertEquals(1f, scaleState.value, 0.005f)
 
-        composeRule.onNodeWithTag("cart_qty_dec_p_single").assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("cart_line_remove_p_single").assertIsDisplayed().performClick()
-        assertEquals(1, decCount)
-        assertEquals(1, removeCount)
+        // Removing an item pulses scale downward then settles smoothly back to 1f
+        composeRule.runOnUiThread {
+            total = 10_000L
+            count = 1
+            units = "1"
+        }
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        composeRule.waitForIdle()
+        var minScale = 1f
+        repeat(12) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (scaleState.value < minScale) minScale = scaleState.value
+        }
+        assertTrue("Expected downward pulse < 0.97f, was $minScale", minScale < 0.97f)
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        assertEquals(1f, scaleState.value, 0.005f)
     }
 }

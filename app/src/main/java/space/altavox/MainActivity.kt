@@ -296,29 +296,49 @@ fun AppNavigation(
                         )
                     }
                     !activeBusiness.initialSetupComplete -> {
-                        BusinessSetupScreen(
-                            business = activeBusiness,
-                            isSwahili = uiState.language == "sw",
-                            onSaveBusiness = { business, onResult ->
-                                viewModel.updateBusinessSettings(business, onResult)
+                        UniversalPosTheme(
+                            darkTheme = isDarkTheme,
+                            accentColorHex = activeBusiness.invoiceAccentColorHex
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.background
+                            ) {
+                                BusinessSetupScreen(
+                                    business = activeBusiness,
+                                    isSwahili = uiState.language == "sw",
+                                    onSaveBusiness = { business, onResult ->
+                                        viewModel.updateBusinessSettings(business, onResult)
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
                     else -> {
-                        PosAppScaffold(
-                            state = uiState,
-                            viewModel = viewModel,
-                            isDarkTheme = isDarkTheme,
-                            hasInternet = activeInternet,
-                            onToggleDarkTheme = onToggleDarkTheme,
-                            prefs = prefs,
-                            prefsStore = prefsStore,
-                            pendingNotificationRoute = pendingNotificationRoute,
-                            onConsumeNotificationRoute = onConsumeNotificationRoute,
-                            onSignOut = {
-                                authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                        UniversalPosTheme(
+                            darkTheme = isDarkTheme,
+                            accentColorHex = activeBusiness.invoiceAccentColorHex
+                        ) {
+                            Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.background
+                            ) {
+                                PosAppScaffold(
+                                    state = uiState,
+                                    viewModel = viewModel,
+                                    isDarkTheme = isDarkTheme,
+                                    hasInternet = activeInternet,
+                                    onToggleDarkTheme = onToggleDarkTheme,
+                                    prefs = prefs,
+                                    prefsStore = prefsStore,
+                                    pendingNotificationRoute = pendingNotificationRoute,
+                                    onConsumeNotificationRoute = onConsumeNotificationRoute,
+                                    onSignOut = {
+                                        authViewModel.signOut(credentialManager = CredentialManager.create(context))
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }

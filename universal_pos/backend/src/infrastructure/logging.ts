@@ -1,9 +1,12 @@
-const SENSITIVE_KEY_PATTERN = /(api[_-]?key|secret|token|authorization|password|pin|otp|code|ciphertext)/i;
+const SENSITIVE_KEY_PATTERN = /(api[_-]?key|secret|token|authorization|password|pin|otp|ciphertext|^code$)/i;
 
 export function redactStringValue(input: string): string {
   return input
     .replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, 'Bearer [REDACTED]')
-    .replace(/usms_(?:live|test)_[A-Za-z0-9_\-]+/gi, 'usms_[REDACTED]');
+    .replace(/usms_(?:live|test)_[A-Za-z0-9_\-]+/gi, 'usms_[REDACTED]')
+    .replace(/sk_(?:live|test)_[A-Za-z0-9_\-]+/gi, 'sk_[REDACTED]')
+    .replace(/pk_(?:live|test)_[A-Za-z0-9_\-]+/gi, 'pk_[REDACTED]')
+    .replace(/whsec_[A-Za-z0-9_\-]+/gi, 'whsec_[REDACTED]');
 }
 
 export function sanitizeForLog(value: unknown, depth = 0): unknown {

@@ -707,6 +707,21 @@ internal fun PosUiState.canAccessCommandRoute(route: String): Boolean {
             hasPermission(PosPermission.TRUST_VIEW) ||
                 hasPermission(PosPermission.TRUST_SUBMIT_KYC) ||
                 hasPermission(PosPermission.TRUST_SUBMIT_KYB)
+        "OMNIA_ACTION_CENTER", "ACTION_CENTER", "OMNIA" ->
+            isPlatformAdmin ||
+                hasPermission(PosPermission.VIEW_SALES) ||
+                hasPermission(PosPermission.CREATE_SALES) ||
+                hasPermission(PosPermission.MANAGE_INVENTORY) ||
+                hasPermission(PosPermission.ACCESS_FINANCIALS) ||
+                hasPermission(PosPermission.MANAGE_SETTINGS)
+        "SMS_CENTER", "SMS", "UPESI_SMS", "UPESI" ->
+            hasPermission(PosPermission.SMS_VIEW) ||
+                hasPermission(PosPermission.SMS_SEND) ||
+                hasPermission(PosPermission.SMS_MANAGE_SETTINGS)
+        "FIMIPAY_HUB", "FIMIPAY", "PAYMENTS:FIMIPAY" ->
+            hasPermission(PosPermission.FIMIPAY_VIEW) ||
+                hasPermission(PosPermission.FIMIPAY_INITIATE_PAYMENT) ||
+                hasPermission(PosPermission.FIMIPAY_MANAGE_SETTINGS)
         else -> false
     }
 }
@@ -771,6 +786,9 @@ fun GlobalCommandSearchDialog(
             add(Triple(if (isSw) "Madeni Bili" else "Bills Due", "REPORTS:BILLS_OUTSTANDING", false))
             add(Triple(if (isSw) "Stoo" else "Stock Summary", "REPORTS:STOCK_VALUATION", false))
             add(Triple(if (isSw) "Universal Trust KYC/KYB" else "Universal Trust (KYC/KYB)", "UNIVERSAL_TRUST", false))
+            add(Triple(if (isSw) "Kituo cha Vitendo (Omnia)" else "Action Center (Omnia)", "OMNIA_ACTION_CENTER", false))
+            add(Triple(if (isSw) "Kituo cha SMS (UPESI)" else "UPESI SMS Center", "SMS_CENTER", false))
+            add(Triple(if (isSw) "FimiPay Malipo" else "FimiPay Gateway", "FIMIPAY_HUB", false))
         }
     }
 

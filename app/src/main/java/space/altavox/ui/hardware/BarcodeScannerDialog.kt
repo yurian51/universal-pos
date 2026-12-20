@@ -30,14 +30,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.Sale
+import space.altavox.ui.components.rememberCheckoutTotalScaleState
 import space.altavox.ui.theme.LocalPosColors
 
 /**
@@ -200,10 +205,24 @@ fun BarcodeScannerDialog(
                                         fontWeight = FontWeight.Bold
                                     )
                                     if (!cartTotalFormatted.isNullOrBlank()) {
+                                        val scannerTotalScale = rememberCheckoutTotalScaleState(
+                                            totalMinor = cartItemCount.toLong(),
+                                            itemCount = cartItemCount,
+                                            unitsKey = cartTotalFormatted,
+                                            increasePeak = 1.08f,
+                                            decreaseDip = 0.94f
+                                        )
+                                        val scannerPivotX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else 0f
                                         Text(
                                             text = "Total: $cartTotalFormatted",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = posColors.mutedText
+                                            color = posColors.mutedText,
+                                            modifier = Modifier.graphicsLayer {
+                                                val s = scannerTotalScale.value
+                                                scaleX = s
+                                                scaleY = s
+                                                transformOrigin = TransformOrigin(scannerPivotX, 0.5f)
+                                            }
                                         )
                                     }
                                 }

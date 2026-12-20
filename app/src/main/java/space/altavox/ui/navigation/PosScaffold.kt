@@ -100,6 +100,7 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
@@ -215,8 +216,14 @@ import space.altavox.ui.screens.paper.PaperManagementScreen
 import space.altavox.ui.screens.paper.PaperViewModel
 import space.altavox.ui.screens.paper.StationeryHubScreen
 import space.altavox.ui.screens.sms.SmsCenterScreen
+import space.altavox.ui.screens.fimipay.FimiPayHubScreen
 import space.altavox.ui.screens.trust.TrustScreenSection
 import space.altavox.ui.screens.trust.UniversalTrustHostScreen
+import space.altavox.ui.omnia.LocalOmniaActionController
+import space.altavox.ui.omnia.OmniaActionCenterScreen
+import space.altavox.ui.omnia.OmniaActionHost
+import space.altavox.ui.omnia.OmniaViewModel
+import space.altavox.ui.omnia.rememberOmniaActionController
 import space.altavox.ui.theme.LocalPosColors
 import space.altavox.ui.update.AppUpdateCoordinator
 import space.altavox.ui.update.PlayUpdateStatus
@@ -263,11 +270,9 @@ enum class PosNavDestination(
     HR_PAYROLL(Icons.Filled.Badge, NavGroup.ERP, "HR & Payroll"),
     FIXED_ASSETS(Icons.Filled.BusinessCenter, NavGroup.ERP, "Fixed Assets"),
     FLEET_PROJECTS(Icons.Filled.LocalShipping, NavGroup.ERP, "Fleet & Projects"),
-    ENTERPRISE_OPS(Icons.Filled.BusinessCenter, NavGroup.ERP, "Enterprise Ops"),
-    ENTERPRISE_CONTROL_V4(Icons.Filled.Shield, NavGroup.ERP, "Control V4"),
-    ENTERPRISE_V4_STUDIO(Icons.Filled.AutoAwesome, NavGroup.ERP, "V4 Studio"),
     FINANCE(Icons.Filled.AccountBalance, NavGroup.FINANCE, "Finance"),
     MPESA_HUB(Icons.Filled.Payments, NavGroup.FINANCE, "M-Pesa Hub"),
+    FIMIPAY_HUB(Icons.Filled.Payments, NavGroup.FINANCE, "FimiPay"),
     TREASURY(Icons.Filled.Payments, NavGroup.FINANCE, "Treasury 30d"),
     EXPENSE_TEMPLATES(Icons.Filled.TableChart, NavGroup.FINANCE, "Expense Templates"),
     REPORTS(Icons.Filled.Assessment, NavGroup.FINANCE, "Reports"),
@@ -276,12 +281,13 @@ enum class PosNavDestination(
     DIGITAL_TWIN(Icons.Filled.Science, NavGroup.INTELLIGENCE, "Digital Twin"),
     PROFIT_PROTECTION(Icons.Filled.Shield, NavGroup.INTELLIGENCE, "Risk Guard"),
     COMMAND_CENTER(Icons.Filled.Forum, NavGroup.COMMUNICATION, "Chat"),
-    SMS_CENTER(Icons.Filled.Sms, NavGroup.COMMUNICATION, "SMS Center"),
+    SMS_CENTER(Icons.Filled.Sms, NavGroup.COMMUNICATION, "UPESI SMS"),
     HEALTH_MARKET(Icons.Filled.Favorite, NavGroup.PLATFORM, "Health & Apps"),
     IDENTITY_HUB(Icons.Filled.QrCode2, NavGroup.PLATFORM, "QR & Warranty"),
     CREATIVE_STUDIO(Icons.Filled.AutoAwesome, NavGroup.PLATFORM, "Creative Studio"),
     CERTIFICATE_STUDIO(Icons.Filled.CheckCircle, NavGroup.PLATFORM, "Certificate Studio"),
     UNIVERSAL_TRUST(Icons.Filled.VerifiedUser, NavGroup.PLATFORM, "Universal Trust"),
+    OMNIA_ACTION_CENTER(Icons.Filled.Tune, NavGroup.PLATFORM, "Action Center"),
     AUTOMATION(Icons.Filled.Hub, NavGroup.PLATFORM, "n8n Automation"),
     BUSINESS_PROFILE(Icons.Filled.Business, NavGroup.PLATFORM, "Business Profile"),
     SETTINGS(Icons.Filled.Settings, NavGroup.PLATFORM, "Settings"),
@@ -320,6 +326,7 @@ fun PosAppScaffold(
     var requestedPaymentDirection by remember { mutableStateOf<String?>(null) }
     var requestedTrustSection by remember { mutableStateOf<TrustScreenSection?>(null) }
     var requestedSmsTab by remember { mutableIntStateOf(0) }
+    var requestedFimiPayTab by remember { mutableIntStateOf(0) }
     var showWorkspaceMenu by remember { mutableStateOf(false) }
     var showHeaderMoreMenu by remember { mutableStateOf(false) }
     var showSyncQueueDialog by remember { mutableStateOf(false) }
@@ -343,18 +350,16 @@ fun PosAppScaffold(
     val erpState by viewModel.erp.state.collectAsStateWithLifecycle()
     val serviceOrders by viewModel.serviceOrders.collectAsStateWithLifecycle()
     val suiteState by viewModel.suite.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val paperViewModel: PaperViewModel = hiltViewModel()
     LaunchedEffect(state.activeBusiness?.id) {
-        state.activeBusiness?.id?.takeIf { it.isNotBlank() }?.let { bizId ->
-            paperViewModel.bindBusiness(bizId)
-            viewModel.engines.ensureAndRunLocalAutomation(context, forceManualRun = false)
-        }
+        state.activeBusiness?.id?.takeIf { it.isNotBlank() }?.let(paperViewModel::bindBusiness)
     }
     val paperState by paperViewModel.uiState.collectAsStateWithLifecycle()
+    val omniaViewModel: OmniaViewModel = hiltViewModel()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val posColors = LocalPosColors.current
     var playUpdateStatus by remember { mutableStateOf(PlayUpdateStatus()) }
     var dismissedUpdateVersion by remember { mutableStateOf(0L) }
@@ -381,6 +386,19 @@ fun PosAppScaffold(
     }
     val debtReminderScheduler = remember(context) {
         space.altavox.nativebridge.services.DebtReminderScheduler(context.applicationContext)
+    }
+    LaunchedEffect(state.activeBusiness?.id) {
+        val bizId = state.activeBusiness?.id?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching {
+                space.altavox.nativebridge.services.SmsSyncScheduler(context.applicationContext)
+                    .schedulePeriodicSync(bizId)
+            }
+            runCatching {
+                space.altavox.nativebridge.services.FimiPaySyncScheduler(context.applicationContext)
+                    .schedulePeriodicVerification(bizId)
+            }
+        }
     }
     LaunchedEffect(
         state.activeBusiness?.id,
@@ -467,17 +485,16 @@ fun PosAppScaffold(
         PosNavDestination.HR_PAYROLL -> if (state.language == "sw") "Wafanyakazi & Mishahara" else "HR & Payroll"
         PosNavDestination.FIXED_ASSETS -> if (state.language == "sw") "Mali za Kudumu" else "Fixed Assets"
         PosNavDestination.FLEET_PROJECTS -> if (state.language == "sw") "Magari & Miradi" else "Fleet & Projects"
-        PosNavDestination.ENTERPRISE_OPS -> if (state.language == "sw") "Operesheni za V3" else "Enterprise Ops"
-        PosNavDestination.ENTERPRISE_CONTROL_V4 -> if (state.language == "sw") "Udhibiti wa V4" else "Control Center V4"
-        PosNavDestination.ENTERPRISE_V4_STUDIO -> if (state.language == "sw") "Studio ya V4 & AI" else "V4 Studio & Copilot"
         PosNavDestination.FINANCE -> state.strings.finance
         PosNavDestination.MPESA_HUB -> if (state.language == "sw") "Kituo cha M-Pesa" else "M-Pesa Hub"
+        PosNavDestination.FIMIPAY_HUB -> if (state.language == "sw") "FimiPay Malipo" else "FimiPay Gateway"
         PosNavDestination.TREASURY -> if (state.language == "sw") "Hazina & Kodi 30d" else "Treasury & Audit"
         PosNavDestination.EXPENSE_TEMPLATES -> if (state.language == "sw") "Template za Matumizi" else "Expense Templates"
         PosNavDestination.REPORTS -> state.strings.reports
         PosNavDestination.PULSE_STUDIO -> if (state.language == "sw") "Mdundo wa Biashara" else "Pulse Studio"
         PosNavDestination.UNIVERSAL_TRUST -> if (state.language == "sw") "Universal Trust (KYC/KYB)" else "Universal Trust"
-        PosNavDestination.SMS_CENTER -> if (state.language == "sw") "Kituo cha SMS (UPESI)" else "SMS Center"
+        PosNavDestination.OMNIA_ACTION_CENTER -> if (state.language == "sw") "Kituo cha Vitendo" else "Action Center"
+        PosNavDestination.SMS_CENTER -> if (state.language == "sw") "Kituo cha SMS" else "UPESI SMS"
         PosNavDestination.SETTINGS -> state.strings.settings
         PosNavDestination.INVOICE_TEMPLATES -> if (state.language == "sw") "Muundo wa Ankara" else "Invoice Themes"
         else -> dest.shortTitle
@@ -501,6 +518,17 @@ fun PosAppScaffold(
                 "SECURITY", "DEVICES" -> 5
                 "TEMPLATES" -> 6
                 "INTEGRATIONS" -> 7
+                "SMS", "UPESI", "UPESI_SMS" -> 7
+                else -> 0
+            }
+        }
+        if (base in setOf("SMS_CENTER", "SMS", "UPESI_SMS", "UPESI")) {
+            requestedSmsTab = when (param?.uppercase()) {
+                "SEND", "COMPOSE" -> 1
+                "BULK" -> 2
+                "HISTORY", "LOGS", "FAILED" -> 3
+                "TEMPLATES", "RULES", "AUTOMATION" -> 4
+                "CONNECT", "SETTINGS", "OTP" -> 5
                 else -> 0
             }
         }
@@ -534,16 +562,6 @@ fun PosAppScaffold(
                 else -> TrustScreenSection.DASHBOARD
             }
         }
-        if (base in setOf("SMS_CENTER", "UPESI_SMS", "SMS")) {
-            requestedSmsTab = when (param?.uppercase()) {
-                "SEND", "COMPOSE" -> 1
-                "BULK" -> 2
-                "HISTORY", "LOGS", "FAILED" -> 3
-                "TEMPLATES", "RULES" -> 4
-                "CONNECT", "SETTINGS", "CONFIG" -> 5
-                else -> 0
-            }
-        }
         activeDest = when (base) {
             "PLATFORM_ADMIN", "SUPER_ADMIN", "ADMIN_CONSOLE" -> {
                 if (state.isPlatformAdmin) PosNavDestination.PLATFORM_ADMIN else PosNavDestination.DASHBOARD
@@ -567,11 +585,9 @@ fun PosAppScaffold(
             "HR_PAYROLL" -> PosNavDestination.HR_PAYROLL
             "FIXED_ASSETS" -> PosNavDestination.FIXED_ASSETS
             "FLEET_PROJECTS" -> PosNavDestination.FLEET_PROJECTS
-            "ENTERPRISE_OPS", "LOYALTY", "SUBSCRIPTIONS", "RISK_CASES", "CASH_COUNTS" -> PosNavDestination.ENTERPRISE_OPS
-            "ENTERPRISE_CONTROL_V4", "BUSINESS_RULES", "PERIOD_CLOSE", "EXCEPTIONS", "APPROVALS", "FEATURE_HEALTH" -> PosNavDestination.ENTERPRISE_CONTROL_V4
-            "ENTERPRISE_V4_STUDIO", "BULK_OPS", "IMPORT_STUDIO", "BI_COPILOT", "PLUGIN_SDK", "COMPLIANCE_CENTER" -> PosNavDestination.ENTERPRISE_V4_STUDIO
             "FINANCE" -> PosNavDestination.FINANCE
             "MPESA_HUB", "MPESA", "MOBILE_MONEY" -> PosNavDestination.MPESA_HUB
+            "FIMIPAY_HUB", "FIMIPAY" -> PosNavDestination.FIMIPAY_HUB
             "TREASURY", "RUNWAY", "CASHFLOW_AUDIT" -> PosNavDestination.TREASURY
             "EXPENSE_TEMPLATES", "EXPENSE_BULK" -> PosNavDestination.EXPENSE_TEMPLATES
             "REPORTS" -> PosNavDestination.REPORTS
@@ -580,12 +596,13 @@ fun PosAppScaffold(
             "DIGITAL_TWIN" -> PosNavDestination.DIGITAL_TWIN
             "PROFIT_PROTECTION" -> PosNavDestination.PROFIT_PROTECTION
             "COMMAND_CENTER" -> PosNavDestination.COMMAND_CENTER
-            "SMS_CENTER", "UPESI_SMS", "SMS" -> PosNavDestination.SMS_CENTER
+            "SMS_CENTER", "SMS", "UPESI_SMS", "UPESI" -> PosNavDestination.SMS_CENTER
             "HEALTH_SCORE", "MARKETPLACE", "HEALTH_MARKET" -> PosNavDestination.HEALTH_MARKET
             "IDENTITY_HUB" -> PosNavDestination.IDENTITY_HUB
             "CREATIVE_STUDIO", "UNIVERSAL_CREATIVE_STUDIO" -> PosNavDestination.CREATIVE_STUDIO
             "CERTIFICATE_STUDIO", "CERTIFICATES" -> PosNavDestination.CERTIFICATE_STUDIO
             "UNIVERSAL_TRUST", "TRUST", "KYC", "KYB", "COMPLIANCE" -> PosNavDestination.UNIVERSAL_TRUST
+            "OMNIA_ACTION_CENTER", "ACTION_CENTER", "OMNIA" -> PosNavDestination.OMNIA_ACTION_CENTER
             "AUTOMATION", "N8N" -> PosNavDestination.AUTOMATION
             "SETTINGS" -> PosNavDestination.SETTINGS
             "INVOICE_TEMPLATES", "TEMPLATES", "INVOICE_THEMES" -> PosNavDestination.INVOICE_TEMPLATES
@@ -593,6 +610,17 @@ fun PosAppScaffold(
             else -> PosNavDestination.DASHBOARD
         }
     }
+
+    val (omniaController, omniaDispatcher) = rememberOmniaActionController(
+        posState = state,
+        suiteState = suiteState,
+        serviceOrders = serviceOrders,
+        posViewModel = viewModel,
+        omniaViewModel = omniaViewModel,
+        hasInternet = hasInternet,
+        hideAmounts = prefs.hideFinancialAmounts,
+        onNavigateRoute = ::navigateByRouteName
+    )
 
     LaunchedEffect(pendingNotificationRoute) {
         val route = pendingNotificationRoute?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
@@ -757,6 +785,7 @@ fun PosAppScaffold(
         }
     }
 
+    CompositionLocalProvider(LocalOmniaActionController provides omniaController) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = true,
@@ -765,9 +794,6 @@ fun PosAppScaffold(
                 GroupedNavigationSidebar(
                     activeDest = activeDest,
                     isPlatformAdmin = state.isPlatformAdmin,
-                    canAccessSmsCenter = state.hasPermission(PosPermission.SMS_VIEW) ||
-                        state.hasPermission(PosPermission.SMS_SEND) ||
-                        state.hasPermission(PosPermission.SMS_MANAGE_SETTINGS),
                     activeBusiness = state.activeBusiness,
                     labelFor = ::labelFor,
                     language = state.language,
@@ -1093,6 +1119,15 @@ fun PosAppScaffold(
                                 expanded = showHeaderMoreMenu,
                                 onDismissRequest = { showHeaderMoreMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (state.language == "sw") "Kituo cha Vitendo (Omnia)" else "Action Center (Omnia)") },
+                                    leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                                    onClick = {
+                                        showHeaderMoreMenu = false
+                                        activeDest = PosNavDestination.OMNIA_ACTION_CENTER
+                                    },
+                                    modifier = Modifier.testTag("omnia_action_center_menu_item")
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Voice Commerce") },
                                     leadingIcon = { Icon(Icons.Filled.Mic, contentDescription = null) },
@@ -1537,9 +1572,6 @@ fun PosAppScaffold(
                         GroupedNavigationSidebar(
                             activeDest = activeDest,
                             isPlatformAdmin = state.isPlatformAdmin,
-                            canAccessSmsCenter = state.hasPermission(PosPermission.SMS_VIEW) ||
-                                state.hasPermission(PosPermission.SMS_SEND) ||
-                                state.hasPermission(PosPermission.SMS_MANAGE_SETTINGS),
                             activeBusiness = state.activeBusiness,
                             labelFor = ::labelFor,
                             language = state.language,
@@ -1619,17 +1651,6 @@ fun PosAppScaffold(
                                 },
                                 onToggleHideAmounts = { hidden ->
                                     scope.launch { prefsStore?.setHideFinancialAmounts(hidden) }
-                                },
-                                onUpdateDashboardWidgets = { next ->
-                                    scope.launch {
-                                        prefsStore?.setDashboardWidgets(
-                                            showFinancialPulse = next.showFinancialPulse,
-                                            showSyncAndBackupHealth = next.showSyncAndBackupHealth,
-                                            showAlertsAndTasks = next.showAlertsAndTasks,
-                                            showBiHighlights = next.showBiHighlights,
-                                            showQuickActions = next.showQuickActions
-                                        )
-                                    }
                                 }
                             )
                             PosNavDestination.MENU -> MenuHubScreen(
@@ -1910,18 +1931,10 @@ fun PosAppScaffold(
                                 initialTab = requestedSmsTab,
                                 onConsumeInitialTab = { requestedSmsTab = 0 }
                             )
-                            PosNavDestination.ENTERPRISE_OPS -> space.altavox.ui.screens.enterprise.EnterpriseOpsHubScreen(
-                                state = state,
-                                onNotify = viewModel::notify
-                            )
-                            PosNavDestination.ENTERPRISE_CONTROL_V4 -> space.altavox.ui.screens.v4.EnterpriseControlV4Screen(
-                                state = state,
-                                onNotify = viewModel::notify
-                            )
-                            PosNavDestination.ENTERPRISE_V4_STUDIO -> space.altavox.ui.screens.v4p1.EnterpriseV4StudioScreen(
-                                state = state,
-                                onNavigateRoute = { route -> navigateByRouteName(route) },
-                                onNotify = viewModel::notify
+                            PosNavDestination.FIMIPAY_HUB -> FimiPayHubScreen(
+                                posState = state,
+                                initialTab = requestedFimiPayTab,
+                                onConsumeInitialTab = { requestedFimiPayTab = 0 }
                             )
                             PosNavDestination.HEALTH_MARKET -> HealthAndMarketplaceScreen(
                                 posState = state,
@@ -1943,9 +1956,15 @@ fun PosAppScaffold(
                             )
                             PosNavDestination.AUTOMATION -> AutomationCenterScreen(
                                 posState = state,
-                                outboxEvents = engineState.outboxEvents,
-                                engineState = engineState,
-                                engineDelegate = viewModel.engines
+                                outboxEvents = engineState.outboxEvents
+                            )
+                            PosNavDestination.OMNIA_ACTION_CENTER -> OmniaActionCenterScreen(
+                                posState = state,
+                                posViewModel = viewModel,
+                                omniaViewModel = omniaViewModel,
+                                dispatcher = omniaDispatcher,
+                                hasInternet = hasInternet,
+                                hideAmounts = prefs.hideFinancialAmounts
                             )
                             PosNavDestination.SETTINGS -> SettingsScreen(
                                 state = state,
@@ -1959,7 +1978,14 @@ fun PosAppScaffold(
                                 onOpenCreativeStudio = { activeDest = PosNavDestination.CREATIVE_STUDIO },
                                 onOpenCertificateStudio = { activeDest = PosNavDestination.CERTIFICATE_STUDIO },
                                 onOpenBusinessProfile = { activeDest = PosNavDestination.BUSINESS_PROFILE },
-                                onOpenSmsCenter = { navigateByRouteName("SMS_CENTER:CONNECT") }
+                                onOpenSmsCenter = {
+                                    requestedSmsTab = 5
+                                    activeDest = PosNavDestination.SMS_CENTER
+                                },
+                                onOpenFimiPayHub = {
+                                    requestedFimiPayTab = 4
+                                    activeDest = PosNavDestination.FIMIPAY_HUB
+                                }
                             )
                             PosNavDestination.INVOICE_TEMPLATES -> InvoiceTemplateSelectionScreen(
                                 state = state,
@@ -2045,8 +2071,7 @@ fun PosAppScaffold(
             onAddProductToCart = { viewModel.addProductToCart(it) },
             onOpenScanner = launchGlobalScanner,
             onShowReceipt = { viewModel.showReceiptPreview(it) },
-            onDismiss = { showSearchDialog = false },
-            suiteState = suiteState
+            onDismiss = { showSearchDialog = false }
         )
     }
 
@@ -2227,6 +2252,14 @@ fun PosAppScaffold(
             }
         )
     }
+    OmniaActionHost(
+        posState = state,
+        omniaViewModel = omniaViewModel,
+        dispatcher = omniaDispatcher,
+        hasInternet = hasInternet,
+        hideAmounts = prefs.hideFinancialAmounts
+    )
+    }
     }
 }
 
@@ -2234,7 +2267,6 @@ fun PosAppScaffold(
 private fun GroupedNavigationSidebar(
     activeDest: PosNavDestination,
     isPlatformAdmin: Boolean,
-    canAccessSmsCenter: Boolean = true,
     activeBusiness: space.altavox.domain.model.Business?,
     labelFor: (PosNavDestination) -> String,
     language: String,
@@ -2260,7 +2292,6 @@ private fun GroupedNavigationSidebar(
         .mapNotNull { group ->
             val items = PosNavDestination.entries.filter { destination ->
                 destination.group == group &&
-                    (destination != PosNavDestination.SMS_CENTER || canAccessSmsCenter) &&
                     (normalizedSearch.isBlank() ||
                         labelFor(destination).contains(normalizedSearch, ignoreCase = true) ||
                         destination.shortTitle.contains(normalizedSearch, ignoreCase = true))
@@ -2471,24 +2502,6 @@ private fun SyncAndOutboxDialog(
     val pendingOutboxEvents = remember(outboxEvents) {
         outboxEvents.filter { it.status != "ACKED" }
     }
-    val syncHealthSnapshot = remember(
-        state.offlineQueue,
-        state.offlineExpenses,
-        outboxEvents,
-        state.catalogImageJobs,
-        state.pendingOfflineTransferCount,
-        state.lastSyncSuccessEpochMs
-    ) {
-        space.altavox.domain.sync.SyncDiagnosticsEngine.summarize(
-            offlineSales = state.offlineQueue,
-            offlineExpenses = state.offlineExpenses,
-            offlineDebtPayments = emptyList(),
-            outboxEvents = outboxEvents,
-            catalogImageJobs = state.catalogImageJobs,
-            stockTransfers = emptyList(),
-            lastSyncSuccessEpochMs = state.lastSyncSuccessEpochMs
-        )
-    }
     val offlineExpensesByPriority = remember(state.offlineExpenses) {
         state.offlineExpenses.sortedBy {
             it.syncStatus == space.altavox.data.local.OfflineSyncStates.SYNCHRONIZED ||
@@ -2511,41 +2524,9 @@ private fun SyncAndOutboxDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isSw) "Foleni & Uchunguzi wa Usawazishaji" else "Sync Diagnostics & Outbox") },
+        title = { Text(if (isSw) "Foleni ya Nje ya Mtandao" else "Offline Queue & Outbox") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = when (syncHealthSnapshot.overallStatus) {
-                        "CRITICAL_BACKLOG" -> posColors.dangerContainer
-                        "ATTENTION_NEEDED" -> posColors.warningContainer
-                        else -> posColors.successContainer
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("sync_diagnostics_summary_card")
-                ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = when (syncHealthSnapshot.overallStatus) {
-                                "CRITICAL_BACKLOG" -> if (isSw) "Hali ya Usawazishaji: Inahitaji Uangalizi" else "Sync Status: Action Required"
-                                "ATTENTION_NEEDED" -> if (isSw) "Hali ya Usawazishaji: Foleni Inasubiri" else "Sync Status: Pending Queue"
-                                else -> if (isSw) "Hali ya Usawazishaji: Safi" else "Sync Status: Healthy"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (isSw) {
-                                "Zinazosubiri: ${syncHealthSnapshot.totalPending} • Hitilafu: ${syncHealthSnapshot.totalFailuresOrDeadLetters} • Uhakiki: ${syncHealthSnapshot.totalReconciliationRequired} • Uhamisho: ${state.pendingOfflineTransferCount}"
-                            } else {
-                                "Pending: ${syncHealthSnapshot.totalPending} • Failed/Dead-letter: ${syncHealthSnapshot.totalFailuresOrDeadLetters} • Review: ${syncHealthSnapshot.totalReconciliationRequired} • Transfers: ${state.pendingOfflineTransferCount}"
-                            },
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                        if (!state.syncErrorMessage.isNullOrBlank()) {
-                            Text(state.syncErrorMessage, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
-                        }
-                    }
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

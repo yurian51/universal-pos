@@ -19,14 +19,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import space.altavox.ui.components.UniversalActionItem
+import space.altavox.ui.components.UniversalActionMenu
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,7 +53,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -58,6 +66,8 @@ import space.altavox.data.local.SmsTemplateEntity
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.sms.SmsCategory
 import space.altavox.domain.sms.SmsDeliveryStatus
+import space.altavox.domain.sms.SmsPartsCalculator
+import space.altavox.domain.sms.SmsTemplateEngine
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
 
@@ -159,12 +169,22 @@ fun SmsHistoryPanel(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             ) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(32.dp), tint = posColors.mutedText)
                     Text(
                         if (isSwahili) "Hakuna rekodi za SMS kwa kichujio hiki." else "No SMS records match this filter.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = posColors.mutedText
                     )
+                    if (statusFilter != "ALL" || searchQuery.isNotBlank()) {
+                        TextButton(onClick = { statusFilter = "ALL"; searchQuery = "" }) {
+                            Text(if (isSwahili) "Ondoa Vichujio" else "Clear Filters")
+                        }
+                    }
                 }
             }
         } else {
@@ -205,13 +225,87 @@ fun SmsHistoryPanel(
                                         color = posColors.mutedText
                                     )
                                 }
-                                Surface(shape = RoundedCornerShape(50), color = badgeColor.copy(alpha = 0.14f)) {
-                                    Text(
-                                        text = if (isSwahili) status.labelSw else status.labelEn,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = badgeColor,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                val clipboard = LocalClipboardManager.current
+                                val retryEligibleMenu = status in setOf(
+                                    SmsDeliveryStatus.LOCALLY_QUEUED,
+                                    SmsDeliveryStatus.AWAITING_RETRY,
+                                    SmsDeliveryStatus.FAILED
+                                ) && rec.category != SmsCategory.OTP.code
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(shape = RoundedCornerShape(50), color = badgeColor.copy(alpha = 0.14f)) {
+                                        Text(
+                                            text = if (isSwahili) status.labelSw else status.labelEn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = badgeColor,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    val menuActions = buildList {
+                                        add(
+                                            UniversalActionItem(
+                                                id = "view_details",
+                                                label = if (isSwahili) "Angalia Maelezo" else "View Audit Details",
+                                                icon = Icons.Filled.Visibility,
+                                                onClick = { detailRecord = rec }
+                                            )
+                                        )
+                                        add(
+                                            UniversalActionItem(
+                                                id = "copy_ref",
+                                                label = if (isSwahili) "Nakili Ref" else "Copy Reference",
+                                                icon = Icons.Filled.ContentCopy,
+                                                onClick = { clipboard.setText(AnnotatedString(rec.reference)) }
+                                            )
+                                        )
+                                        add(
+                                            UniversalActionItem(
+                                                id = "copy_text",
+                                                label = if (isSwahili) "Nakili Ujumbe" else "Copy Message",
+                                                icon = Icons.Filled.ContentCopy,
+                                                onClick = { clipboard.setText(AnnotatedString(rec.messageBody)) }
+                                            )
+                                        )
+                                        if (rec.providerMessageId.isNotBlank() && !status.isTerminal) {
+                                            add(
+                                                UniversalActionItem(
+                                                    id = "refresh_status",
+                                                    label = if (isSwahili) "Kagua Hali" else "Refresh Status",
+                                                    icon = Icons.Filled.Refresh,
+                                                    enabled = !state.isBusy,
+                                                    onClick = { onRefreshStatus(rec.localId) }
+                                                )
+                                            )
+                                        }
+                                        if (canSendSms && retryEligibleMenu) {
+                                            add(
+                                                UniversalActionItem(
+                                                    id = "retry",
+                                                    label = if (isSwahili) "Jaribu Tena (Ref Ileile)" else "Retry (Same Ref)",
+                                                    icon = Icons.Filled.Replay,
+                                                    enabled = !state.isBusy,
+                                                    dividerBefore = true,
+                                                    onClick = { onRetrySameReference(rec.localId) }
+                                                )
+                                            )
+                                        }
+                                        if (canSendSms && status in setOf(SmsDeliveryStatus.FAILED, SmsDeliveryStatus.UNDELIVERED, SmsDeliveryStatus.REJECTED)) {
+                                            add(
+                                                UniversalActionItem(
+                                                    id = "resend",
+                                                    label = if (isSwahili) "Tuma Upya (Ref Mpya)" else "Resend (New Ref)",
+                                                    icon = Icons.Filled.Replay,
+                                                    enabled = !state.isBusy,
+                                                    onClick = { resendTarget = rec }
+                                                )
+                                            )
+                                        }
+                                    }
+                                    UniversalActionMenu(
+                                        actions = menuActions,
+                                        contentDescription = if (isSwahili) "Vitendo vya SMS" else "SMS record actions",
+                                        testTag = "sms_record_menu_${rec.localId}",
+                                        isSwahili = isSwahili
                                     )
                                 }
                             }
@@ -301,11 +395,12 @@ fun SmsHistoryPanel(
     }
 
     detailRecord?.let { rec ->
+        val clipboard = LocalClipboardManager.current
         AlertDialog(
             onDismissRequest = { detailRecord = null },
-            title = { Text("SMS Audit Details") },
+            title = { Text(if (isSwahili) "Maelezo ya Ukaguzi wa SMS" else "SMS Audit Details") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Recipient: ${rec.recipientPhone}", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.bodySmall)
                     Text("Status: ${rec.status} (UPESI raw: ${rec.providerStatusRaw.ifBlank { "-" }})", style = MaterialTheme.typography.bodySmall)
                     Text("Reference: ${rec.reference}", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelSmall)
@@ -318,6 +413,18 @@ fun SmsHistoryPanel(
                     }
                     Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
                         Text(rec.messageBody, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(rec.reference)) }) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy reference", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isSwahili) "Nakili Ref" else "Copy Ref")
+                        }
+                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(rec.messageBody)) }) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy message", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isSwahili) "Nakili SMS" else "Copy Text")
+                        }
                     }
                 }
             },
@@ -344,9 +451,27 @@ fun SmsTemplatesAndAutomationPanel(
     onSaveAutomationRule: (SmsAutomationRuleEntity) -> Unit
 ) {
     val posColors = LocalPosColors.current
+    val clipboard = LocalClipboardManager.current
     var editingTemplate by remember { mutableStateOf<SmsTemplateEntity?>(null) }
     var showTemplateDialog by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<SmsAutomationRuleEntity?>(null) }
+    var templateSearchQuery by remember { mutableStateOf("") }
+    var onlyActiveTemplates by remember { mutableStateOf(false) }
+
+    val filteredTemplates = remember(state.templates, templateSearchQuery, onlyActiveTemplates) {
+        val q = templateSearchQuery.trim()
+        state.templates.filter { tpl ->
+            val activeOk = !onlyActiveTemplates || tpl.isActive
+            val queryOk = q.isBlank() ||
+                tpl.code.contains(q, ignoreCase = true) ||
+                tpl.titleEn.contains(q, ignoreCase = true) ||
+                tpl.titleSw.contains(q, ignoreCase = true) ||
+                tpl.bodyEn.contains(q, ignoreCase = true) ||
+                tpl.bodySw.contains(q, ignoreCase = true) ||
+                tpl.category.contains(q, ignoreCase = true)
+            activeOk && queryOk
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -466,7 +591,31 @@ fun SmsTemplatesAndAutomationPanel(
                     }
                 }
 
-                state.templates.forEach { tpl ->
+                OutlinedTextField(
+                    value = templateSearchQuery,
+                    onValueChange = { templateSearchQuery = it },
+                    label = { Text(if (isSwahili) "Tafuta templeti..." else "Search templates by code, title, body...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("sms_template_search")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !onlyActiveTemplates,
+                        onClick = { onlyActiveTemplates = false },
+                        label = { Text(if (isSwahili) "Zote (${state.templates.size})" else "All (${state.templates.size})") }
+                    )
+                    FilterChip(
+                        selected = onlyActiveTemplates,
+                        onClick = { onlyActiveTemplates = true },
+                        label = { Text(if (isSwahili) "Zilizo Hai" else "Active Only") }
+                    )
+                }
+
+                filteredTemplates.forEach { tpl ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -492,24 +641,106 @@ fun SmsTemplatesAndAutomationPanel(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                Row {
-                                    IconButton(
-                                        enabled = canManageTemplates,
-                                        onClick = { editingTemplate = tpl; showTemplateDialog = true }
-                                    ) {
-                                        Icon(Icons.Filled.Edit, contentDescription = "Edit template")
-                                    }
-                                    if (!tpl.isSystemProtected) {
-                                        IconButton(
-                                            enabled = canManageTemplates,
-                                            onClick = { onDeleteTemplate(tpl.id) }
-                                        ) {
-                                            Icon(Icons.Filled.DeleteOutline, contentDescription = "Delete template", tint = posColors.danger)
+                                val tplActions = buildList {
+                                    if (canManageTemplates) {
+                                        add(
+                                            UniversalActionItem(
+                                                id = "edit",
+                                                label = if (isSwahili) "Hariri" else "Edit",
+                                                icon = Icons.Filled.Edit,
+                                                onClick = { editingTemplate = tpl; showTemplateDialog = true }
+                                            )
+                                        )
+                                        add(
+                                            UniversalActionItem(
+                                                id = "duplicate",
+                                                label = if (isSwahili) "Nakili Templeti (Duplicate)" else "Duplicate Template",
+                                                icon = Icons.Filled.ContentCopy,
+                                                onClick = {
+                                                    val copyCode = "${tpl.code}_COPY_${UUID.randomUUID().toString().take(3).uppercase()}"
+                                                    onSaveTemplate(
+                                                        tpl.copy(
+                                                            id = "${businessId}_${copyCode}_${UUID.randomUUID().toString().take(5)}",
+                                                            code = copyCode,
+                                                            titleEn = "${tpl.titleEn} (Copy)",
+                                                            titleSw = "${tpl.titleSw} (Nakala)",
+                                                            isSystemProtected = false,
+                                                            updatedByUid = actorUid,
+                                                            updatedEpochMs = System.currentTimeMillis()
+                                                        )
+                                                    )
+                                                }
+                                            )
+                                        )
+                                        if (!tpl.isSystemProtected) {
+                                            add(
+                                                UniversalActionItem(
+                                                    id = "toggle_active",
+                                                    label = if (tpl.isActive) {
+                                                        if (isSwahili) "Zima Templeti" else "Deactivate"
+                                                    } else {
+                                                        if (isSwahili) "Washa Templeti" else "Activate"
+                                                    },
+                                                    icon = Icons.Filled.Sync,
+                                                    onClick = {
+                                                        onSaveTemplate(
+                                                            tpl.copy(
+                                                                isActive = !tpl.isActive,
+                                                                updatedByUid = actorUid,
+                                                                updatedEpochMs = System.currentTimeMillis()
+                                                            )
+                                                        )
+                                                    }
+                                                )
+                                            )
                                         }
                                     }
+                                    add(
+                                        UniversalActionItem(
+                                            id = "copy_body",
+                                            label = if (isSwahili) "Nakili Maandishi" else "Copy Template Text",
+                                            icon = Icons.Filled.ContentCopy,
+                                            onClick = {
+                                                val body = if (isSwahili) tpl.bodySw else tpl.bodyEn
+                                                clipboard.setText(AnnotatedString(body))
+                                            }
+                                        )
+                                    )
+                                    if (canManageTemplates && !tpl.isSystemProtected) {
+                                        add(
+                                            UniversalActionItem(
+                                                id = "delete",
+                                                label = if (isSwahili) "Futa Templeti" else "Delete Template",
+                                                icon = Icons.Filled.DeleteOutline,
+                                                isDestructive = true,
+                                                dividerBefore = true,
+                                                confirmTitle = if (isSwahili) "Futa Templeti?" else "Delete Template?",
+                                                confirmMessage = if (isSwahili) {
+                                                    "Una uhakika unataka kufuta templeti '${tpl.code}'?"
+                                                } else {
+                                                    "Are you sure you want to delete template '${tpl.code}'?"
+                                                },
+                                                onClick = { onDeleteTemplate(tpl.id) }
+                                            )
+                                        )
+                                    }
                                 }
+                                UniversalActionMenu(
+                                    actions = tplActions,
+                                    contentDescription = if (isSwahili) "Vitendo vya templeti" else "Template actions",
+                                    testTag = "sms_template_menu_${tpl.code}",
+                                    isSwahili = isSwahili
+                                )
                             }
-                            Text(if (isSwahili) tpl.bodySw else tpl.bodyEn, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            val activeBody = if (isSwahili) tpl.bodySw else tpl.bodyEn
+                            val bodyMetrics = remember(activeBody) { SmsPartsCalculator.calculate(activeBody) }
+                            val catInfo = SmsCategory.fromCode(tpl.category)
+                            Text(activeBody, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
+                            Text(
+                                text = "${if (isSwahili) catInfo.labelSw else catInfo.labelEn} • ${if (tpl.isActive) (if (isSwahili) "Hai" else "Active") else (if (isSwahili) "Imezimwa" else "Inactive")} • ${bodyMetrics.encoding.name} • ~${bodyMetrics.partsCount} part(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (tpl.isActive) MaterialTheme.colorScheme.primary else posColors.mutedText
+                            )
                         }
                     }
                 }
@@ -525,10 +756,28 @@ fun SmsTemplatesAndAutomationPanel(
         var categoryInput by remember(existing?.id) { mutableStateOf(existing?.category ?: SmsCategory.CUSTOM.code) }
         var bodyEnInput by remember(existing?.id) { mutableStateOf(existing?.bodyEn.orEmpty()) }
         var bodySwInput by remember(existing?.id) { mutableStateOf(existing?.bodySw.orEmpty()) }
+        var insertTargetSw by remember(existing?.id) { mutableStateOf(isSwahili) }
+
+        val previewBodyRaw = if (insertTargetSw) bodySwInput.ifBlank { bodyEnInput } else bodyEnInput
+        val previewRendered = remember(previewBodyRaw, insertTargetSw) {
+            SmsTemplateEngine.samplePreview(previewBodyRaw, isSwahili = insertTargetSw)
+        }
+        val previewMetrics = remember(previewRendered) { SmsPartsCalculator.calculate(previewRendered) }
+        val validationResult = remember(previewBodyRaw, existing?.isSystemProtected) {
+            SmsTemplateEngine.validateTemplate(previewBodyRaw, existing?.isSystemProtected == true)
+        }
 
         AlertDialog(
             onDismissRequest = { showTemplateDialog = false },
-            title = { Text(if (existing == null) "Create SMS Template" else "Edit ${existing.code}") },
+            title = {
+                Text(
+                    if (existing == null) {
+                        if (isSwahili) "Unda Templeti ya SMS" else "Create SMS Template"
+                    } else {
+                        if (isSwahili) "Hariri ${existing.code}" else "Edit ${existing.code}"
+                    }
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -538,10 +787,36 @@ fun SmsTemplatesAndAutomationPanel(
                         enabled = existing == null,
                         value = codeInput,
                         onValueChange = { codeInput = it.uppercase().replace(' ', '_').take(32) },
-                        label = { Text("Template Code") },
+                        label = { Text(if (isSwahili) "Msimbo wa Templeti" else "Template Code") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("sms_tpl_code_input")
                     )
+                    if (existing == null) {
+                        Text(
+                            if (isSwahili) "Aina ya Ujumbe" else "Category",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                SmsCategory.CUSTOM,
+                                SmsCategory.DEBT_REMINDER,
+                                SmsCategory.PAYMENT_CONFIRMATION,
+                                SmsCategory.INVOICE_NOTIFICATION,
+                                SmsCategory.SALES_RECEIPT,
+                                SmsCategory.WELCOME
+                            ).forEach { cat ->
+                                FilterChip(
+                                    selected = categoryInput == cat.code,
+                                    onClick = { categoryInput = cat.code },
+                                    label = { Text(if (isSwahili) cat.labelSw else cat.labelEn) }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = titleEnInput,
                         onValueChange = { titleEnInput = it },
@@ -556,27 +831,105 @@ fun SmsTemplatesAndAutomationPanel(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (isSwahili) "Ingiza alama kwenye:" else "Insert variable into:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                        FilterChip(
+                            selected = !insertTargetSw,
+                            onClick = { insertTargetSw = false },
+                            label = { Text("EN") }
+                        )
+                        FilterChip(
+                            selected = insertTargetSw,
+                            onClick = { insertTargetSw = true },
+                            label = { Text("SW") }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SmsTemplateEngine.AVAILABLE_VARIABLES.forEach { variable ->
+                            AssistChip(
+                                onClick = {
+                                    val token = "{{$variable}}"
+                                    if (insertTargetSw) {
+                                        bodySwInput = if (bodySwInput.isBlank() || bodySwInput.endsWith(" ")) "$bodySwInput$token" else "$bodySwInput $token"
+                                    } else {
+                                        bodyEnInput = if (bodyEnInput.isBlank() || bodyEnInput.endsWith(" ")) "$bodyEnInput$token" else "$bodyEnInput $token"
+                                    }
+                                },
+                                label = { Text("{{$variable}}", fontFamily = JetBrainsMonoFamily) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = bodyEnInput,
-                        onValueChange = { bodyEnInput = it },
+                        onValueChange = { bodyEnInput = it; insertTargetSw = false },
                         label = { Text("Body (English)") },
                         minLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("sms_tpl_body_en_input")
                     )
                     OutlinedTextField(
                         value = bodySwInput,
-                        onValueChange = { bodySwInput = it },
+                        onValueChange = { bodySwInput = it; insertTargetSw = true },
                         label = { Text("Body (Kiswahili)") },
                         minLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("sms_tpl_body_sw_input")
                     )
+                    if (validationResult.errors.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = posColors.danger.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                validationResult.errors.forEach { err ->
+                                    Text(err, style = MaterialTheme.typography.labelSmall, color = posColors.danger)
+                                }
+                            }
+                        }
+                    }
+                    if (validationResult.warnings.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = posColors.warning.copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                validationResult.warnings.forEach { warn ->
+                                    Text(warn, style = MaterialTheme.typography.labelSmall, color = posColors.warning)
+                                }
+                            }
+                        }
+                    }
+                    if (previewBodyRaw.isNotBlank()) {
+                        Text(
+                            if (isSwahili) "Mfano wa mwonekano (${if (insertTargetSw) "SW" else "EN"}):" else "Sample preview (${if (insertTargetSw) "SW" else "EN"}):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = posColors.mutedText
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(previewRendered, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                        }
+                        SmsPartsMeterCard(metrics = previewMetrics, isSwahili = isSwahili)
+                    }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = codeInput.isNotBlank() && bodyEnInput.isNotBlank(),
+                    enabled = codeInput.isNotBlank() && (bodyEnInput.isNotBlank() || bodySwInput.isNotBlank()) && validationResult.isValid,
                     onClick = {
                         showTemplateDialog = false
+                        val safeEn = bodyEnInput.ifBlank { bodySwInput }
+                        val safeSw = bodySwInput.ifBlank { bodyEnInput }
                         onSaveTemplate(
                             SmsTemplateEntity(
                                 id = existing?.id ?: "${businessId}_${codeInput.trim()}_${UUID.randomUUID().toString().take(6)}",
@@ -585,15 +938,16 @@ fun SmsTemplatesAndAutomationPanel(
                                 titleEn = titleEnInput.ifBlank { codeInput },
                                 titleSw = titleSwInput.ifBlank { titleEnInput.ifBlank { codeInput } },
                                 category = existing?.category ?: categoryInput,
-                                bodyEn = bodyEnInput,
-                                bodySw = bodySwInput.ifBlank { bodyEnInput },
+                                bodyEn = safeEn,
+                                bodySw = safeSw,
                                 isSystemProtected = existing?.isSystemProtected ?: false,
                                 isActive = true,
                                 updatedByUid = actorUid,
                                 updatedEpochMs = System.currentTimeMillis()
                             )
                         )
-                    }
+                    },
+                    modifier = Modifier.testTag("sms_tpl_save_button")
                 ) { Text(if (isSwahili) "Hifadhi" else "Save") }
             },
             dismissButton = {

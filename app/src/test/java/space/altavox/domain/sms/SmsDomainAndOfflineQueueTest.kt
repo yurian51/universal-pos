@@ -149,6 +149,77 @@ class SmsDomainAndOfflineQueueTest {
 
         val incomplete = SmsTemplateEngine.render(spec.bodyEn, mapOf("customer_name" to "Asha"))
         assertTrue("amount" in SmsTemplateEngine.extractUnresolvedPlaceholders(incomplete))
+
+        // Bi-directional snake_case <-> camelCase alias resolution
+        val aliasRendered = SmsTemplateEngine.render(
+            "Hello {customerName} from {businessName}, ref {invoiceRef}, due {dueDate}, left {remainingQty}.",
+            mapOf(
+                "customer_name" to "Neema",
+                "business_name" to "Altavox Books",
+                "invoice_number" to "INV-88",
+                "due_date" to "2026-12-31",
+                "qty" to "4"
+            )
+        )
+        assertEquals(
+            "Hello Neema from Altavox Books, ref INV-88, due 2026-12-31, left 4.",
+            aliasRendered
+        )
+        assertTrue(SmsTemplateEngine.extractUnresolvedPlaceholders(aliasRendered).isEmpty())
+
+        // Live sample preview produces fully populated text with zero unresolved placeholders
+        val previewSw = SmsTemplateEngine.samplePreview(
+            templateBody = spec.bodySw,
+            businessName = "Duka Langu",
+            currency = "TZS",
+            isSwahili = true
+        )
+        assertTrue(previewSw.contains("Duka Langu"))
+        assertTrue(SmsTemplateEngine.extractUnresolvedPlaceholders(previewSw).isEmpty())
+
+        // Double-brace, fallback values, first-name extraction & sensitive-variable blocking
+        val doubleBrace = SmsTemplateEngine.render(
+            "Hello {{customer_first_name|Friend}}, order {{order_number}} paid {{currency}} {{payment_amount}}. Leak={{secret_key}}",
+            mapOf(
+                "customer_name" to "Asha Mwita",
+                "order_number" to "ORD-12",
+                "currency" to "TZS",
+                "amount" to "35,000",
+                "secret_key" to "sk_live_hidden"
+            )
+        )
+        assertEquals(
+            "Hello Asha, order ORD-12 paid TZS 35,000. Leak=[REDACTED]",
+            doubleBrace
+        )
+        assertEquals(
+            "Hi Valued Customer!",
+            SmsTemplateEngine.render("Hi {{customer_first_name|Valued Customer}}!", emptyMap())
+        )
+        val blockedVal = SmsTemplateEngine.validateTemplate("Your pin is {{password}}")
+        assertFalse(blockedVal.isValid)
+        assertTrue("password" in blockedVal.blockedSensitiveVariables)
+        val unbalancedVal = SmsTemplateEngine.validateTemplate("Hello {{customer_name}")
+        assertFalse(unbalancedVal.isValid)
+    }
+
+    @Test
+    fun bulkRecipientParserNormalizesDeduplicatesAndReportsInvalidRows() {
+        val raw = """
+            Name,Phone
+            Asha, 0712345678
+            Asha Dup, +255 712 345 678
+            0655112233, Baraka
+            0754998877, 0754998877
+            bad-number-123
+        """.trimIndent()
+        val parsed = SmsRecipientParser.parseAndDeduplicate(raw)
+        assertEquals(3, parsed.validRecipients.size)
+        assertEquals(2, parsed.duplicateCount)
+        assertEquals(listOf("bad-number-123"), parsed.invalidEntries)
+        assertEquals("255712345678", parsed.validRecipients[0].phoneNormalized)
+        assertEquals("Asha", parsed.validRecipients[0].displayName)
+        assertEquals("Baraka", parsed.validRecipients[1].displayName)
     }
 
     @Test

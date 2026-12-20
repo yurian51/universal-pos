@@ -156,7 +156,60 @@ object CloudReadinessDiagnostics {
             )
         )
 
-        val smsSteps = listOf(
+        val isDirectUpesi = space.altavox.data.sms.UpesiSmsGatewayClient.isDirectUpesiUrl(smsBackendUrl)
+
+        val smsSteps = if (isDirectUpesi) {
+            listOf(
+                CloudSetupChecklistItem(
+                    id = "sms_url",
+                    titleEn = "1. UPESI Direct API Endpoint",
+                    titleSw = "1. Anuani ya UPESI Direct API",
+                    detailEn = "HTTPS endpoint https://upesisms.com/v1 selected.",
+                    detailSw = "Anuani ya HTTPS https://upesisms.com/v1 imechaguliwa.",
+                    state = if (validHttpsUrl) SetupStepState.COMPLETED else SetupStepState.ACTION_REQUIRED
+                ),
+                CloudSetupChecklistItem(
+                    id = "sms_auth",
+                    titleEn = "2. Save & Verify UPESI API Key",
+                    titleSw = "2. Hifadhi & Thibitisha UPESI API Key",
+                    detailEn = if (smsConnected) {
+                        "Verified against /v1/me. Key is encrypted locally using Android Keystore (AES-256-GCM)."
+                    } else {
+                        "Paste your key from upesisms.com -> API & developers -> API keys and tap Save & Verify Live."
+                    },
+                    detailSw = if (smsConnected) {
+                        "Imethibitishwa kupitia /v1/me. Ufunguo umesimbwa kwenye Android Keystore (AES-256-GCM)."
+                    } else {
+                        "Bandika ufunguo wako kutoka upesisms.com -> API keys kisha gusa Hifadhi na Thibitisha."
+                    },
+                    state = if (smsConnected) SetupStepState.COMPLETED else SetupStepState.ACTION_REQUIRED
+                ),
+                CloudSetupChecklistItem(
+                    id = "sms_sender",
+                    titleEn = "3. Verify Sender ID & Offline SMS Queue",
+                    titleSw = "3. Thibitisha Sender ID & Foleni ya SMS",
+                    detailEn = when {
+                        smsSendingPaused -> "UPESI sending paused (503). New messages remain queued in Room ($queuedSmsCount waiting)."
+                        smsConnected && smsDefaultSenderId.isNotBlank() ->
+                            "Default Sender ID \"$smsDefaultSenderId\" ready. Offline messages queue automatically."
+                        smsConnected -> "Select an approved Sender ID and run a live test SMS."
+                        else -> "Offline SMS messages stay safely queued in Room ($queuedSmsCount waiting) until verified."
+                    },
+                    detailSw = when {
+                        smsSendingPaused -> "Utumaji wa UPESI umesimamishwa (503). Ujumbe unabaki kwenye foleni ($queuedSmsCount unasubiri)."
+                        smsConnected && smsDefaultSenderId.isNotBlank() ->
+                            "Sender ID \"$smsDefaultSenderId\" iko tayari. Ujumbe wa nje ya mtandao unahifadhiwa kwenye foleni."
+                        smsConnected -> "Chagua Sender ID iliyoidhinishwa na tuma SMS ya majaribio."
+                        else -> "SMS za nje ya mtandao zinahifadhiwa salama kwenye Room ($queuedSmsCount zinasubiri) hadi ziunganishwe."
+                    },
+                    state = when {
+                        smsSendingPaused -> SetupStepState.OFFLINE_PAUSED
+                        smsConnected && smsDefaultSenderId.isNotBlank() -> SetupStepState.COMPLETED
+                        else -> SetupStepState.ACTION_REQUIRED
+                    }
+                )
+            )
+        } else listOf(
             CloudSetupChecklistItem(
                 id = "sms_url",
                 titleEn = "1. Deploy Cloud Run Gateway URL",

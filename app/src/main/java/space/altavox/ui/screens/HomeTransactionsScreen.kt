@@ -78,6 +78,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import space.altavox.domain.omnia.OmniaIds
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -172,8 +175,6 @@ fun HomeTransactionsScreen(
     val dateFormat = biz?.dateFormat ?: "DD/MM/YYYY"
     val timeFormat = biz?.timeFormat ?: "24H"
     val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-    var actionSaleTarget by remember { mutableStateOf<Sale?>(null) }
-    var actionExpenseTarget by remember { mutableStateOf<Expense?>(null) }
     val printerController = rememberSeamlessReceiptPrinter(
         preferredPrinterAddress = prefs.preferredPrinterAddress,
         preferredPrinterName = prefs.preferredPrinterName,
@@ -731,8 +732,7 @@ fun HomeTransactionsScreen(
                                         }
                                     },
                                     onRefund = { refundPromptSale = row.sale },
-                                    onRecordPayment = { paymentPromptSale = row.sale },
-                                    onOpenActionCenter = { actionSaleTarget = row.sale }
+                                    onRecordPayment = { paymentPromptSale = row.sale }
                                 )
                                 is UnifiedTxRow.PurchaseRow -> PurchaseTransactionCard(
                                     po = row.po,
@@ -759,8 +759,7 @@ fun HomeTransactionsScreen(
                                         val num = row.expense.expenseNumber.ifBlank { row.expense.id.take(8) }
                                         val msg = "${biz?.name ?: "Universal POS"} Expense $num\n${row.expense.title} (${row.expense.category})\nAmount: ${MoneyFormatter.format(row.expense.amountMinor, currency)}"
                                         ReceiptAndExportHelper.shareWhatsAppOrReminder(context, "", "Expense $num", msg)
-                                    },
-                                    onOpenActionCenter = { actionExpenseTarget = row.expense }
+                                    }
                                 )
                             }
                         }
@@ -801,60 +800,6 @@ fun HomeTransactionsScreen(
                 .navigationBarsPadding()
                 .padding(16.dp)
                 .testTag("home_fab_add_new_sale")
-        )
-    }
-
-    actionSaleTarget?.let { target ->
-        val receiptNo = target.receiptNumber.ifBlank { target.id.take(8) }
-        val snap = org.json.JSONObject().apply {
-            put("id", target.id)
-            put("receiptNumber", receiptNo)
-            put("customerName", target.customerName)
-            put("totalMinor", target.totalMinor)
-            put("paidMinor", target.paidMinor)
-            put("dueAmountMinor", target.dueAmountMinor)
-            put("status", target.status)
-            put("paymentSummary", target.paymentSummary)
-            put("cashierName", target.cashierName)
-            put("itemCount", target.items.size)
-        }.toString()
-        space.altavox.ui.screens.actions.GenericRecordActionSheetHost(
-            recordType = space.altavox.domain.actions.ActionRecordType.SALE,
-            recordId = target.id,
-            title = "Sale #$receiptNo",
-            subtitle = "${target.customerName.ifBlank { "Walk-in" }} • ${MoneyFormatter.format(target.totalMinor, currency)}",
-            snapshotJson = snap,
-            shareSummaryText = "Sale #$receiptNo\nCustomer: ${target.customerName.ifBlank { "Walk-in" }}\nTotal: ${MoneyFormatter.format(target.totalMinor, currency)}\nStatus: ${target.status}",
-            state = state,
-            isSw = state.language == "sw",
-            onNotify = viewModel::notify,
-            onDismiss = { actionSaleTarget = null }
-        )
-    }
-
-    actionExpenseTarget?.let { target ->
-        val expNo = target.expenseNumber.ifBlank { target.id.take(8) }
-        val snap = org.json.JSONObject().apply {
-            put("id", target.id)
-            put("expenseNumber", expNo)
-            put("title", target.title)
-            put("firmName", target.firmName)
-            put("category", target.category)
-            put("amountMinor", target.amountMinor)
-            put("paymentMethod", target.paymentMethod)
-            put("expenseDateIso", target.expenseDateIso)
-        }.toString()
-        space.altavox.ui.screens.actions.GenericRecordActionSheetHost(
-            recordType = space.altavox.domain.actions.ActionRecordType.EXPENSE,
-            recordId = target.id,
-            title = "Expense #$expNo",
-            subtitle = "${target.title} • ${MoneyFormatter.format(target.amountMinor, currency)}",
-            snapshotJson = snap,
-            shareSummaryText = "Expense #$expNo\n${target.title} (${target.category})\nAmount: ${MoneyFormatter.format(target.amountMinor, currency)}",
-            state = state,
-            isSw = state.language == "sw",
-            onNotify = viewModel::notify,
-            onDismiss = { actionExpenseTarget = null }
         )
     }
 
@@ -1113,11 +1058,9 @@ private fun SaleTransactionCard(
     isSwahili: Boolean,
     onShareInvoice: (InvoiceShareFormat, UniversalInvoiceTemplateStyle) -> Unit,
     onRefund: () -> Unit,
-    onRecordPayment: () -> Unit,
-    onOpenActionCenter: () -> Unit
+    onRecordPayment: () -> Unit
 ) {
     val posColors = LocalPosColors.current
-    var showMore by remember { mutableStateOf(false) }
     var showShareFormats by remember { mutableStateOf(false) }
     val defaultTemplateStyle = remember(defaultTemplateCode) {
         UniversalInvoiceTemplateStyle.fromCode(defaultTemplateCode)
@@ -1201,28 +1144,20 @@ private fun SaleTransactionCard(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPrint) { Icon(Icons.Filled.Print, contentDescription = "Print invoice") }
-                    Box {
-                        IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More options") }
-                        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Share receipt") },
-                                onClick = {
-                                    showMore = false
-                                    selectedTemplateStyle = defaultTemplateStyle
-                                    showShareFormats = true
-                                }
-                            )
-                            DropdownMenuItem(text = { Text("View Receipt / PDF") }, onClick = { showMore = false; onViewReceipt() })
-                            if (balanceDueMinor > 0L && sale.customerId.isNotBlank()) {
-                                DropdownMenuItem(text = { Text("Record Payment-In") }, onClick = { showMore = false; onRecordPayment() })
-                            }
-                            DropdownMenuItem(text = { Text("Return / Credit Note") }, onClick = { showMore = false; onRefund() })
-                            DropdownMenuItem(
-                                text = { Text(if (isSwahili) "Kituo cha Vitendo & Historia" else "Action Center & Audit") },
-                                onClick = { showMore = false; onOpenActionCenter() }
-                            )
-                        }
-                    }
+                    UniversalActionMenuButton(
+                        record = sale.toOmniaRef(currency),
+                        contentDescription = "More options",
+                        localHandlers = mapOf(
+                            OmniaIds.SALE_SHARE_RECEIPT to {
+                                selectedTemplateStyle = defaultTemplateStyle
+                                showShareFormats = true
+                            },
+                            OmniaIds.SALE_VIEW_RECEIPT to onViewReceipt,
+                            OmniaIds.SALE_PRINT_RECEIPT to onPrint,
+                            OmniaIds.SALE_COLLECT_PAYMENT to onRecordPayment,
+                            OmniaIds.SALE_REFUND to onRefund
+                        )
+                    )
                 }
             }
         }
@@ -1296,7 +1231,6 @@ private fun PurchaseTransactionCard(
     onRecordPaymentOut: () -> Unit
 ) {
     val posColors = LocalPosColors.current
-    var showMore by remember { mutableStateOf(false) }
     var showReceiveConfirmation by remember(po.id) { mutableStateOf(false) }
 
     Card(
@@ -1339,22 +1273,16 @@ private fun PurchaseTransactionCard(
             HorizontalDivider(color = posColors.border)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Status: ${po.status}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share purchase") }
-                    Box {
-                        IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More purchase actions") }
-                        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                            if (po.status != "RECEIVED" && po.status != "CANCELLED") {
-                                DropdownMenuItem(
-                                    text = { Text("Receive Goods (GRN)") },
-                                    onClick = { showMore = false; showReceiveConfirmation = true }
-                                )
-                            }
-                            if (po.balanceMinor > 0L) {
-                                DropdownMenuItem(text = { Text("Record Payment-Out") }, onClick = { showMore = false; onRecordPaymentOut() })
-                            }
-                        }
-                    }
+                    UniversalActionMenuButton(
+                        record = po.toOmniaRef(currency),
+                        contentDescription = "More purchase actions",
+                        localHandlers = mapOf(
+                            OmniaIds.PO_RECEIVE_GOODS to { showReceiveConfirmation = true },
+                            OmniaIds.PO_OPEN_PAYMENTS to onRecordPaymentOut
+                        )
+                    )
                 }
             }
         }
@@ -1381,8 +1309,7 @@ private fun ExpenseTransactionCard(
     timezone: String,
     dateFormat: String,
     timeFormat: String,
-    onShare: () -> Unit,
-    onOpenActionCenter: () -> Unit
+    onShare: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     val number = expense.expenseNumber.ifBlank { expense.id.take(8).uppercase() }
@@ -1407,15 +1334,7 @@ private fun ExpenseTransactionCard(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${expense.paymentMethod}${if (expense.taxEnabled) " · Tax Incl." else ""}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share expense") }
-                    IconButton(
-                        onClick = onOpenActionCenter,
-                        modifier = Modifier.testTag("expense_action_center_${expense.id}")
-                    ) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Open expense action center")
-                    }
-                }
+                IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share expense") }
             }
         }
     }

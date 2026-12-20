@@ -1,6 +1,10 @@
 package space.altavox.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,7 +29,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -200,4 +211,62 @@ fun ClearSearchIconButton(
             modifier = Modifier.size(18.dp)
         )
     }
+}
+
+/**
+ * Returns a [State] holding a draw-layer scale factor that plays a smooth, restrained
+ * directional pulse whenever checkout items are added or removed:
+ * - Scales briefly up to [increasePeak] when the total or item count increases.
+ * - Scales briefly down to [decreaseDip] when the total or item count decreases.
+ * - Springs smoothly back to `1f` without animating on initial composition.
+ *
+ * Read [State.value] strictly inside `Modifier.graphicsLayer { ... }` so animation
+ * ticks never trigger recomposition or text re-layout.
+ */
+@Composable
+fun rememberCheckoutTotalScaleState(
+    totalMinor: Long,
+    itemCount: Int = 0,
+    unitsKey: String = "",
+    increasePeak: Float = 1.10f,
+    decreaseDip: Float = 0.92f
+): State<Float> {
+    val scale = remember { Animatable(1f) }
+    var previousTotal by remember { mutableLongStateOf(totalMinor) }
+    var previousCount by remember { mutableIntStateOf(itemCount) }
+    var previousUnits by remember { mutableStateOf(unitsKey) }
+
+    LaunchedEffect(totalMinor, itemCount, unitsKey) {
+        val totalChanged = totalMinor != previousTotal
+        val countChanged = itemCount != previousCount
+        val unitsChanged = unitsKey != previousUnits
+        if (!totalChanged && !countChanged && !unitsChanged) return@LaunchedEffect
+
+        val increased = when {
+            totalChanged -> totalMinor > previousTotal
+            countChanged -> itemCount > previousCount
+            else -> {
+                val curr = unitsKey.toBigDecimalOrNull()
+                val prev = previousUnits.toBigDecimalOrNull()
+                if (curr != null && prev != null) curr >= prev else true
+            }
+        }
+        previousTotal = totalMinor
+        previousCount = itemCount
+        previousUnits = unitsKey
+
+        scale.animateTo(
+            targetValue = if (increased) increasePeak else decreaseDip,
+            animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing)
+        )
+        scale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    }
+
+    return scale.asState()
 }

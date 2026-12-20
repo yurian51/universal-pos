@@ -53,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import java.time.ZoneId
 import space.altavox.data.local.OfflineDebtPaymentQueueEntity
 import space.altavox.domain.finance.CustomerDebtEngine
@@ -366,6 +368,13 @@ fun CustomerDebtCommandPanel(
                                     }
                                 )
                             }
+                            UniversalActionMenuButton(
+                                record = cust.toOmniaRef(
+                                    currency = currency,
+                                    asDebtor = true,
+                                    authoritativeBalanceMinor = summary.authoritativeOutstandingMinor
+                                )
+                            )
                         }
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

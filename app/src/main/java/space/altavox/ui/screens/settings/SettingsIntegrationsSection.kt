@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -44,6 +45,7 @@ import space.altavox.ui.theme.LocalPosColors
 internal fun SettingsIntegrationsTab(
     state: PosUiState,
     onOpenSmsCenter: () -> Unit,
+    onOpenFimiPayHub: () -> Unit = {},
     onAddProvider: () -> Unit,
     onEditProvider: (IntegrationConnection) -> Unit,
     onDeleteProvider: (IntegrationConnection) -> Unit
@@ -125,6 +127,44 @@ internal fun SettingsIntegrationsTab(
                     modifier = Modifier.testTag("open_upesi_sms_setup_button")
                 ) {
                     Text(if (isSwahili) "Fungua Mipangilio ya UPESI SMS" else "Open UPESI SMS Setup")
+                }
+            }
+        }
+
+        // FimiPay Payment Gateway Card
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Payments, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        if (isSwahili) "FimiPay (Lango la Malipo)" else "FimiPay Payment Gateway",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    if (isSwahili) {
+                        "Pokea malipo ya M-Pesa, Airtel Money, Mixx by Yas, HaloPesa, Benki & Kadi. Uthibitishaji hufanywa kwenye seva pekee."
+                    } else {
+                        "Collect M-Pesa, Airtel Money, Mixx by Yas, HaloPesa, Bank & Card payments. Secret keys stay strictly server-side with HMAC webhook verification."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = posColors.mutedText
+                )
+                Button(
+                    enabled = state.activeBusiness != null &&
+                        (state.hasPermission(PosPermission.FIMIPAY_MANAGE_SETTINGS) || state.hasPermission(PosPermission.FIMIPAY_VIEW)),
+                    onClick = onOpenFimiPayHub,
+                    modifier = Modifier.testTag("open_fimipay_settings_button")
+                ) {
+                    Text(if (isSwahili) "Fungua FimiPay Hub" else "Open FimiPay Settings")
                 }
             }
         }

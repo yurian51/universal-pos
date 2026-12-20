@@ -513,10 +513,21 @@ class BusinessSuiteRepository(
             require(lines.all { it.orderedQty > 0L && it.unitCostMinor >= 0L }) {
                 "Each purchase line must have positive quantity and valid cost."
             }
+            require(lines.none { it.product.isService || it.product.itemType.equals("SERVICE", ignoreCase = true) }) {
+                "Services cannot be ordered from suppliers. Select physical products only."
+            }
+            require(lines.all { it.product.name.trim().isNotEmpty() }) {
+                "Each purchase line must have a valid product name."
+            }
             val effectiveStatus = when {
                 receiveImmediately -> "RECEIVED"
                 initialStatus in setOf("REQUESTED", "APPROVED", "ORDERED") -> initialStatus
                 else -> "ORDERED"
+            }
+            val resolvedLines = lines.map { line ->
+                val isNewCustomProduct = line.product.id.isBlank()
+                val resolvedId = if (isNewCustomProduct) newDocId("prd") else line.product.id
+                Triple(line, resolvedId, isNewCustomProduct)
             }
             val totalCost = lines.sumOf { it.orderedQty * it.unitCostMinor }
             val cappedPaid = if (effectiveStatus == "REQUESTED") 0L else paidMinor.coerceIn(0L, totalCost)
@@ -528,20 +539,91 @@ class BusinessSuiteRepository(
             val supRef = bizRef.collection("suppliers").document(supplier.id)
 
             db.runTransaction { tx ->
-                // 1. All reads before writes
+                // 1. All reads before writes (existing catalog products only; custom lines are created fresh)
                 val supSnap = tx.get(supRef)
-                val prodReads = lines.map { line ->
-                    val pRef = bizRef.collection("products").document(line.product.id)
-                    line to (pRef to tx.get(pRef))
+                val existingProdReads = resolvedLines
+                    .filter { !it.third }
+                    .map { (line, pid, _) ->
+                        val pRef = bizRef.collection("products").document(pid)
+                        Triple(line, pid, pRef) to tx.get(pRef)
+                    }
+                val existingSnapsById = existingProdReads.associate { (triple, snap) -> triple.second to (triple.third to snap) }
+
+                // Reject any server-side SERVICE document before any write
+                for ((triple, snap) in existingProdReads) {
+                    val (line, _, _) = triple
+                    if (snap.exists() && snap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) {
+                        throw IllegalStateException("${line.product.name} is a service and cannot be ordered from a supplier.")
+                    }
+                    if (effectiveStatus == "RECEIVED" && !snap.exists()) {
+                        throw IllegalStateException("Product ${line.product.name} not found.")
+                    }
                 }
 
-                // 2. Updates if GRN / immediate Purchase Bill
-                if (effectiveStatus == "RECEIVED") {
-                    for ((line, pair) in prodReads) {
-                        val (pRef, snap) = pair
-                        if (!snap.exists()) {
-                            throw IllegalStateException("Product ${line.product.name} not found.")
+                // 2. Updates for existing products / atomic creation for newly typed physical goods
+                for ((line, pid, isNewCustom) in resolvedLines) {
+                    val pRef = bizRef.collection("products").document(pid)
+                    val cleanName = line.product.name.trim().take(160)
+                    val cleanUnit = line.product.unit.trim().ifBlank { "Pcs" }.take(30)
+                    val cleanCategory = line.product.category.trim().ifBlank { "General" }.take(80)
+                    if (isNewCustom) {
+                        val initialStock = if (effectiveStatus == "RECEIVED") line.orderedQty else 0L
+                        val cleanSku = line.product.sku.trim().ifBlank { "PO-${pid.takeLast(6).uppercase()}" }.take(64)
+                        tx.set(
+                            pRef,
+                            mapOf(
+                                "businessId" to business.id,
+                                "ownerId" to business.ownerId,
+                                "memberUids" to business.memberUids,
+                                "branchId" to branchId,
+                                "warehouseId" to line.product.warehouseId,
+                                "itemType" to "PRODUCT",
+                                "description" to line.product.description.take(500),
+                                "name" to cleanName,
+                                "sku" to cleanSku,
+                                "barcode" to line.product.barcode.take(64),
+                                "category" to cleanCategory,
+                                "unit" to cleanUnit,
+                                "purchasePriceMinor" to line.unitCostMinor.coerceAtLeast(0L),
+                                "sellingPriceMinor" to line.product.sellingPriceMinor.coerceAtLeast(0L),
+                                "wholesalePriceMinor" to line.product.wholesalePriceMinor.coerceAtLeast(0L),
+                                "taxRateBps" to line.taxRateBps.coerceIn(0L, 5000L),
+                                "stockQty" to initialStock,
+                                "minStockLevel" to 5L,
+                                "damagedQty" to 0L,
+                                "expiredQty" to 0L,
+                                "isActive" to true,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        if (effectiveStatus == "RECEIVED") {
+                            tx.set(
+                                bizRef.collection("stock_movements").document(newDocId("mov")),
+                                mapOf(
+                                    "businessId" to business.id,
+                                    "ownerId" to business.ownerId,
+                                    "memberUids" to business.memberUids,
+                                    "productId" to pid,
+                                    "productName" to cleanName,
+                                    "branchId" to branchId,
+                                    "warehouseId" to line.product.warehouseId,
+                                    "targetBranchId" to "",
+                                    "type" to "PURCHASE_RECEIVE",
+                                    "quantityDelta" to line.orderedQty,
+                                    "previousQty" to 0L,
+                                    "newQty" to line.orderedQty,
+                                    "reason" to "Purchase Bill $poNum (${supplier.name}) — New Product".take(240),
+                                    "referenceId" to poId,
+                                    "batchNumber" to "",
+                                    "performedByUid" to uid,
+                                    "performedByName" to actorName.take(100),
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+                            )
                         }
+                    } else if (effectiveStatus == "RECEIVED") {
+                        val (_, snap) = existingSnapsById.getValue(pid)
                         val prevQty = snap.getLong("stockQty") ?: 0L
                         val newQty = prevQty + line.orderedQty
                         tx.update(
@@ -558,8 +640,8 @@ class BusinessSuiteRepository(
                                 "businessId" to business.id,
                                 "ownerId" to business.ownerId,
                                 "memberUids" to business.memberUids,
-                                "productId" to line.product.id,
-                                "productName" to line.product.name.take(160),
+                                "productId" to pid,
+                                "productName" to cleanName,
                                 "branchId" to branchId,
                                 "warehouseId" to line.product.warehouseId,
                                 "targetBranchId" to "",
@@ -592,11 +674,12 @@ class BusinessSuiteRepository(
                     )
                 }
 
-                val itemMaps = lines.map { line ->
+                val itemMaps = resolvedLines.map { (line, pid, _) ->
                     val recQty = if (effectiveStatus == "RECEIVED") line.orderedQty else 0L
                     mapOf(
-                        "productId" to line.product.id,
-                        "productName" to line.product.name,
+                        "productId" to pid,
+                        "productName" to line.product.name.trim().take(160),
+                        "unit" to line.product.unit.trim().ifBlank { "Pcs" }.take(30),
                         "orderedQty" to line.orderedQty,
                         "receivedQty" to recQty,
                         "unitCostMinor" to line.unitCostMinor
