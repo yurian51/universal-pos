@@ -263,6 +263,7 @@ fun InventoryScreen(
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var transferTarget by remember { mutableStateOf<Product?>(null) }
     var qrPreviewProduct by remember { mutableStateOf<Product?>(null) }
+    var actionCenterProduct by remember { mutableStateOf<Product?>(null) }
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
@@ -1715,6 +1716,17 @@ fun InventoryScreen(
                                             Icon(Icons.Filled.Archive, contentDescription = "Archive product")
                                         }
                                     }
+                                    IconButton(
+                                        onClick = { actionCenterProduct = prod },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("product_action_center_${prod.sku}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = if (state.language == "sw") "Fungua kituo cha vitendo" else "Open action center"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1765,10 +1777,26 @@ fun InventoryScreen(
                                         if (service.taxCalculationType == "FIXED_AMOUNT") " • Fixed tax: ${MoneyFormatter.format(service.fixedTaxMinorPerUnit, currency)}" else " • Tax: ${String.format(java.util.Locale.US, "%.1f%%", service.taxRateBps / 100.0)}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                if (canManage) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (canManage) {
                                         TextButton(onClick = { editingProduct = service }) { Text("Edit service") }
                                         TextButton(onClick = { viewModel.archiveProduct(service) }) { Text("Archive") }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { actionCenterProduct = service },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("service_action_center_${service.sku}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = if (state.language == "sw") "Fungua kituo cha vitendo" else "Open action center"
+                                        )
                                     }
                                 }
                             }
@@ -1913,6 +1941,21 @@ fun InventoryScreen(
             }
             }
         }
+    }
+
+    actionCenterProduct?.let { target ->
+        space.altavox.ui.screens.actions.ProductActionSheetHost(
+            product = target,
+            state = state,
+            viewModel = viewModel,
+            currency = currency,
+            isSw = isSw,
+            onEdit = { editingProduct = it },
+            onAdjustStock = { adjustTarget = it },
+            onDuplicateDraft = { prefillDraft = it },
+            onOpenQr = { qrPreviewProduct = it },
+            onDismiss = { actionCenterProduct = null }
+        )
     }
 
     if (showAddProduct || editingProduct != null || prefillDraft != null) {

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Search
@@ -134,6 +135,8 @@ fun CrmSupplyScreen(
     var returnPurchaseTarget by remember { mutableStateOf<PurchaseOrder?>(null) }
     var showRemindersDialog by remember { mutableStateOf(false) }
     var showPartyTransferDialog by remember { mutableStateOf(false) }
+    var actionCustomerTarget by remember { mutableStateOf<Customer?>(null) }
+    var actionSupplierTarget by remember { mutableStateOf<Supplier?>(null) }
 
     val currency = state.activeBusiness?.currency ?: "TZS"
     val tz = state.activeBusiness?.timezone ?: "Africa/Dar_es_Salaam"
@@ -709,6 +712,12 @@ fun CrmSupplyScreen(
                                                 Text(state.strings.paymentIn)
                                             }
                                         }
+                                        IconButton(
+                                            onClick = { actionCustomerTarget = cust },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("customer_action_center_${cust.id}")
+                                        ) {
+                                            Icon(Icons.Filled.MoreVert, contentDescription = "Open customer action center")
+                                        }
                                     }
                                 }
                             }
@@ -749,6 +758,12 @@ fun CrmSupplyScreen(
                                             }
                                             IconButton(onClick = { deleteSupplierTarget = sup }) {
                                                 Icon(Icons.Filled.Delete, contentDescription = "Delete supplier", tint = posColors.danger)
+                                            }
+                                            IconButton(
+                                                onClick = { actionSupplierTarget = sup },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("supplier_action_center_${sup.id}")
+                                            ) {
+                                                Icon(Icons.Filled.MoreVert, contentDescription = "Open supplier action center")
                                             }
                                         }
                                     }
@@ -1038,6 +1053,54 @@ fun CrmSupplyScreen(
                 )
                 supplierPayTarget = null
             }
+        )
+    }
+
+    actionCustomerTarget?.let { target ->
+        val snap = org.json.JSONObject().apply {
+            put("id", target.id)
+            put("name", target.name)
+            put("phone", target.phone)
+            put("creditLimitMinor", target.creditLimitMinor)
+            put("outstandingBalanceMinor", target.outstandingBalanceMinor)
+            put("totalSpentMinor", target.totalSpentMinor)
+        }.toString()
+        space.altavox.ui.screens.actions.GenericRecordActionSheetHost(
+            recordType = space.altavox.domain.actions.ActionRecordType.CUSTOMER,
+            recordId = target.id,
+            title = target.name,
+            subtitle = "${target.phone.ifBlank { "No phone" }} • Due: ${displayMoney(target.outstandingBalanceMinor)}",
+            snapshotJson = snap,
+            shareSummaryText = "Customer: ${target.name}\nPhone: ${target.phone}\nOutstanding: ${MoneyFormatter.format(target.outstandingBalanceMinor, currency)}\nCredit Limit: ${MoneyFormatter.format(target.creditLimitMinor, currency)}",
+            state = state,
+            isSw = isSwahili,
+            onEdit = { editingCustomer = target; showCustomerDialog = true },
+            onNotify = viewModel::notify,
+            onDismiss = { actionCustomerTarget = null }
+        )
+    }
+
+    actionSupplierTarget?.let { target ->
+        val snap = org.json.JSONObject().apply {
+            put("id", target.id)
+            put("name", target.name)
+            put("contactPerson", target.contactPerson)
+            put("phone", target.phone)
+            put("outstandingBalanceMinor", target.outstandingBalanceMinor)
+            put("totalPurchasedMinor", target.totalPurchasedMinor)
+        }.toString()
+        space.altavox.ui.screens.actions.GenericRecordActionSheetHost(
+            recordType = space.altavox.domain.actions.ActionRecordType.SUPPLIER,
+            recordId = target.id,
+            title = target.name,
+            subtitle = "${target.phone.ifBlank { "No phone" }} • Payable: ${displayMoney(target.outstandingBalanceMinor)}",
+            snapshotJson = snap,
+            shareSummaryText = "Supplier: ${target.name}\nContact: ${target.contactPerson}\nPhone: ${target.phone}\nPayable: ${MoneyFormatter.format(target.outstandingBalanceMinor, currency)}",
+            state = state,
+            isSw = isSwahili,
+            onEdit = { editingSupplier = target; showSupplierDialog = true },
+            onNotify = viewModel::notify,
+            onDismiss = { actionSupplierTarget = null }
         )
     }
 

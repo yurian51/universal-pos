@@ -224,7 +224,8 @@ enum class IndustryProfile(
     STATIONERY("Stationery & Bookshop", "Services", "Notebooks, school supplies, office stationery & books"),
     STATIONERY_AND_SERVICES("Stationery & Services", "Services", "Stationery retail, printing, photocopying, binding & secretarial services"),
     SERVICES("Professional Services", "Services", "Time/service billing, appointments & quotes"),
-    ECOMMERCE("Omnichannel E-Commerce", "Digital", "QR catalog verification & external sync hooks")
+    ECOMMERCE("Omnichannel E-Commerce", "Digital", "QR catalog verification & external sync hooks"),
+    AGRICULTURE("Agriculture & Agribusiness", "Production", "Seasonal inputs, harvest lots & farm traceability")
 }
 
 @IgnoreExtraProperties

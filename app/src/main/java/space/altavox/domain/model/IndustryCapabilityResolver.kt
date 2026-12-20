@@ -13,7 +13,8 @@ enum class IndustryCapability {
     BOM_PRODUCTION, RAW_MATERIALS, VAN_STOCK, FIELD_SALES,
     WAREHOUSE_BINS, TRANSFER_MANIFESTS, PAPER_REAM_TRACKING,
     PRINT_COPY_JOBS, BINDING_FINISHING, SERVICE_ORDERS,
-    APPOINTMENTS, TIME_BILLING, ONLINE_CATALOG, CHANNEL_SYNC
+    APPOINTMENTS, TIME_BILLING, ONLINE_CATALOG, CHANNEL_SYNC,
+    HARVEST_LOTS, SEASONAL_INPUTS, FARM_TRACEABILITY
 }
 
 /**
@@ -48,7 +49,8 @@ object IndustryCapabilityResolver {
         IndustryProfile.STATIONERY to setOf(IndustryCapability.PAPER_REAM_TRACKING, IndustryCapability.BULK_PRICING),
         IndustryProfile.STATIONERY_AND_SERVICES to setOf(IndustryCapability.PAPER_REAM_TRACKING, IndustryCapability.PRINT_COPY_JOBS, IndustryCapability.BINDING_FINISHING, IndustryCapability.SERVICE_ORDERS),
         IndustryProfile.SERVICES to setOf(IndustryCapability.SERVICE_ORDERS, IndustryCapability.APPOINTMENTS, IndustryCapability.TIME_BILLING, IndustryCapability.QUOTATIONS),
-        IndustryProfile.ECOMMERCE to setOf(IndustryCapability.ONLINE_CATALOG, IndustryCapability.CHANNEL_SYNC, IndustryCapability.DELIVERY_DISPATCH)
+        IndustryProfile.ECOMMERCE to setOf(IndustryCapability.ONLINE_CATALOG, IndustryCapability.CHANNEL_SYNC, IndustryCapability.DELIVERY_DISPATCH),
+        IndustryProfile.AGRICULTURE to setOf(IndustryCapability.HARVEST_LOTS, IndustryCapability.SEASONAL_INPUTS, IndustryCapability.FARM_TRACEABILITY, IndustryCapability.WEIGHTED_ITEMS, IndustryCapability.EXPIRY_FEFO)
     )
 
     fun resolve(profiles: Set<IndustryProfile>): Set<IndustryCapability> {

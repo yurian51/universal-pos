@@ -410,6 +410,289 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration25To26CreatesV2TablesAndPreservesOfflineSales() {
+        withRawDatabase { db ->
+            db.execSQL(
+                "CREATE TABLE offline_sale_queue (" +
+                    "localId TEXT PRIMARY KEY NOT NULL, " +
+                    "businessId TEXT NOT NULL, " +
+                    "receiptNumber TEXT NOT NULL)"
+            )
+            db.execSQL("INSERT INTO offline_sale_queue VALUES ('loc_25', 'biz1', 'OFF-000025')")
+
+            AppDatabase.MIGRATION_25_26.migrate(db)
+            AppDatabase.MIGRATION_25_26.migrate(db)
+
+            val saleCols = db.query("PRAGMA table_info(offline_sale_queue)").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            assertTrue("nextAttemptEpochMs" in saleCols)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue("security_events" in tables)
+            assertTrue("automation_rules" in tables)
+            assertTrue("automation_run_history" in tables)
+
+            db.query("SELECT nextAttemptEpochMs FROM offline_sale_queue WHERE localId='loc_25'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0L, c.getLong(0))
+            }
+        }
+    }
+
+    @Test
+    fun migration26To27CreatesSmsTablesAndUniqueIndices() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_26_27.migrate(db)
+            AppDatabase.MIGRATION_26_27.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "sms_records",
+                "sms_templates",
+                "sms_automation_rules",
+                "sms_business_configs"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertTrue("index_sms_records_businessId_reference" in indices)
+            assertTrue("index_sms_templates_businessId_code" in indices)
+            assertTrue("index_sms_automation_rules_businessId_ruleKey" in indices)
+
+            val cols = "(localId, businessId, branchId, reference, providerMessageId, providerBulkId, recipientPhone, customerId, customerName, senderId, category, templateCode, messageBody, encoding, partsCount, creditsUsed, estimatedCostMinor, status, providerStatusRaw, failureReason, errorCode, httpStatus, sourceEntityType, sourceEntityId, retryCount, maxRetries, nextAttemptEpochMs, queuedByUid, queuedByName, createdEpochMs, updatedEpochMs, sentEpochMs, deliveredEpochMs)"
+            db.execSQL(
+                "INSERT INTO sms_records $cols VALUES " +
+                    "('s1','biz1','','ref-001','','','255712345678','','','','CUSTOM','','Hello','GSM7',1,0,0,'LOCALLY_QUEUED','','','',0,'','',0,4,0,'','',1000,1000,0,0)"
+            )
+            val duplicateRejected = runCatching {
+                db.execSQL(
+                    "INSERT INTO sms_records $cols VALUES " +
+                        "('s2','biz1','','ref-001','','','255712345678','','','','CUSTOM','','Dup','GSM7',1,0,0,'LOCALLY_QUEUED','','','',0,'','',0,4,0,'','',1000,1000,0,0)"
+                )
+            }.isFailure
+            assertTrue("Unique (businessId, reference) index must reject duplicate reference", duplicateRejected)
+        }
+    }
+
+    @Test
+    fun migration27To28CreatesActionEngineTablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_27_28.migrate(db)
+            AppDatabase.MIGRATION_27_28.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "record_versions",
+                "record_notes",
+                "record_locks",
+                "record_activity_logs",
+                "custom_action_definitions"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_record_versions_businessId_entityType_entityId_versionNumber",
+                "index_record_versions_businessId_createdEpochMs",
+                "index_record_notes_businessId_entityType_entityId_createdEpochMs",
+                "index_record_locks_businessId_entityType_isLocked",
+                "index_record_activity_logs_businessId_entityType_entityId_createdEpochMs",
+                "index_record_activity_logs_businessId_createdEpochMs",
+                "index_custom_action_definitions_businessId_entityType_enabled"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+
+            db.execSQL(
+                "INSERT INTO record_locks VALUES ('biz1|PRODUCT|p1','biz1','PRODUCT','p1',1,'Audit','u1','Owner',1000,'',0)"
+            )
+            val duplicateLockRejected = runCatching {
+                db.execSQL(
+                    "INSERT INTO record_locks VALUES ('biz1|PRODUCT|p1','biz1','PRODUCT','p1',0,'Dup','u2','Cashier',2000,'',0)"
+                )
+            }.isFailure
+            assertTrue("Primary key must reject duplicate record_locks key", duplicateLockRejected)
+        }
+    }
+
+    @Test
+    fun migration28To29CreatesEnterpriseV3TablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_28_29.migrate(db)
+            AppDatabase.MIGRATION_28_29.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "loyalty_accounts",
+                "loyalty_transactions",
+                "loyalty_coupons",
+                "subscription_plans",
+                "customer_subscriptions",
+                "risk_investigation_cases",
+                "cash_denomination_counts"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_loyalty_accounts_businessId_customerId",
+                "index_loyalty_transactions_businessId_referenceId",
+                "index_loyalty_coupons_businessId_code",
+                "index_subscription_plans_businessId_isActive",
+                "index_customer_subscriptions_businessId_status_nextBillingEpochMs",
+                "index_risk_investigation_cases_businessId_status_createdEpochMs",
+                "index_cash_denomination_counts_businessId_drawerName_createdEpochMs"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+
+            db.execSQL("INSERT INTO loyalty_transactions VALUES ('t1','biz1','c1','EARN',10,100,'REF-1','Sale','u1','Owner',1000)")
+            val duplicateRefRejected = runCatching {
+                db.execSQL("INSERT INTO loyalty_transactions VALUES ('t2','biz1','c1','EARN',10,100,'REF-1','Dup','u1','Owner',2000)")
+            }.isFailure
+            assertTrue("Unique (businessId, referenceId) must block duplicate loyalty points", duplicateRefRejected)
+        }
+    }
+
+    @Test
+    fun migration29To30CreatesEnterpriseV4TablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_29_30.migrate(db)
+            AppDatabase.MIGRATION_29_30.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "business_rules",
+                "rule_execution_logs",
+                "financial_periods",
+                "reconciliation_runs",
+                "operational_exceptions",
+                "approval_requests"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_business_rules_businessId_enabled_priority",
+                "index_rule_execution_logs_businessId_ruleId_executedEpochMs",
+                "index_financial_periods_businessId_periodKey",
+                "index_reconciliation_runs_businessId_periodId_createdEpochMs",
+                "index_operational_exceptions_businessId_status_severity_createdEpochMs",
+                "index_approval_requests_businessId_status_createdEpochMs"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+
+            db.execSQL("INSERT INTO financial_periods VALUES ('fp1','biz1','2026-12','MONTHLY',1000,2000,'OPEN','','',0,'','','',0,'{}',1000)")
+            val duplicatePeriodRejected = runCatching {
+                db.execSQL("INSERT INTO financial_periods VALUES ('fp2','biz1','2026-12','MONTHLY',1000,2000,'OPEN','','',0,'','','',0,'{}',1000)")
+            }.isFailure
+            assertTrue("Unique (businessId, periodKey) must block duplicate financial period", duplicatePeriodRejected)
+        }
+    }
+
+    @Test
+    fun migration30To31CreatesEnterpriseV4P1TablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_30_31.migrate(db)
+            AppDatabase.MIGRATION_30_31.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "bulk_operation_batches",
+                "import_migration_jobs",
+                "installed_plugins",
+                "compliance_records"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_bulk_operation_batches_businessId_createdEpochMs",
+                "index_import_migration_jobs_businessId_createdEpochMs",
+                "index_installed_plugins_businessId_pluginId",
+                "index_compliance_records_businessId_controlCode"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+
+            db.execSQL("INSERT INTO compliance_records VALUES ('c1','biz1','TRA_FISCAL','TRA-01','TIN Check','NEEDS_EVIDENCE','','','','','','',1000)")
+            val dupRejected = runCatching {
+                db.execSQL("INSERT INTO compliance_records VALUES ('c2','biz1','TRA_FISCAL','TRA-01','TIN Dup','NEEDS_EVIDENCE','','','','','','',2000)")
+            }.isFailure
+            assertTrue("Unique (businessId, controlCode) must block duplicate compliance control", dupRejected)
+        }
+    }
+
+    @Test
+    fun migration31To32CreatesEnterpriseV4P2TablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_31_32.migrate(db)
+            AppDatabase.MIGRATION_31_32.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "bulk_operation_templates",
+                "import_checkpoints",
+                "command_custom_actions",
+                "pdpc_data_requests",
+                "plugin_audit_events"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_bulk_operation_templates_businessId_targetEntity",
+                "index_import_checkpoints_businessId_jobId",
+                "index_command_custom_actions_businessId_slash",
+                "index_pdpc_data_requests_businessId_status",
+                "index_plugin_audit_events_businessId_createdEpochMs"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+
+            db.execSQL("INSERT INTO command_custom_actions VALUES ('a1','biz1','/tax','Tax Reports','Open reports','REPORTS',NULL,0,0,0)")
+            val dupCmdRejected = runCatching {
+                db.execSQL("INSERT INTO command_custom_actions VALUES ('a2','biz1','/tax','Tax Dup','Dup','REPORTS',NULL,0,0,0)")
+            }.isFailure
+            assertTrue("Unique (businessId, slash) must block duplicate command shortcut", dupCmdRejected)
+        }
+    }
+
     private fun withRawDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-test-${System.nanoTime()}.db"

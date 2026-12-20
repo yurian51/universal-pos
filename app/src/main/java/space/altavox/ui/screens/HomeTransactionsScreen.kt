@@ -172,6 +172,8 @@ fun HomeTransactionsScreen(
     val dateFormat = biz?.dateFormat ?: "DD/MM/YYYY"
     val timeFormat = biz?.timeFormat ?: "24H"
     val todayIso = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+    var actionSaleTarget by remember { mutableStateOf<Sale?>(null) }
+    var actionExpenseTarget by remember { mutableStateOf<Expense?>(null) }
     val printerController = rememberSeamlessReceiptPrinter(
         preferredPrinterAddress = prefs.preferredPrinterAddress,
         preferredPrinterName = prefs.preferredPrinterName,
@@ -729,7 +731,8 @@ fun HomeTransactionsScreen(
                                         }
                                     },
                                     onRefund = { refundPromptSale = row.sale },
-                                    onRecordPayment = { paymentPromptSale = row.sale }
+                                    onRecordPayment = { paymentPromptSale = row.sale },
+                                    onOpenActionCenter = { actionSaleTarget = row.sale }
                                 )
                                 is UnifiedTxRow.PurchaseRow -> PurchaseTransactionCard(
                                     po = row.po,
@@ -756,7 +759,8 @@ fun HomeTransactionsScreen(
                                         val num = row.expense.expenseNumber.ifBlank { row.expense.id.take(8) }
                                         val msg = "${biz?.name ?: "Universal POS"} Expense $num\n${row.expense.title} (${row.expense.category})\nAmount: ${MoneyFormatter.format(row.expense.amountMinor, currency)}"
                                         ReceiptAndExportHelper.shareWhatsAppOrReminder(context, "", "Expense $num", msg)
-                                    }
+                                    },
+                                    onOpenActionCenter = { actionExpenseTarget = row.expense }
                                 )
                             }
                         }
@@ -797,6 +801,60 @@ fun HomeTransactionsScreen(
                 .navigationBarsPadding()
                 .padding(16.dp)
                 .testTag("home_fab_add_new_sale")
+        )
+    }
+
+    actionSaleTarget?.let { target ->
+        val receiptNo = target.receiptNumber.ifBlank { target.id.take(8) }
+        val snap = org.json.JSONObject().apply {
+            put("id", target.id)
+            put("receiptNumber", receiptNo)
+            put("customerName", target.customerName)
+            put("totalMinor", target.totalMinor)
+            put("paidMinor", target.paidMinor)
+            put("dueAmountMinor", target.dueAmountMinor)
+            put("status", target.status)
+            put("paymentSummary", target.paymentSummary)
+            put("cashierName", target.cashierName)
+            put("itemCount", target.items.size)
+        }.toString()
+        space.altavox.ui.screens.actions.GenericRecordActionSheetHost(
+            recordType = space.altavox.domain.actions.ActionRecordType.SALE,
+            recordId = target.id,
+            title = "Sale #$receiptNo",
+            subtitle = "${target.customerName.ifBlank { "Walk-in" }} • ${MoneyFormatter.format(target.totalMinor, currency)}",
+            snapshotJson = snap,
+            shareSummaryText = "Sale #$receiptNo\nCustomer: ${target.customerName.ifBlank { "Walk-in" }}\nTotal: ${MoneyFormatter.format(target.totalMinor, currency)}\nStatus: ${target.status}",
+            state = state,
+            isSw = state.language == "sw",
+            onNotify = viewModel::notify,
+            onDismiss = { actionSaleTarget = null }
+        )
+    }
+
+    actionExpenseTarget?.let { target ->
+        val expNo = target.expenseNumber.ifBlank { target.id.take(8) }
+        val snap = org.json.JSONObject().apply {
+            put("id", target.id)
+            put("expenseNumber", expNo)
+            put("title", target.title)
+            put("firmName", target.firmName)
+            put("category", target.category)
+            put("amountMinor", target.amountMinor)
+            put("paymentMethod", target.paymentMethod)
+            put("expenseDateIso", target.expenseDateIso)
+        }.toString()
+        space.altavox.ui.screens.actions.GenericRecordActionSheetHost(
+            recordType = space.altavox.domain.actions.ActionRecordType.EXPENSE,
+            recordId = target.id,
+            title = "Expense #$expNo",
+            subtitle = "${target.title} • ${MoneyFormatter.format(target.amountMinor, currency)}",
+            snapshotJson = snap,
+            shareSummaryText = "Expense #$expNo\n${target.title} (${target.category})\nAmount: ${MoneyFormatter.format(target.amountMinor, currency)}",
+            state = state,
+            isSw = state.language == "sw",
+            onNotify = viewModel::notify,
+            onDismiss = { actionExpenseTarget = null }
         )
     }
 
@@ -1055,7 +1113,8 @@ private fun SaleTransactionCard(
     isSwahili: Boolean,
     onShareInvoice: (InvoiceShareFormat, UniversalInvoiceTemplateStyle) -> Unit,
     onRefund: () -> Unit,
-    onRecordPayment: () -> Unit
+    onRecordPayment: () -> Unit,
+    onOpenActionCenter: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     var showMore by remember { mutableStateOf(false) }
@@ -1158,6 +1217,10 @@ private fun SaleTransactionCard(
                                 DropdownMenuItem(text = { Text("Record Payment-In") }, onClick = { showMore = false; onRecordPayment() })
                             }
                             DropdownMenuItem(text = { Text("Return / Credit Note") }, onClick = { showMore = false; onRefund() })
+                            DropdownMenuItem(
+                                text = { Text(if (isSwahili) "Kituo cha Vitendo & Historia" else "Action Center & Audit") },
+                                onClick = { showMore = false; onOpenActionCenter() }
+                            )
                         }
                     }
                 }
@@ -1318,7 +1381,8 @@ private fun ExpenseTransactionCard(
     timezone: String,
     dateFormat: String,
     timeFormat: String,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onOpenActionCenter: () -> Unit
 ) {
     val posColors = LocalPosColors.current
     val number = expense.expenseNumber.ifBlank { expense.id.take(8).uppercase() }
@@ -1343,7 +1407,15 @@ private fun ExpenseTransactionCard(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("${expense.paymentMethod}${if (expense.taxEnabled) " · Tax Incl." else ""}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share expense") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share expense") }
+                    IconButton(
+                        onClick = onOpenActionCenter,
+                        modifier = Modifier.testTag("expense_action_center_${expense.id}")
+                    ) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Open expense action center")
+                    }
+                }
             }
         }
     }

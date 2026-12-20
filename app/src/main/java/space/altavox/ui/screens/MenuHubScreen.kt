@@ -369,6 +369,24 @@ fun MenuHubScreen(
                 searchKeywords = "SMS UPESI bulk reminder receipts templates credits"
             ))
             add(MenuModuleEntry(
+                if (sw) "Operesheni za V3 (Loyalty & Fedha)" else "Enterprise Ops Hub (v3)",
+                if (sw) "Loyalty 2.0, Usajili, Kesi za Hatari & Hesabu za TZS" else "Loyalty 2.0, Subscriptions, Risk Cases & TZS Cash Counts",
+                "ENTERPRISE_OPS", Icons.Filled.Shield, "Intelligence & Team",
+                searchKeywords = "Loyalty coupons gift card subscriptions recurring risk fraud cash denomination count"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Kituo cha Udhibiti V4" else "Control Center V4",
+                if (sw) "Sheria za Biashara, Funga Kipindi, Hitilafu & Idhini" else "Rules Engine, Period Close, Recon, Exceptions & Approvals",
+                "ENTERPRISE_CONTROL_V4", Icons.Filled.Shield, "Intelligence & Team",
+                searchKeywords = "Rules Engine dry run period lock close reconciliation exceptions approvals four eyes feature intelligence"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Studio ya V4 & BI Copilot" else "V4 Studio & BI Copilot",
+                if (sw) "Bulk Ops, CSV Import, Copilot AI, Plugins & Utiifu" else "Bulk Ops, CSV Import, Command Shortcuts, AI Copilot, Plugins & Compliance",
+                "ENTERPRISE_V4_STUDIO", Icons.Filled.AutoAwesome, "Intelligence & Team",
+                searchKeywords = "bulk operations csv import migration command palette bi copilot gemini plugins sdk compliance tra pdpa"
+            ))
+            add(MenuModuleEntry(
                 if (sw) "Afya ya Duka & Viongezi" else "Health & Extensions",
                 if (sw) "Hali ya duka & programu-jalizi" else "Store health & utility plugins",
                 "HEALTH_MARKET", Icons.Filled.Favorite, "Intelligence & Team",

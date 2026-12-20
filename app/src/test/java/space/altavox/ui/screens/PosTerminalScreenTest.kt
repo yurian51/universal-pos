@@ -1,6 +1,12 @@
 package space.altavox.ui.screens
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -341,5 +347,111 @@ class PosTerminalScreenTest {
         composeRule.onNodeWithTag("pos_checkout_button").assertIsEnabled().performClick()
         composeRule.onNodeWithText("Lipa").assertIsDisplayed()
         assertTrue(checkoutClicked)
+    }
+
+    @Test
+    fun catalogPane_compactSearchSwitchesScanActionAndAvoidsDuplicateStockText() {
+        var query by mutableStateOf("")
+        var scanSubmitted = 0
+        var cameraOpened = 0
+        var scanCheckoutOpened = 0
+        val sampleProduct = Product(
+            id = "p_pen",
+            name = "Blue Pen",
+            sku = "PEN-01",
+            unit = "pcs",
+            stockQty = 12L,
+            minStockLevel = 3L,
+            sellingPriceMinor = 500L
+        )
+        composeRule.setContent {
+            UniversalPosTheme {
+                CatalogPane(
+                    modifier = Modifier.fillMaxSize(),
+                    searchQuery = query,
+                    onSearchChange = { query = it },
+                    onScanSubmit = { scanSubmitted++ },
+                    categories = listOf("All", "Stationery"),
+                    selectedCategory = "All",
+                    onCategorySelect = {},
+                    onClearFilters = { query = "" },
+                    products = listOf(sampleProduct),
+                    basketSuggestions = emptyList(),
+                    isSw = false,
+                    warehouseNames = emptyMap(),
+                    defaultWarehouseName = null,
+                    currency = "TZS",
+                    useWholesale = false,
+                    pharmacyEnabled = false,
+                    searchHint = "Search or scan",
+                    searchFocus = FocusRequester(),
+                    onOpenCameraScanner = { cameraOpened++ },
+                    onOpenScanCheckout = { scanCheckoutOpened++ },
+                    onProductTap = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Empty search shows camera scan button and hides redundant submit button; Scan & Sell is labeled "Sell"
+        composeRule.onNodeWithTag("pos_camera_scan_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("pos_submit_scan_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("pos_open_scan_checkout_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("Sell").assertIsDisplayed()
+        assertEquals(1, cameraOpened)
+        assertEquals(1, scanCheckoutOpened)
+
+        // Grid card keeps single stock pill ("12 pcs") without duplicate "12 pcs available" line
+        composeRule.onNodeWithText("12 pcs", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("12 pcs available", useUnmergedTree = true).assertDoesNotExist()
+
+        // Typing switches trailing icon to submit button and shows clear button
+        query = "PEN-01"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pos_search_clear_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("pos_submit_scan_button").assertIsDisplayed().performClick()
+        assertEquals(1, scanSubmitted)
+    }
+
+    @Test
+    fun cartLineCard_singleUnit_keepsBothDecAndRemoveActionsResponsive() {
+        var decCount = 0
+        var removeCount = 0
+        val singleItem = CartItem(
+            productId = "p_single",
+            name = "Notebook A5",
+            sku = "NB-A5",
+            unit = "pcs",
+            qty = 1L,
+            availableStock = 10L,
+            unitCostMinor = 1_500L,
+            unitPriceMinor = 2_500L,
+            taxEnabled = false
+        )
+        composeRule.setContent {
+            UniversalPosTheme {
+                CartLineCard(
+                    item = singleItem,
+                    currency = "TZS",
+                    qtyDecimalPlaces = 0,
+                    allowNegativeStock = false,
+                    isSw = false,
+                    onInc = {},
+                    onDec = { decCount++ },
+                    onToggleUnit = {},
+                    onEditQty = {},
+                    onEditPrice = {},
+                    onEditDiscount = {},
+                    onDuplicate = {},
+                    onRemove = { removeCount++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("cart_qty_dec_p_single").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("cart_line_remove_p_single").assertIsDisplayed().performClick()
+        assertEquals(1, decCount)
+        assertEquals(1, removeCount)
     }
 }
