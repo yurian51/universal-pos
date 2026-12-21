@@ -1094,7 +1094,12 @@ class SmsRepository @Inject constructor(
             }
         }
 
-        val tpl = smsDao.getTemplateByCode(businessId, category.code) ?: return null
+        val preferredTemplateCode = if (
+            category == SmsCategory.DEBT_REMINDER && variables.containsKey("total_outstanding_balance")
+        ) "DEBT_SUMMARY" else category.code
+        val tpl = smsDao.getTemplateByCode(businessId, preferredTemplateCode)
+            ?: smsDao.getTemplateByCode(businessId, category.code)
+            ?: return null
         if (!tpl.isActive) return null
         val language = SmsMessageLanguageResolver.resolve(
             manualOverride = messageLanguageOverride,
