@@ -354,5 +354,14 @@ class CustomerDebtEngineTest {
         assertTrue(enMsg.contains("Hello John Mwangi"))
         assertTrue(enMsg.contains("INV-101"))
         assertTrue(enMsg.contains("20 December 2026"))
+        val missingDueDateMessage = CustomerDebtEngine.renderReminderMessage(
+            business = biz,
+            customer = cust,
+            amountDueMinor = 1500L,
+            dueDateIso = "",
+            invoiceRef = "INV-102",
+            isSwahili = true
+        )
+        assertTrue(missingDueDateMessage.isEmpty())
     }
 }
