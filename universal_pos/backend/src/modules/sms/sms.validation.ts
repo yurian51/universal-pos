@@ -219,6 +219,11 @@ export function renderSmsTemplate(template: string, vars: Record<string, string 
   });
 }
 
+export function containsTanzaniaSupportContact(message: string): boolean {
+  const digits = message.replace(/\\D/g, '');
+  return /(?:255|0)[17]\\d{8}/.test(digits);
+}
+
 export function extractUnresolvedSmsTemplateVariables(renderedMessage: string): string[] {
   return Array.from(
     new Set(
