@@ -212,11 +212,12 @@ class DebtReminderMonitorWorker(
         val businessName = inputData.getString(KEY_BUSINESS_NAME).orEmpty().trim()
         val currency = inputData.getString(KEY_CURRENCY).orEmpty().ifBlank { "TZS" }
         val notificationsEnabled = inputData.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+        val smsRemindersEnabled = inputData.getBoolean(KEY_SMS_REMINDERS_ENABLED, true)
         val lockScreenMasked = inputData.getBoolean(KEY_LOCK_SCREEN_MASKED, true)
         val quietStartHour = inputData.getInt(KEY_QUIET_START_HOUR, 21)
         val quietEndHour = inputData.getInt(KEY_QUIET_END_HOUR, 7)
 
-        if (businessId.isEmpty()) {
+        if (businessId.isEmpty() || (!notificationsEnabled && !smsRemindersEnabled)) {
             return Result.success(workDataOf(KEY_ALERT_COUNT to 0))
         }
 
@@ -510,10 +511,11 @@ class DebtReminderScheduler @Inject constructor(
         lockScreenMasked: Boolean,
         quietStartHour: Int,
         quietEndHour: Int,
-        intervalHours: Long = 6L
+        intervalHours: Long = 6L,
+        smsRemindersEnabled: Boolean = true
     ) {
         if (businessId.isBlank()) return
-        if (!notificationsEnabled) {
+        if (!notificationsEnabled && !smsRemindersEnabled) {
             cancel(businessId)
             return
         }
@@ -527,7 +529,8 @@ class DebtReminderScheduler @Inject constructor(
                     DebtReminderMonitorWorker.KEY_BUSINESS_ID to businessId,
                     DebtReminderMonitorWorker.KEY_BUSINESS_NAME to businessName,
                     DebtReminderMonitorWorker.KEY_CURRENCY to currency,
-                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to true,
+                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to notificationsEnabled,
+                    DebtReminderMonitorWorker.KEY_SMS_REMINDERS_ENABLED to smsRemindersEnabled,
                     DebtReminderMonitorWorker.KEY_LOCK_SCREEN_MASKED to lockScreenMasked,
                     DebtReminderMonitorWorker.KEY_QUIET_START_HOUR to quietStartHour,
                     DebtReminderMonitorWorker.KEY_QUIET_END_HOUR to quietEndHour
@@ -549,16 +552,19 @@ class DebtReminderScheduler @Inject constructor(
         currency: String,
         lockScreenMasked: Boolean = true,
         quietStartHour: Int = 21,
-        quietEndHour: Int = 7
+        quietEndHour: Int = 7,
+        notificationsEnabled: Boolean = true,
+        smsRemindersEnabled: Boolean = true
     ) {
-        if (businessId.isBlank()) return
+        if (businessId.isBlank() || (!notificationsEnabled && !smsRemindersEnabled)) return
         val request = OneTimeWorkRequestBuilder<DebtReminderMonitorWorker>()
             .setInputData(
                 workDataOf(
                     DebtReminderMonitorWorker.KEY_BUSINESS_ID to businessId,
                     DebtReminderMonitorWorker.KEY_BUSINESS_NAME to businessName,
                     DebtReminderMonitorWorker.KEY_CURRENCY to currency,
-                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to true,
+                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to notificationsEnabled,
+                    DebtReminderMonitorWorker.KEY_SMS_REMINDERS_ENABLED to smsRemindersEnabled,
                     DebtReminderMonitorWorker.KEY_LOCK_SCREEN_MASKED to lockScreenMasked,
                     DebtReminderMonitorWorker.KEY_QUIET_START_HOUR to quietStartHour,
                     DebtReminderMonitorWorker.KEY_QUIET_END_HOUR to quietEndHour
