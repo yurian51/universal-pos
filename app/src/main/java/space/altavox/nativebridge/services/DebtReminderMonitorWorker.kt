@@ -320,7 +320,9 @@ class DebtReminderMonitorWorker(
                 if (notificationsEnabled) {
                     postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
                 }
-                val smsRepo = runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
+                val smsRepo = if (smsRemindersEnabled) {
+                    runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
+                } else null
                 if (smsRepo != null) {
                     val nowMs = System.currentTimeMillis()
                     val dueReminders = reminders.filter {
@@ -464,6 +466,7 @@ class DebtReminderMonitorWorker(
         const val KEY_BUSINESS_NAME = "business_name"
         const val KEY_CURRENCY = "currency"
         const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        const val KEY_SMS_REMINDERS_ENABLED = "sms_reminders_enabled"
         const val KEY_LOCK_SCREEN_MASKED = "lock_screen_masked"
         const val KEY_QUIET_START_HOUR = "quiet_start_hour"
         const val KEY_QUIET_END_HOUR = "quiet_end_hour"
