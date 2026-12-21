@@ -34,6 +34,11 @@ object CommandPaletteEngine {
         CommandShortcut("/copilot", "BI Copilot (Gemini AI)", "BI Copilot (Gemini AI)", "Ask grounded business questions", "Uliza maswali ya biashara", "ENTERPRISE_V4_STUDIO", PosPermission.VIEW_INTELLIGENCE, 2),
         CommandShortcut("/plugins", "Marketplace & Plugin SDK", "Soko la Programu-Jalizi", "Manifest-validated safe extensions", "Viongezi salama (bila DCL)", "ENTERPRISE_V4_STUDIO", PosPermission.MANAGE_MARKETPLACE, 3),
         CommandShortcut("/compliance", "Compliance Center (TRA/PDPA)", "Kituo cha Utiifu (TRA/PDPA)", "Fiscal, PDPC privacy & audit controls", "TRA, PDPC faragha & ukaguzi", "ENTERPRISE_V4_STUDIO", PosPermission.ACCESS_FINANCIALS, 4),
+        CommandShortcut("/intel2", "Universal POS 2.0 Brain", "Akili ya Universal POS 2.0", "Scoped AI briefing, leakage, churn & 3-way match", "AI yenye ruhusa, uvujaji & wateja 360", "ENTERPRISE_V4_STUDIO", PosPermission.VIEW_INTELLIGENCE, 7),
+        CommandShortcut("/shield2", "Universal Shield 2.0", "Ulinzi 2.0", "Risk scoring & anomaly monitor", "Hatari na ukaguzi wa miamala", "ENTERPRISE_V4_STUDIO", PosPermission.VIEW_INTELLIGENCE, 7),
+        CommandShortcut("/flow2", "Universal Flow Automation", "Otomatiki 2.0", "Idempotent workflows & DLQ replay", "Mtiririko wa otomatiki & DLQ", "ENTERPRISE_V4_STUDIO", PosPermission.MANAGE_SETTINGS, 7),
+        CommandShortcut("/devapi", "Developer API & Keys", "API & Wasanidi", "Hashed scoped keys & rate limits", "Funguo za SHA-256 & rate limits", "ENTERPRISE_V4_STUDIO", PosPermission.MANAGE_MARKETPLACE, 7),
+        CommandShortcut("/whatsapp", "WhatsApp Business Hub", "Kituo cha WhatsApp Business", "Cloud API, templates, campaigns & billing", "Cloud API, violezo, kampeni & pochi", "ENTERPRISE_V4_STUDIO", PosPermission.USE_COMMAND_CENTER, 7),
         CommandShortcut("/loyalty", "Loyalty & Rewards 2.0", "Loyalty & Zawadi", "Points, tiers & coupons", "Pointi, madaraja & kuponi", "ENTERPRISE_OPS", PosPermission.CREATE_SALES),
         CommandShortcut("/sms", "UPESI SMS Center", "Kituo cha SMS", "Receipts & overdue reminders", "Risiti & vikumbusho", "SMS_CENTER", PosPermission.USE_COMMAND_CENTER),
         CommandShortcut("/chat", "Team Command Chat", "Mazungumzo ya Timu", "Branch staff collaboration", "Ushirikiano wa matawi", "COMMAND_CENTER", PosPermission.USE_COMMAND_CENTER, keyHint = "Ctrl+/")

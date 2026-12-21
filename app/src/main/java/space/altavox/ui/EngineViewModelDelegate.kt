@@ -784,7 +784,7 @@ class EngineViewModelDelegate(
             val isActivePeer = peerUid != null && (
                 peerUid == biz.ownerId || pos.members.any { member ->
                     member.userId == peerUid && member.isActive && (
-                        member.role in setOf("PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN") ||
+                        member.role in setOf("ORGANIZATION_OWNER", "BUSINESS_OWNER") ||
                             PosPermission.USE_COMMAND_CENTER.name in member.permissions
                         )
                 }
@@ -881,7 +881,7 @@ class EngineViewModelDelegate(
                     PosPermission.VIEW_REPORTS.name,
                     PosPermission.ACCESS_FINANCIALS.name
                 )
-                val elevatedRoles = setOf("PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN")
+                val elevatedRoles = setOf("ORGANIZATION_OWNER", "BUSINESS_OWNER")
                 val allParticipantsMayViewBrief = conversationMemberUids.all { participantUid ->
                     if (participantUid == biz.ownerId) {
                         true

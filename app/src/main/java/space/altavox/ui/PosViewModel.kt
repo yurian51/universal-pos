@@ -268,7 +268,7 @@ data class PosUiState(
         if (isPlatformAdmin) return true
         if (activeMember != null) return RolePermissionMatrix.hasPermission(activeMember, permission)
         if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) {
-            return permission != PosPermission.SMS_MANAGE_RESELLER
+            return true
         }
         return false
     }
@@ -2472,6 +2472,32 @@ class PosViewModel @AssistedInject constructor(
                                     respectQuietHours = false
                                 )
                             }
+                            runCatching {
+                                space.altavox.data.whatsapp.WhatsAppNotificationTriggerCoordinator.evaluateAndDispatch(
+                                    context = appContext,
+                                    input = space.altavox.domain.whatsapp.WhatsAppTriggerInput(
+                                        businessId = biz.id,
+                                        eventType = space.altavox.domain.whatsapp.WhatsAppTriggerEventType.SALE_COMPLETED,
+                                        sourceEntityId = saleDocId,
+                                        rawPhone = saleCustomerPhone,
+                                        customerId = saleCustomer?.id.orEmpty(),
+                                        customerTenantId = saleCustomer?.businessId.orEmpty(),
+                                        customerName = saleCustomerName.ifBlank { "Customer" },
+                                        businessName = biz.name,
+                                        referenceNumber = receiptNum,
+                                        currency = biz.currency,
+                                        amountFormatted = MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency),
+                                        balanceFormatted = MoneyFormatter.formatAmountOnly(creditDue, biz.currency),
+                                        isSwahili = smsLangSw,
+                                        preferredLanguage = saleCustomer?.whatsappPreferredLanguage ?: "hybrid",
+                                        isReplay = !shouldApplyLegacyLocalStock,
+                                        customerOptedOut = saleCustomer?.whatsappOptedOut == true,
+                                        transactionalConsent = saleCustomer?.whatsappTransactionalConsent ?: true,
+                                        marketingConsent = saleCustomer?.marketingConsent == true,
+                                        preferredContactMethod = saleCustomer?.preferredContactMethod ?: "WHATSAPP"
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -2969,8 +2995,10 @@ class PosViewModel @AssistedInject constructor(
         val state = uiState.value
         val biz = state.activeBusiness ?: return
         val branch = state.activeBranch
-        if (!state.hasPermission(PosPermission.SMS_SEND)) {
-            notify("Permission denied: SMS_SEND required")
+        if (!state.hasPermission(PosPermission.USE_COMMAND_CENTER) &&
+            !state.hasPermission(PosPermission.MANAGE_SETTINGS)
+        ) {
+            notify("Permission denied: USE_COMMAND_CENTER or MANAGE_SETTINGS required")
             return
         }
         val actorName = state.activeMember?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
@@ -3013,6 +3041,31 @@ class PosViewModel @AssistedInject constructor(
                 notify(outcome.userMessage)
             }.onFailure { err ->
                 notify(err.message ?: "Failed to queue UPESI SMS reminder")
+            }
+            runCatching {
+                val reminderRef = saleId.ifBlank { "${customer.id}_${System.currentTimeMillis() / 86_400_000L}" }
+                space.altavox.data.whatsapp.WhatsAppNotificationTriggerCoordinator.evaluateAndDispatch(
+                    context = appContext,
+                    input = space.altavox.domain.whatsapp.WhatsAppTriggerInput(
+                        businessId = biz.id,
+                        eventType = space.altavox.domain.whatsapp.WhatsAppTriggerEventType.DEBT_REMINDER,
+                        sourceEntityId = reminderRef,
+                        rawPhone = phone,
+                        customerId = customer.id,
+                        customerTenantId = customer.businessId,
+                        customerName = customer.name,
+                        businessName = biz.name,
+                        referenceNumber = saleId.ifBlank { customer.id },
+                        currency = biz.currency,
+                        amountFormatted = MoneyFormatter.formatAmountOnly(customer.outstandingBalanceMinor.coerceAtLeast(0L), biz.currency),
+                        isSwahili = state.language == "sw",
+                        preferredLanguage = customer.whatsappPreferredLanguage,
+                        customerOptedOut = customer.whatsappOptedOut,
+                        transactionalConsent = customer.whatsappTransactionalConsent,
+                        marketingConsent = customer.marketingConsent,
+                        preferredContactMethod = customer.preferredContactMethod
+                    )
+                )
             }
         }
     }
@@ -3186,7 +3239,46 @@ class PosViewModel @AssistedInject constructor(
                 amountMinor,
                 state.activeMember?.displayName ?: userDisplayName,
                 state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Credit payment recorded") }
+            ).onSuccess {
+                notify("Credit payment recorded")
+                if (customer.phone.isNotBlank() && amountMinor > 0L) {
+                    val remaining = (customer.outstandingBalanceMinor - amountMinor).coerceAtLeast(0L)
+                    val evType = if (remaining > 0L) {
+                        space.altavox.domain.whatsapp.WhatsAppTriggerEventType.PARTIAL_PAYMENT_RECEIPT
+                    } else {
+                        space.altavox.domain.whatsapp.WhatsAppTriggerEventType.PAYMENT_RECEIPT
+                    }
+                    val payRef = "crd_${customer.id}_${amountMinor}_${System.currentTimeMillis() / 60_000L}"
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            space.altavox.data.whatsapp.WhatsAppNotificationTriggerCoordinator.evaluateAndDispatch(
+                                context = appContext,
+                                input = space.altavox.domain.whatsapp.WhatsAppTriggerInput(
+                                    businessId = biz.id,
+                                    eventType = evType,
+                                    sourceEntityId = payRef,
+                                    rawPhone = customer.phone,
+                                    customerId = customer.id,
+                                    customerTenantId = customer.businessId,
+                                    customerName = customer.name,
+                                    businessName = biz.name,
+                                    referenceNumber = payRef,
+                                    currency = biz.currency,
+                                    amountFormatted = MoneyFormatter.formatAmountOnly(amountMinor, biz.currency),
+                                    balanceFormatted = MoneyFormatter.formatAmountOnly(remaining, biz.currency),
+                                    isSwahili = state.language == "sw",
+                                    preferredLanguage = customer.whatsappPreferredLanguage,
+                                    customerOptedOut = customer.whatsappOptedOut,
+                                    transactionalConsent = customer.whatsappTransactionalConsent,
+                                    marketingConsent = customer.marketingConsent,
+                                    preferredContactMethod = customer.preferredContactMethod,
+                                    verifiedPaymentPosted = true
+                                )
+                            )
+                        }
+                    }
+                }
+            }
                 .onFailure { notify(it.message ?: "Payment failed") }
         }
     }

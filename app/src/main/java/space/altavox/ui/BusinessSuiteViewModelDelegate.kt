@@ -497,6 +497,37 @@ class BusinessSuiteViewModelDelegate(
                                     respectQuietHours = false
                                 )
                             }
+                            runCatching {
+                                val waEventType = if (remainingEstimate > 0L) {
+                                    space.altavox.domain.whatsapp.WhatsAppTriggerEventType.PARTIAL_PAYMENT_RECEIPT
+                                } else {
+                                    space.altavox.domain.whatsapp.WhatsAppTriggerEventType.PAYMENT_RECEIPT
+                                }
+                                space.altavox.data.whatsapp.WhatsAppNotificationTriggerCoordinator.evaluateAndDispatch(
+                                    context = ctx,
+                                    input = space.altavox.domain.whatsapp.WhatsAppTriggerInput(
+                                        businessId = biz.id,
+                                        eventType = waEventType,
+                                        sourceEntityId = num,
+                                        rawPhone = phone,
+                                        customerId = partyId,
+                                        customerTenantId = customer?.businessId.orEmpty(),
+                                        customerName = partyName,
+                                        businessName = biz.name,
+                                        referenceNumber = num,
+                                        currency = biz.currency,
+                                        amountFormatted = space.altavox.domain.finance.MoneyFormatter.formatAmountOnly(amountMinor, biz.currency),
+                                        balanceFormatted = space.altavox.domain.finance.MoneyFormatter.formatAmountOnly(remainingEstimate, biz.currency),
+                                        isSwahili = base.language == "sw",
+                                        preferredLanguage = customer?.whatsappPreferredLanguage ?: "hybrid",
+                                        customerOptedOut = customer?.whatsappOptedOut == true,
+                                        transactionalConsent = customer?.whatsappTransactionalConsent ?: true,
+                                        marketingConsent = customer?.marketingConsent == true,
+                                        preferredContactMethod = customer?.preferredContactMethod ?: "WHATSAPP",
+                                        verifiedPaymentPosted = !base.isOfflineMode
+                                    )
+                                )
+                            }
                         }
                     }
                 }

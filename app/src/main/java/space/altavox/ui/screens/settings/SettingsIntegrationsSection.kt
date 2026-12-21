@@ -122,7 +122,7 @@ internal fun SettingsIntegrationsTab(
                 )
                 Button(
                     enabled = state.activeBusiness != null &&
-                        (state.hasPermission(PosPermission.SMS_MANAGE_SETTINGS) || state.hasPermission(PosPermission.SMS_VIEW)),
+                        (state.hasPermission(PosPermission.MANAGE_SETTINGS) || state.hasPermission(PosPermission.USE_COMMAND_CENTER)),
                     onClick = onOpenSmsCenter,
                     modifier = Modifier.testTag("open_upesi_sms_setup_button")
                 ) {

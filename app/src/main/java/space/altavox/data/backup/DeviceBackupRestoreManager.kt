@@ -41,13 +41,6 @@ object DeviceBackupRestoreManager {
     private const val STREAM_CHUNK_BYTES = 8 * 1024
     private const val PENDING_NAME = "pending-device-restore.pkg"
     private const val ROLLBACK_NAME = "universal_pos_offline.pre-restore.db"
-    private const val SCHEDULED_BACKUPS_DIR = "device-operational-backups"
-    private val REQUIRED_TABLES = setOf(
-        "cached_products", "cached_customers", "offline_sale_queue",
-        "offline_expense_queue", "parked_carts", "outbox_events",
-        "simulation_scenarios", "bi_csv_datasets", "service_orders",
-        "products", "room_master_table"
-    )
 
     @Volatile
     private var expectedRoomIdentityHash: String? = null
@@ -79,6 +72,111 @@ object DeviceBackupRestoreManager {
         val isCompatible: Boolean
     )
 
+    fun getBackupHealthSnapshot(context: Context): BackupHealthSnapshot {
+        val dir = File(context.noBackupFilesDir, "device-operational-backups")
+        val snapshots = dir.listFiles { f ->
+            f.isFile && f.name.endsWith(".upos.enc")
+        }.orEmpty().sortedByDescending(File::lastModified)
+        val pending = File(context.noBackupFilesDir, PENDING_NAME).isFile
+        val dbFile = context.getDatabasePath(DATABASE_NAME)
+        val rollback = dbFile.parentFile?.let { File(it, ROLLBACK_NAME) }?.isFile == true
+        val latest = snapshots.firstOrNull()
+        val status = when {
+            pending -> "STAGED_RESTORE_PENDING"
+            snapshots.isNotEmpty() -> "HEALTHY"
+            else -> "NO_SNAPSHOTS"
+        }
+        return BackupHealthSnapshot(
+            scheduledCount = snapshots.size,
+            latestBackupEpochMs = latest?.lastModified(),
+            latestBackupSizeBytes = latest?.length() ?: 0L,
+            hasPendingRestore = pending,
+            hasRollbackAvailable = rollback,
+            integrityStatus = status
+        )
+    }
+
+    fun previewSameDeviceEnvelope(
+        context: Context,
+        encryptedEnvelope: String,
+        ownerUid: String
+    ): Result<DatabaseRestorePreview> = runCatching {
+        require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
+        val metadata = JSONObject(encryptedEnvelope)
+        require(metadata.optString("businessId") == PortableBackupArchive.ownerScopeId(ownerUid)) {
+            "Backup belongs to a different account."
+        }
+        val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
+        val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
+        inspectRawDatabaseBytes(context, bytes)
+    }
+
+    fun previewLatestScheduledBackup(
+        context: Context,
+        ownerUid: String
+    ): Result<DatabaseRestorePreview> = runCatching {
+        val directory = File(context.noBackupFilesDir, "device-operational-backups")
+        val candidates = directory.listFiles { file ->
+            file.isFile && file.name.endsWith(".upos.enc")
+        }.orEmpty().sortedByDescending(File::lastModified)
+        require(candidates.isNotEmpty()) { "No scheduled device backup is available on this device." }
+        val latest = candidates.first()
+        require(latest.length() in 1..(180L * 1024L * 1024L)) {
+            "Scheduled backup envelope exceeds the supported size limit."
+        }
+        previewSameDeviceEnvelope(context, latest.readText(Charsets.UTF_8), ownerUid).getOrThrow()
+    }
+
+    private fun inspectRawDatabaseBytes(context: Context, bytes: ByteArray): DatabaseRestorePreview {
+        require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
+            "Backup database is empty or exceeds the supported 128 MiB limit."
+        }
+        val tempFile = File(context.noBackupFilesDir, "preview-backup-${UUID.randomUUID()}.db")
+        return try {
+            FileOutputStream(tempFile).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            val digestShort = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .take(6).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                val version = db.rawQuery("PRAGMA user_version", null).use { c ->
+                    require(c.moveToFirst()) { "Backup schema version is unavailable." }
+                    c.getInt(0)
+                }
+                val tables = mutableSetOf<String>()
+                db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'", null).use { c ->
+                    while (c.moveToNext()) tables += c.getString(0)
+                }
+                fun safeCount(table: String): Int {
+                    if (table !in tables) return 0
+                    return runCatching {
+                        db.rawQuery("SELECT COUNT(*) FROM `$table`", null).use { c ->
+                            if (c.moveToFirst()) c.getInt(0) else 0
+                        }
+                    }.getOrDefault(0)
+                }
+                val compatible = version in MIN_RESTORABLE_SCHEMA_VERSION..EXPECTED_SCHEMA_VERSION
+                if (compatible) {
+                    validateDatabase(context, tempFile)
+                }
+                DatabaseRestorePreview(
+                    schemaVersion = version,
+                    payloadBytes = bytes.size,
+                    sha256Short = digestShort,
+                    productsCount = safeCount("cached_products"),
+                    customersCount = safeCount("cached_customers"),
+                    offlineSalesPendingCount = safeCount("offline_sale_queue"),
+                    paperProductsCount = safeCount("paper_products"),
+                    trustCasesCount = safeCount("trust_cases"),
+                    isCompatible = compatible
+                )
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
+
     fun verifySameDeviceEnvelope(
         context: Context,
         encryptedEnvelope: String,
@@ -92,134 +190,6 @@ object DeviceBackupRestoreManager {
         val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
         val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
         verifyRawDatabaseBytes(context, bytes)
-    }
-
-    fun previewSameDeviceEnvelope(
-        context: Context,
-        encryptedEnvelope: String,
-        ownerUid: String
-    ): Result<DatabaseRestorePreview> = runCatching {
-        require(ownerUid.isNotBlank()) { "Sign in to the account that created this backup." }
-        require(encryptedEnvelope.length <= 180 * 1024 * 1024) { "Backup envelope exceeds the supported 180 MiB limit." }
-        val metadata = JSONObject(encryptedEnvelope)
-        require(metadata.optString("businessId") == PortableBackupArchive.ownerScopeId(ownerUid)) {
-            "Backup belongs to a different account."
-        }
-        val base64Payload = AndroidKeystoreVault.unsealBackupEnvelope(encryptedEnvelope).getOrThrow()
-        val bytes = Base64.decode(base64Payload, Base64.DEFAULT)
-        try {
-            previewRawDatabaseBytes(context, bytes)
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun previewRawDatabaseBytes(context: Context, bytes: ByteArray): DatabaseRestorePreview {
-        require(bytes.isNotEmpty() && bytes.size <= 128 * 1024 * 1024) {
-            "Backup database is empty or exceeds the supported 128 MiB limit."
-        }
-        val tempFile = File(context.noBackupFilesDir, "preview-backup-${UUID.randomUUID()}.db")
-        return try {
-            FileOutputStream(tempFile).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            val database = SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-            try {
-                database.rawQuery("PRAGMA integrity_check", null).use { cursor ->
-                    require(cursor.moveToFirst() && cursor.getString(0) == "ok") {
-                        "SQLite integrity check failed."
-                    }
-                }
-                val backupVersion = database.rawQuery("PRAGMA user_version", null).use { cursor ->
-                    require(cursor.moveToFirst()) { "Backup schema version is unavailable." }
-                    cursor.getInt(0)
-                }
-                val actualTables = mutableSetOf<String>()
-                database.rawQuery(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'",
-                    null
-                ).use { cursor ->
-                    while (cursor.moveToNext()) actualTables += cursor.getString(0)
-                }
-                val isCompatible = backupVersion in MIN_RESTORABLE_SCHEMA_VERSION..EXPECTED_SCHEMA_VERSION
-                if (isCompatible) {
-                    require(actualTables.containsAll(REQUIRED_TABLES)) {
-                        "Backup is missing one or more required POS tables."
-                    }
-                    val expectedIdentity = if (backupVersion == EXPECTED_SCHEMA_VERSION) {
-                        resolveExpectedRoomIdentityHash(context)
-                    } else {
-                        null
-                    }
-                    database.rawQuery(
-                        "SELECT identity_hash FROM room_master_table WHERE id = 42",
-                        null
-                    ).use { cursor ->
-                        require(cursor.moveToFirst() && cursor.getString(0).isNotBlank()) {
-                            "Backup Room identity hash is missing."
-                        }
-                        require(expectedIdentity == null || cursor.getString(0) == expectedIdentity) {
-                            "Backup Room identity hash does not match this application schema."
-                        }
-                    }
-                } else {
-                    require(actualTables.containsAll(setOf("room_master_table", "cached_products", "cached_customers"))) {
-                        "Backup is missing core POS tables."
-                    }
-                }
-                val digestShort = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    .take(6).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                val productsCount = if ("cached_products" in actualTables) {
-                    querySingleInt(database, "SELECT COUNT(*) FROM `cached_products`")
-                } else 0
-                val customersCount = if ("cached_customers" in actualTables) {
-                    querySingleInt(database, "SELECT COUNT(*) FROM `cached_customers`")
-                } else 0
-                val offlineSalesPendingCount = if ("offline_sale_queue" in actualTables) {
-                    querySingleInt(
-                        database,
-                        "SELECT COUNT(*) FROM `offline_sale_queue` WHERE `syncStatus` NOT IN (?, ?)",
-                        arrayOf("SYNCHRONIZED", "VERIFIED")
-                    )
-                } else 0
-                val paperProductsCount = if ("paper_products" in actualTables) {
-                    querySingleInt(database, "SELECT COUNT(*) FROM `paper_products`")
-                } else 0
-                val trustKycCount = if ("trust_kyc_cases" in actualTables) {
-                    querySingleInt(database, "SELECT COUNT(*) FROM `trust_kyc_cases`")
-                } else 0
-                val trustKybCount = if ("trust_kyb_cases" in actualTables) {
-                    querySingleInt(database, "SELECT COUNT(*) FROM `trust_kyb_cases`")
-                } else 0
-                DatabaseRestorePreview(
-                    schemaVersion = backupVersion,
-                    payloadBytes = bytes.size,
-                    sha256Short = digestShort,
-                    productsCount = productsCount,
-                    customersCount = customersCount,
-                    offlineSalesPendingCount = offlineSalesPendingCount,
-                    paperProductsCount = paperProductsCount,
-                    trustCasesCount = trustKycCount + trustKybCount,
-                    isCompatible = isCompatible
-                )
-            } finally {
-                database.close()
-            }
-        } finally {
-            tempFile.delete()
-            listOf("-wal", "-shm", "-journal").forEach { suffix ->
-                File(context.noBackupFilesDir, "${tempFile.name}$suffix").delete()
-            }
-        }
-    }
-
-    private fun querySingleInt(
-        database: SQLiteDatabase,
-        sql: String,
-        selectionArgs: Array<String>? = null
-    ): Int = database.rawQuery(sql, selectionArgs).use { cursor ->
-        if (cursor.moveToFirst()) cursor.getInt(0) else 0
     }
 
     fun verifyPortableBackupArchive(
@@ -380,59 +350,8 @@ object DeviceBackupRestoreManager {
         }
     }
 
-    fun getBackupHealthSnapshot(context: Context): BackupHealthSnapshot {
-        val directory = File(context.noBackupFilesDir, SCHEDULED_BACKUPS_DIR)
-        val snapshots = directory.listFiles { file ->
-            file.isFile && file.name.endsWith(".upos.enc")
-        }.orEmpty().sortedByDescending(File::lastModified)
-        val latest = snapshots.firstOrNull()
-        val hasPendingRestore = File(context.noBackupFilesDir, PENDING_NAME).isFile
-        val hasRollbackAvailable = context.getDatabasePath(DATABASE_NAME).parentFile
-            ?.let { File(it, ROLLBACK_NAME).exists() } == true
-        val integrityStatus = when {
-            hasPendingRestore -> "STAGED_RESTORE_PENDING"
-            snapshots.isNotEmpty() -> "HEALTHY"
-            else -> "NO_BACKUPS"
-        }
-        return BackupHealthSnapshot(
-            scheduledCount = snapshots.size,
-            latestBackupEpochMs = latest?.lastModified()?.takeIf { it > 0L },
-            latestBackupSizeBytes = latest?.length() ?: 0L,
-            hasPendingRestore = hasPendingRestore,
-            hasRollbackAvailable = hasRollbackAvailable,
-            integrityStatus = integrityStatus
-        )
-    }
-
-    fun previewLatestScheduledBackup(context: Context, ownerUid: String): Result<DatabaseRestorePreview> = runCatching {
-        val directory = File(context.noBackupFilesDir, SCHEDULED_BACKUPS_DIR)
-        val candidates = directory.listFiles { file ->
-            file.isFile && file.name.endsWith(".upos.enc")
-        }.orEmpty().sortedByDescending(File::lastModified)
-        require(candidates.isNotEmpty()) { "No scheduled device backup is available on this device." }
-
-        var lastFailure: Throwable? = null
-        var firstIncompatible: DatabaseRestorePreview? = null
-        for (candidate in candidates) {
-            val attempt = runCatching {
-                require(candidate.length() in 1..(180L * 1024L * 1024L)) {
-                    "Scheduled backup envelope exceeds the supported size limit."
-                }
-                previewSameDeviceEnvelope(context, candidate.readText(Charsets.UTF_8), ownerUid).getOrThrow()
-            }
-            if (attempt.isSuccess) {
-                val preview = attempt.getOrThrow()
-                if (preview.isCompatible) return@runCatching preview
-                if (firstIncompatible == null) firstIncompatible = preview
-            } else {
-                lastFailure = attempt.exceptionOrNull()
-            }
-        }
-        firstIncompatible ?: throw lastFailure ?: IllegalStateException("No valid scheduled device backup could be inspected.")
-    }
-
     fun stageLatestScheduledBackup(context: Context, ownerUid: String): Result<File> = runCatching {
-        val directory = File(context.noBackupFilesDir, SCHEDULED_BACKUPS_DIR)
+        val directory = File(context.noBackupFilesDir, "device-operational-backups")
         val candidates = directory.listFiles { file ->
             file.isFile && file.name.endsWith(".upos.enc")
         }.orEmpty().sortedByDescending(File::lastModified)
@@ -691,7 +610,12 @@ object DeviceBackupRestoreManager {
             require(backupVersion in MIN_RESTORABLE_SCHEMA_VERSION..EXPECTED_SCHEMA_VERSION) {
                 "Backup schema does not match this app version."
             }
-            val requiredTables = REQUIRED_TABLES
+            val requiredTables = setOf(
+                "cached_products", "cached_customers", "offline_sale_queue",
+                "offline_expense_queue", "parked_carts", "outbox_events",
+                "simulation_scenarios", "bi_csv_datasets", "service_orders",
+                "products", "room_master_table"
+            )
             // Older backups carry an older identity hash; Room migrates and re-validates them on first open.
             val expectedIdentity = if (backupVersion == EXPECTED_SCHEMA_VERSION) {
                 resolveExpectedRoomIdentityHash(context)

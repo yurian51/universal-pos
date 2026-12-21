@@ -84,7 +84,7 @@ fun EnterpriseV4StudioScreen(
     val grantedPerms = remember(state.activeMember) {
         PosPermission.entries.filter { state.hasPermission(it) }.toSet()
     }
-    val isOwnerOrAdmin = state.activeMember?.role in setOf("BUSINESS_OWNER", "ORGANIZATION_OWNER", "SUPER_ADMIN", "ADMINISTRATOR")
+    val isOwnerOrAdmin = state.activeMember?.role in setOf("BUSINESS_OWNER", "ORGANIZATION_OWNER", "ADMIN")
 
     LaunchedEffect(businessId) {
         if (businessId.isNotBlank()) {
@@ -139,9 +139,9 @@ fun EnterpriseV4StudioScreen(
     }
 
     val tabs = if (isSw) {
-        listOf("Bulk Ops", "Import ETL", "BI Copilot", "Plugins", "Utiifu/PDPC")
+        listOf("Bulk Ops", "Import ETL", "BI Copilot", "Plugins", "Utiifu/PDPC", "Katalogi", "Operesheni", "Akili 2.0")
     } else {
-        listOf("Bulk Ops", "Import Studio", "BI Copilot", "Plugins", "Compliance")
+        listOf("Bulk Ops", "Import Studio", "BI Copilot", "Plugins", "Compliance", "Feature Spec", "Operations", "2.0 Intel")
     }
 
     Column(modifier = Modifier.fillMaxSize().testTag("enterprise_v4_studio_screen")) {
@@ -312,7 +312,7 @@ fun EnterpriseV4StudioScreen(
                     }
                 }
             )
-            else -> ComplianceCenterV4Tab(
+            4 -> ComplianceCenterV4Tab(
                 records = compliance,
                 pdpcRequests = pdpcRequests,
                 isSw = isSw,
@@ -341,6 +341,21 @@ fun EnterpriseV4StudioScreen(
                         withContext(Dispatchers.Main) { onNotify("PDPC case updated → $status") }
                     }
                 }
+            )
+            5 -> MasterFeatureSpecTab(
+                business = state.activeBusiness,
+                isSw = isSw
+            )
+            6 -> VerticalOperationsV4Tab(
+                business = state.activeBusiness,
+                products = state.products,
+                sales = state.sales,
+                isSw = isSw,
+                onNotify = onNotify
+            )
+            else -> UniversalPos2Tab(
+                state = state,
+                onNotify = onNotify
             )
         }
     }

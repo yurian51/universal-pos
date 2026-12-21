@@ -93,7 +93,7 @@ fun CommandCenterScreen(
         val activeNames = posState.members.asSequence()
             .filter { member ->
                 member.isActive && member.userId.isNotBlank() && (
-                    member.role in setOf("PLATFORM_SUPER_ADMIN", "ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN") ||
+                    member.role in setOf("ORGANIZATION_OWNER", "BUSINESS_OWNER") ||
                         PosPermission.USE_COMMAND_CENTER.name in member.permissions
                     )
             }

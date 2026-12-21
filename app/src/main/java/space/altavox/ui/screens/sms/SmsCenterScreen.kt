@@ -69,13 +69,13 @@ fun SmsCenterScreen(
     val isSwahili = posState.language == "sw"
     val posColors = LocalPosColors.current
 
-    val canViewSms = posState.hasPermission(PosPermission.SMS_VIEW) ||
-        posState.hasPermission(PosPermission.SMS_SEND) ||
-        posState.hasPermission(PosPermission.SMS_MANAGE_SETTINGS)
-    val canSendSms = posState.hasPermission(PosPermission.SMS_SEND)
-    val canSendBulk = posState.hasPermission(PosPermission.SMS_SEND_BULK)
-    val canManageTemplates = posState.hasPermission(PosPermission.SMS_MANAGE_TEMPLATES)
-    val canManageSettings = posState.hasPermission(PosPermission.SMS_MANAGE_SETTINGS)
+    val canViewSms = posState.hasPermission(PosPermission.USE_COMMAND_CENTER) ||
+        posState.hasPermission(PosPermission.MANAGE_SETTINGS)
+    val canSendSms = posState.hasPermission(PosPermission.USE_COMMAND_CENTER) ||
+        posState.hasPermission(PosPermission.MANAGE_SETTINGS)
+    val canSendBulk = posState.hasPermission(PosPermission.MANAGE_SETTINGS)
+    val canManageTemplates = posState.hasPermission(PosPermission.MANAGE_SETTINGS)
+    val canManageSettings = posState.hasPermission(PosPermission.MANAGE_SETTINGS)
 
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
     val smsState by viewModel.uiState.collectAsStateWithLifecycle()

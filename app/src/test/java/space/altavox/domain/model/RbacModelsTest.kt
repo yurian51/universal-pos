@@ -30,13 +30,8 @@ class RbacModelsTest {
 
         assertEquals(PosRole.PLATFORM_SUPER_ADMIN, RolePermissionMatrix.resolveRole(legacySuperAdmin.role))
         PosPermission.entries.forEach { perm ->
-            if (perm == PosPermission.SMS_MANAGE_RESELLER) {
-                assertFalse("Tenant Admin must NOT receive platform reseller permission", RolePermissionMatrix.hasPermission(tenantAdmin, perm))
-                assertFalse("Business Owner must NOT receive platform reseller permission", RolePermissionMatrix.hasPermission(owner, perm))
-            } else {
-                assertTrue("Tenant Admin missing $perm", RolePermissionMatrix.hasPermission(tenantAdmin, perm))
-                assertTrue("Business Owner missing $perm", RolePermissionMatrix.hasPermission(owner, perm))
-            }
+            assertTrue("Tenant Admin missing $perm", RolePermissionMatrix.hasPermission(tenantAdmin, perm))
+            assertTrue("Business Owner missing $perm", RolePermissionMatrix.hasPermission(owner, perm))
             assertFalse("Legacy Super Admin should fail closed for $perm", RolePermissionMatrix.hasPermission(legacySuperAdmin, perm))
         }
     }

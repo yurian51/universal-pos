@@ -13,7 +13,7 @@ const DEFAULT_DATABASE_ID = "ai-studio-android-universa-d0ae9c0b-36a0-436b-a415-
 const DATABASE_ID = (process.env.FIRESTORE_DATABASE_ID || "").trim() || DEFAULT_DATABASE_ID;
 const db = getFirestore(undefined, DATABASE_ID);
 
-const MANAGER_ROLES = ["ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"];
+const MANAGER_ROLES = ["ORGANIZATION_OWNER", "BUSINESS_OWNER"];
 
 function managerPinRef(businessId) {
   return db.collection("businesses").doc(businessId).collection("security").doc("manager_pin");
@@ -219,7 +219,7 @@ function assertDiscountMatchesPromo(promo, requestedMinor, requestedPercent) {
 }
 
 function isElevatedTenantRole(role) {
-  return ["ORGANIZATION_OWNER", "BUSINESS_OWNER", "SUPER_ADMIN"].includes(role);
+  return ["ORGANIZATION_OWNER", "BUSINESS_OWNER"].includes(role);
 }
 
 function assertPromoAuth(auth) {
@@ -618,3 +618,6 @@ exports.__test = {
 
 // Universal Command platform-control-plane API (separate from merchant business permissions).
 Object.assign(exports, require("./platform-admin"));
+
+// Meta WhatsApp Business Cloud API (server-side secret boundary; never exposes ACCESS_TOKEN to client).
+Object.assign(exports, require("./whatsapp"));

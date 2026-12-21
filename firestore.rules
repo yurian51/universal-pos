@@ -116,7 +116,7 @@ service cloud.firestore {
 
     function memberAllows(m, perms) {
       return m.isActive == true && (
-        m.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+        m.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER'] ||
         m.permissions.hasAny(perms)
       );
     }
@@ -150,7 +150,7 @@ service cloud.firestore {
           userId in businessDoc(businessId).data.memberUids &&
           exists(memberPathForUid(businessId, userId)) &&
           get(memberPathForUid(businessId, userId)).data.isActive == true &&
-          (get(memberPathForUid(businessId, userId)).data.get('role', '') in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          (get(memberPathForUid(businessId, userId)).data.get('role', '') in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER'] ||
            (get(memberPathForUid(businessId, userId)).data.get('permissions', []) is list &&
             get(memberPathForUid(businessId, userId)).data.get('permissions', []).hasAny(['USE_COMMAND_CENTER'])))
         )
@@ -536,15 +536,15 @@ service cloud.firestore {
       return isValidId(data.userId) &&
              sRange(data.displayName, 1, 100) &&
              optStr(data, 'email', 160) &&
-             data.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'MANAGER', 'GENERAL_MANAGER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'FINANCE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_MANAGER', 'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT', 'SUPER_ADMIN'] &&
+             data.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'MANAGER', 'GENERAL_MANAGER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'FINANCE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_MANAGER', 'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT', 'COMPLIANCE_OFFICER', 'VERIFICATION_AGENT'] &&
              optStr(data, 'branchId', 128) &&
-             data.permissions is list && data.permissions.size() <= 30 &&
+             data.permissions is list && data.permissions.size() <= 64 &&
              data.isActive is bool &&
              hasTs(data);
     }
 
     function isPrivilegedMemberRole(role) {
-      return role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN', 'SUPER_ADMIN'];
+      return role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'ADMIN'];
     }
 
     function isValidProductCore(data) {
@@ -1418,7 +1418,8 @@ service cloud.firestore {
       return role in [
         'ADMIN', 'MANAGER', 'GENERAL_MANAGER', 'BRANCH_MANAGER',
         'ACCOUNTANT', 'FINANCE_MANAGER', 'INVENTORY_MANAGER', 'WAREHOUSE_MANAGER',
-        'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT'
+        'CASHIER', 'SALESPERSON', 'PROCUREMENT_OFFICER', 'AUDITOR', 'CUSTOMER_SUPPORT',
+        'COMPLIANCE_OFFICER', 'VERIFICATION_AGENT'
       ];
     }
 
@@ -1431,7 +1432,7 @@ service cloud.firestore {
              optStr(data, 'inviteeName', 100) &&
              isValidStaffRoleName(data.role) &&
              optStr(data, 'branchId', 128) &&
-             data.permissions is list && data.permissions.size() <= 30 &&
+             data.permissions is list && data.permissions.size() <= 64 &&
              data.status in ['PENDING', 'ACCEPTED', 'DECLINED', 'REVOKED'] &&
              isValidId(data.invitedByUid) &&
              sRange(data.invitedByName, 1, 100) &&
@@ -1443,7 +1444,7 @@ service cloud.firestore {
       return sRange(data.name, 2, 80) &&
              optStr(data, 'description', 240) &&
              isValidStaffRoleName(data.baseRole) &&
-             data.permissions is list && data.permissions.size() <= 30 &&
+             data.permissions is list && data.permissions.size() <= 64 &&
              isValidId(data.createdByUid) &&
              hasTs(data);
     }
@@ -1588,23 +1589,6 @@ service cloud.firestore {
         allow create, update: if isSignedIn() && request.auth.uid == userId && isValidId(businessId) &&
                                  incoming().keys().hasOnly(['businessId']) && incoming().businessId == businessId;
         allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(businessId);
-      }
-
-      match /conversation_preferences/{preferenceId} {
-        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-        allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
-                         isValidId(preferenceId) &&
-                         isValidConversationPreference(incoming(), incoming().businessId, incoming().conversationId) &&
-                         canAccessConversationPreference(incoming().businessId, incoming().conversationId);
-        allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
-                         isValidId(preferenceId) &&
-                         isValidConversationPreference(incoming(), existing().businessId, existing().conversationId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().conversationId == existing().conversationId &&
-                         onlyKeys(['isMuted', 'updatedAt']) &&
-                         canAccessConversationPreference(existing().businessId, existing().conversationId);
-        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       }
 
       match /announcement_reads/{announcementId} {
@@ -2302,7 +2286,7 @@ service cloud.firestore {
 
       function memberAllowsSaleEdit(m, needDiscount) {
         return m.isActive == true && (
-          m.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          m.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER'] ||
           (m.permissions.hasAny(['CREATE_SALES', 'EDIT_TRANSACTIONS']) &&
            (!needDiscount || m.permissions.hasAny(['APPLY_DISCOUNTS'])))
         );
@@ -2430,7 +2414,7 @@ service cloud.firestore {
 
       function hasSaleMemberPermissions(member, saleData, pCode) {
         return member.isActive == true && (
-          member.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER', 'SUPER_ADMIN'] ||
+          member.role in ['ORGANIZATION_OWNER', 'BUSINESS_OWNER'] ||
           (member.permissions.hasAny(['CREATE_SALES']) &&
            ((saleData.discountMinor == 0 && (pCode == '' || pCode == null)) || member.permissions.hasAny(['APPLY_DISCOUNTS'])))
         );
@@ -3718,6 +3702,67 @@ service cloud.firestore {
                                 hasTenant(businessId);
         allow delete: if false;
       }
+
+      // WhatsApp / SMS Messaging Audit Logs (server-written, member-readable)
+      match /messaging_audit_logs/{logId} {
+        allow get, list: if isActiveMember(businessId) &&
+                            hasAnyPermission(businessId, ['CREATE_SALES', 'VIEW_CUSTOMER_DEBTS', 'MANAGE_SETTINGS']);
+        allow write: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // WhatsApp Enterprise Phase 2 (Server-authoritative writes; tenant reads)
+    // -------------------------------------------------------------------------
+    match /whatsappAccounts/{businessId} {
+      allow get: if isActiveMember(businessId) || isPlatformAdmin();
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappMessages/{messageId} {
+      allow get: if isSignedIn() && resource.data.tenantId is string && isActiveMember(resource.data.tenantId);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappWebhooks/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /whatsappTickets/{ticketId} {
+      allow get: if isSignedIn() && resource.data.tenantId is string && isActiveMember(resource.data.tenantId);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappLedger/{entryId} {
+      allow get: if isSignedIn() && resource.data.tenantId is string && isActiveMember(resource.data.tenantId);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappUsageMeters/{meterId} {
+      allow get: if isSignedIn() && resource.data.tenantId is string && isActiveMember(resource.data.tenantId);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappPaymentNotifications/{notifId} {
+      allow get: if isSignedIn() && resource.data.tenantId is string && isActiveMember(resource.data.tenantId);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappResellers/{resellerId} {
+      allow get: if isPlatformAdmin() || (isSignedIn() && request.auth.uid == resource.data.ownerUid);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /whatsappAdminApprovals/{requestId} {
+      allow get, list: if isPlatformAdmin();
+      allow write: if false;
     }
   }
 }

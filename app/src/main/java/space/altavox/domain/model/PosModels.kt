@@ -438,6 +438,9 @@ data class Customer(
     val visitCountInitialized: Boolean = false,
     val source: String = "CRM",
     val marketingConsent: Boolean = false,
+    val whatsappTransactionalConsent: Boolean = true,
+    val whatsappOptedOut: Boolean = false,
+    val whatsappPreferredLanguage: String = "hybrid", // en, sw, hybrid
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     val preferredMessageLanguage: String = "sw" // sw or en; independent of application language

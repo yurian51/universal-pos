@@ -21,6 +21,9 @@ test("RBAC isolates Cashier from approving cases while Compliance Officer can re
   assert.equal(hasTrustPermission(business, agent, "agent_1", "TRUST_APPROVE_CASES"), false);
   assert.equal(hasTrustPermission(business, officer, "compliance_1", "TRUST_APPROVE_CASES"), true);
   assert.equal(hasTrustPermission(business, officer, "compliance_1", "TRUST_MANAGE_RISK"), true);
+  const legacySuperAdmin = { isActive: true, role: "SUPER_ADMIN", permissions: [] };
+  assert.equal(hasTrustPermission(business, legacySuperAdmin, "legacy_1", "TRUST_VIEW"), false);
+  assert.equal(hasTrustPermission(business, legacySuperAdmin, "legacy_1", "TRUST_APPROVE_CASES"), false);
 });
 
 test("Maker-Checker forbids submitter from approving their own KYC/KYB case", () => {

@@ -263,7 +263,7 @@ internal fun StaffRoleDialog(
                         Text("Reset defaults")
                     }
                 }
-                PosPermission.entries.filter { it != PosPermission.SMS_MANAGE_RESELLER }.forEach { perm ->
+                PosPermission.entries.forEach { perm ->
                     val checked = selectedPerms.contains(perm.name)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(

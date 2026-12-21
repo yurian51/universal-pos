@@ -363,24 +363,20 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
-    fun smsPermissionsEnforceLeastPrivilegeAndIsolateResellerAdmin() {
+    fun smsPermissionsEnforceLeastPrivilegeAcrossRoles() {
         val cashier = BusinessMember(role = PosRole.CASHIER.name)
-        assertTrue(RolePermissionMatrix.hasPermission(cashier, PosPermission.SMS_VIEW))
-        assertTrue(RolePermissionMatrix.hasPermission(cashier, PosPermission.SMS_SEND))
-        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.SMS_SEND_BULK))
-        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.SMS_MANAGE_SETTINGS))
-        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.SMS_MANAGE_RESELLER))
+        assertTrue(RolePermissionMatrix.hasPermission(cashier, PosPermission.USE_COMMAND_CENTER))
+        assertFalse(RolePermissionMatrix.hasPermission(cashier, PosPermission.MANAGE_SETTINGS))
 
         val ownerUiState = PosUiState(
             activeBusiness = Business(id = "biz_1", ownerId = "owner_1"),
             activeMember = BusinessMember(userId = "owner_1", role = PosRole.BUSINESS_OWNER.name),
             isPlatformAdmin = false
         )
-        assertTrue(ownerUiState.hasPermission(PosPermission.SMS_MANAGE_SETTINGS))
-        assertFalse(ownerUiState.hasPermission(PosPermission.SMS_MANAGE_RESELLER))
+        assertTrue(ownerUiState.hasPermission(PosPermission.MANAGE_SETTINGS))
 
         val platformUiState = PosUiState(isPlatformAdmin = true)
-        assertTrue(platformUiState.hasPermission(PosPermission.SMS_MANAGE_RESELLER))
+        assertTrue(platformUiState.hasPermission(PosPermission.MANAGE_SETTINGS))
     }
 
     @Test
