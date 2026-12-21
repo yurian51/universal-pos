@@ -184,6 +184,7 @@ object CombinedDebtReminderComposer {
             ?: firstReminder.customerName
         val resolvedSupportPhone = supportPhone.trim()
         val totalOutstanding = lines.sumOf { it.balanceMinor }
+        if (customer != null && customer.outstandingBalanceMinor.coerceAtLeast(0L) != totalOutstanding) return null
         val overdueCount = lines.count { it.daysOverdue > 0L }
         val maxDebtAge = lines.mapNotNull { it.debtAgeDays }.maxOrNull()
         val maxDaysOverdue = lines.maxOfOrNull { it.daysOverdue } ?: 0L
