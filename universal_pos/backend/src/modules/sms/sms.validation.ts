@@ -217,6 +217,16 @@ export function renderSmsTemplate(template: string, vars: Record<string, string 
   });
 }
 
+export function extractUnresolvedSmsTemplateVariables(renderedMessage: string): string[] {
+  return Array.from(
+    new Set(
+      Array.from(
+        renderedMessage.matchAll(/\{\{?([A-Za-z0-9_]+)(?:\|[^}]*)?\}?\}/g),
+      ).map((match) => match[1]),
+    ),
+  );
+}
+
 export function validateTemplateVariables(template: string): {
   isValid: boolean;
   variables: string[];
