@@ -225,16 +225,6 @@ class DebtReminderMonitorWorker(
             return Result.success(workDataOf(KEY_ALERT_COUNT to 0))
         }
 
-        val currentHour = LocalTime.now().hour
-        if (CustomerDebtEngine.isInsideQuietHours(currentHour, quietStartHour, quietEndHour)) {
-            return Result.success(
-                workDataOf(
-                    KEY_ALERT_COUNT to 0,
-                    KEY_RESULT_MESSAGE to "Skipped inside quiet hours ($quietStartHour:00-$quietEndHour:00)"
-                )
-            )
-        }
-
         return try {
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
             val dbRoom = AppDatabase.getInstance(applicationContext)
@@ -314,6 +304,15 @@ class DebtReminderMonitorWorker(
                 ZoneId.of(business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam")
             }.getOrDefault(ZoneId.of("Africa/Dar_es_Salaam"))
             val today = LocalDate.now(businessZone)
+            val currentHour = LocalTime.now(businessZone).hour
+            if (CustomerDebtEngine.isInsideQuietHours(currentHour, quietStartHour, quietEndHour)) {
+                return Result.success(
+                    workDataOf(
+                        KEY_ALERT_COUNT to 0,
+                        KEY_RESULT_MESSAGE to "Skipped inside business quiet hours ($quietStartHour:00-$quietEndHour:00)"
+                    )
+                )
+            }
             val digest = DebtReminderEvaluator.buildDigest(
                 sales = sales,
                 promises = promises,
