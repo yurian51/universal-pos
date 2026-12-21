@@ -1,5 +1,7 @@
 package space.altavox.domain.finance
 
+import space.altavox.domain.sms.SmsMessageLanguage
+import space.altavox.domain.sms.SmsTemplateEngine
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -568,7 +570,9 @@ object CustomerDebtEngine {
             } ?: "Hello {customerName}, friendly reminder from {businessName}: balance of {amount} for {invoiceRef} is due on {dueDate}. Thank you!"
         }
         val formattedAmt = MoneyFormatter.format(amountDueMinor.coerceAtLeast(0L), currency)
-        val formattedDue = dueDateIso.take(10).ifBlank { if (isSwahili) "sasa" else "now" }
+        val language = if (isSwahili) SmsMessageLanguage.SWAHILI else SmsMessageLanguage.ENGLISH
+        val formattedDue = SmsTemplateEngine.formatFullDate(dueDateIso, language)
+        if (formattedDue.isBlank()) return ""
         val refLabel = invoiceRef.ifBlank { if (isSwahili) "akaunti yako" else "your account" }
         return template
             .replace("{customerName}", customer.name.ifBlank { if (isSwahili) "Mteja" else "Customer" })
