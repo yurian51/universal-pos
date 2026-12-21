@@ -378,6 +378,9 @@ object SmsTemplateEngine {
         "payroll_period",
         "maintenance_date",
         "maintenance_time",
+        "otp_code",
+        "summary",
+        "total_amount",
         "debt_count",
         "overdue_debt_count",
         "debt_details"
