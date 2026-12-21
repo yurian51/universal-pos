@@ -388,7 +388,7 @@ object SmsTemplateEngine {
 
     /** Variables strictly forbidden inside user-editable messaging templates. */
     private val SENSITIVE_VARIABLES: Set<String> = setOf(
-        "api_key", "apikey", "secret_key", "secretkey", "password", "pin",
+        "api_key", "apikey", "secret_key", "secretkey", "password", "pin", "otp_code",
         "card_number", "cardnumber", "cvv", "cvc", "access_token", "webhook_secret",
         "private_key", "auth_token", "bearer_token", "session_token"
     )
