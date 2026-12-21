@@ -483,6 +483,15 @@ fun SmsSingleComposePanel(
                     }
                 }
 
+                if (messageWithSupportFooter == null && selectedCategory.requiresSupportFooter) {
+                    Text(
+                        if (isSwahili) "Weka namba sahihi ya msaada kwenye taarifa za biashara kabla ya kutuma ujumbe huu."
+                        else "Set a valid business support number in business settings before sending this message.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.danger
+                    )
+                }
+
                 if (unresolvedVars.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -1078,7 +1087,15 @@ fun SmsBulkComposePanel(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    if (sampleUnresolved.isNotEmpty()) {
+                    if (businessSupportPhone.isBlank()) {
+                    Text(
+                        if (isSwahili) "Namba ya msaada ya biashara haijawekwa. Ujumbe wa wateja utazuiwa."
+                        else "Business support number is missing. Customer-facing messages will be blocked.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.danger
+                    )
+                }
+                if (sampleUnresolved.isNotEmpty()) {
                         Text(
                             if (isSwahili) {
                                 "Tahadhari: Alama ambazo hazijajazwa: ${sampleUnresolved.joinToString(", ")}"
