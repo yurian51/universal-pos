@@ -101,3 +101,13 @@ No production SMS was sent and no production deployment was performed.
 ### Latest verification observation
 
 The latest Android release workflow and Quality Gates reruns still terminate before any job step starts (the Android job has an empty step list; the Quality Gates rerun returned no jobs). This remains an infrastructure/runner startup failure, not a passing test result and not a source-level test failure. Build and test status is therefore **unverified** until GitHub Actions can execute actual steps.
+
+
+### Template catalogue expansion
+
+- Expanded the Android and backend default registries to 38 matching template codes.
+- Added templates for debt clearance/statements, pending and reversed payments, out-of-stock and stock receipt alerts, purchase orders, supplier payments, loyalty rewards, subscription lifecycle, SMS wallet and campaign notices, backup outcomes, staff tasks, attendance, payroll, system maintenance, and account recovery.
+- Added an explicit `INTERNAL_ALERT` category so internal tenant notifications are not forced to use a customer business-support footer.
+- Added the new variables to the Android registry and sample preview values.
+- Added a test that every placeholder in every default Android template is registered, and tests that customer-facing default templates include support contact in both languages.
+- Verified by source comparison that Android and backend template code sets currently match (38 unique codes each), with no duplicate template codes.
