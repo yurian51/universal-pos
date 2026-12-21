@@ -85,3 +85,19 @@ The following source changes have been made on `feat/universal-pos-messaging-eng
 - Run Android and backend tests plus regression/security gates. GitHub Actions runs created during this work have shown runner startup failures with zero steps in several jobs; this is an infrastructure/runner issue until a job actually starts and reports a source-level failure. Re-run the gates and inspect their logs before treating them as passed.
 
 No production SMS was sent and no production deployment was performed.
+
+
+### Additional implementation updates
+
+- Added a shared support-footer policy. Customer-facing SMS categories append the tenant's normalized support phone when it is not already present; OTP, security alerts, and internal low-stock alerts are exempt.
+- Single-message and bulk previews now include the footer before calculating SMS segments and estimated cost.
+- The backend validates that customer-facing single and bulk SMS include a Tanzanian contact number, in addition to rejecting unresolved template variables.
+- Added bilingual debt-detail variables so a bulk campaign can render each recipient's debt detail in the selected language, including explicit per-message English override.
+- The single-message composer resolves open debts from current sales, reconciles their total against the customer aggregate balance, and blocks debt templates when records cannot be reconciled.
+- The bulk composer automatically changes a selected single-debt reminder to the combined debt-summary template when any selected recipient has multiple open debts.
+- Debt aging detail now distinguishes an unverified due date from a genuine zero-day overdue state.
+- Scheduled debt reminder work can run independently of push-notification display; SMS dispatch remains gated by the tenant's enabled SMS automation rule.
+
+### Latest verification observation
+
+The latest Android release workflow and Quality Gates reruns still terminate before any job step starts (the Android job has an empty step list; the Quality Gates rerun returned no jobs). This remains an infrastructure/runner startup failure, not a passing test result and not a source-level test failure. Build and test status is therefore **unverified** until GitHub Actions can execute actual steps.
