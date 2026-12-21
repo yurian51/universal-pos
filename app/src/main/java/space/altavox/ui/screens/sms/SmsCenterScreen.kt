@@ -284,6 +284,7 @@ fun SmsCenterScreen(
                 )
                 2 -> SmsBulkComposePanel(
                     businessName = biz.name,
+                    businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                     currency = biz.currency,
                     customers = posState.customers,
                     isSwahili = isSwahili,
