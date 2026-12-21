@@ -13,6 +13,7 @@ import { canRetrySmsSubmission, MAX_SMS_TOTAL_ATTEMPTS, SmsService } from '../sr
 import { InMemorySmsStore } from '../src/modules/sms/sms.store';
 import {
   calculateSmsParts,
+  containsTanzaniaSupportContact,
   extractUnresolvedSmsTemplateVariables,
   isInsideQuietHoursEat,
   normalizeTanzaniaPhone,
@@ -31,6 +32,14 @@ describe('SMS retry policy', () => {
     assert.equal(canRetrySmsSubmission(1, 1), true);
     assert.equal(canRetrySmsSubmission(2, 1), false);
     assert.equal(canRetrySmsSubmission(0, 4), false);
+  });
+});
+
+describe('Business support contact validation', () => {
+  test('accepts international and local Tanzanian support numbers', () => {
+    assert.equal(containsTanzaniaSupportContact('For assistance: +255 712 345 678'), true);
+    assert.equal(containsTanzaniaSupportContact('Kwa msaada: 0712-345-678'), true);
+    assert.equal(containsTanzaniaSupportContact('For assistance: contact support'), false);
   });
 });
 
