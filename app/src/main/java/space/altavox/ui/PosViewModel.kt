@@ -2989,7 +2989,9 @@ class PosViewModel @AssistedInject constructor(
                 sourceEntityType = "DEBT_REMINDER",
                 sourceEntityId = saleId.ifBlank { customer.id },
                 queuedByUid = currentUserId,
-                queuedByName = actorName
+                queuedByName = actorName,
+                businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
+                messageLanguage = customer.preferredMessageLanguage
             )
             result.onSuccess { outcome ->
                 suite.logDebtFollowUp(
