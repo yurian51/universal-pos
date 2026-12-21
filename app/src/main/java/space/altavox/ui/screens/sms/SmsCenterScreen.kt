@@ -288,12 +288,14 @@ fun SmsCenterScreen(
                     isSwahili = isSwahili,
                     canSendBulk = canSendBulk,
                     state = smsState,
-                    onSendBulk = { senderId, templateBody, targets ->
+                    onSendBulk = { senderId, templateBodySw, templateBodyEn, messageLanguageMode, targets ->
                         viewModel.sendBulkCampaign(
                             businessId = businessId,
                             branchId = branch?.id.orEmpty(),
                             senderId = senderId,
-                            templateBody = templateBody,
+                            templateBody = templateBodySw,
+                            templateBodyEn = templateBodyEn,
+                            messageLanguageMode = messageLanguageMode,
                             targets = targets,
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty(),
