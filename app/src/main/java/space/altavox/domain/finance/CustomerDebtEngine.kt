@@ -177,13 +177,29 @@ object CustomerDebtEngine {
         val openSales = sales.filter {
             it.customerId == customer.id && saleUnpaidMinor(it) > 0L
         }
-        val details = openSales.map { sale ->
+        val detailsSw = openSales.map { sale ->
             val balance = saleUnpaidMinor(sale)
             val dueDateValid = SmsTemplateEngine.isValidDateInput(sale.dueDateIso)
             val dueDate = if (dueDateValid) {
-                SmsTemplateEngine.formatFullDate(sale.dueDateIso, language)
-            } else if (language == SmsMessageLanguage.SWAHILI) {
+                SmsTemplateEngine.formatFullDate(sale.dueDateIso, SmsMessageLanguage.SWAHILI)
+            } else {
                 "tarehe haijawekwa au haijathibitishwa"
+            }
+            val overdue = if (dueDateValid) {
+                CreditControlEngine.daysOverdue(sale.dueDateIso, today)?.coerceAtLeast(0L) ?: 0L
+            } else 0L
+            val ageDays = sale.createdAt?.toDate()?.toInstant()?.atZone(zoneId)?.toLocalDate()
+                ?.let { ChronoUnit.DAYS.between(it, today).coerceAtLeast(0L) }
+            val ageLabel = ageDays?.let { it.toString() } ?: "haijathibitishwa"
+            val reference = sale.receiptNumber.ifBlank { sale.id }
+            val amount = MoneyFormatter.formatAmountOnly(balance, currency)
+            "$reference: $currency $amount, umri siku $ageLabel, kuchelewa siku $overdue, mwisho $dueDate"
+        }
+        val detailsEn = openSales.map { sale ->
+            val balance = saleUnpaidMinor(sale)
+            val dueDateValid = SmsTemplateEngine.isValidDateInput(sale.dueDateIso)
+            val dueDate = if (dueDateValid) {
+                SmsTemplateEngine.formatFullDate(sale.dueDateIso, SmsMessageLanguage.ENGLISH)
             } else {
                 "due date not set or unverified"
             }
@@ -192,16 +208,12 @@ object CustomerDebtEngine {
             } else 0L
             val ageDays = sale.createdAt?.toDate()?.toInstant()?.atZone(zoneId)?.toLocalDate()
                 ?.let { ChronoUnit.DAYS.between(it, today).coerceAtLeast(0L) }
-            val ageLabel = ageDays?.let { it.toString() }
-                ?: if (language == SmsMessageLanguage.SWAHILI) "haijathibitishwa" else "unverified"
+            val ageLabel = ageDays?.let { it.toString() } ?: "unverified"
             val reference = sale.receiptNumber.ifBlank { sale.id }
             val amount = MoneyFormatter.formatAmountOnly(balance, currency)
-            if (language == SmsMessageLanguage.SWAHILI) {
-                "$reference: $currency $amount, umri siku $ageLabel, kuchelewa siku $overdue, mwisho $dueDate"
-            } else {
-                "$reference: $currency $amount, age $ageLabel days, overdue $overdue days, due $dueDate"
-            }
+            "$reference: $currency $amount, age $ageLabel days, overdue $overdue days, due $dueDate"
         }
+        val details = if (language == SmsMessageLanguage.SWAHILI) detailsSw else detailsEn
         val totalOutstanding = openSales.sumOf { saleUnpaidMinor(it) }
         val overdueSales = openSales.filter {
             SmsTemplateEngine.isValidDateInput(it.dueDateIso) &&
@@ -232,6 +244,8 @@ object CustomerDebtEngine {
             "debt_age_days" to (maxAgeDays?.toString() ?: if (openSales.isEmpty()) "" else if (language == SmsMessageLanguage.SWAHILI) "haijathibitishwa" else "unverified"),
             "days_overdue" to maxOverdueDays.toString(),
             "debt_details" to details.ifEmpty { noDebtText },
+            "debt_details_sw" to detailsSw.ifEmpty { "Hakuna deni lililo wazi" },
+            "debt_details_en" to detailsEn.ifEmpty { "No open debt" },
             "due_date" to singleDueDate,
             "reference" to singleSale?.receiptNumber.orEmpty(),
             "invoice_number" to singleSale?.receiptNumber.orEmpty(),
