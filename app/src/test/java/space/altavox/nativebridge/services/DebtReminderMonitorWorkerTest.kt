@@ -85,6 +85,39 @@ class DebtReminderMonitorWorkerTest {
     }
 
     @Test
+    fun composeVariablesProvideBothLanguagesAndReconcileOpenDebtTotals() {
+        val customer = Customer(
+            id = "customer-1",
+            name = "Asha",
+            outstandingBalanceMinor = 300_000L,
+            preferredMessageLanguage = "sw"
+        )
+        val sales = listOf(
+            sale("sale-1", "INV-001", "2026-12-10", 150_000L, 50_000L, LocalDate.of(2026, 11, 1)),
+            sale("sale-2", "INV-002", "2026-12-25", 200_000L, 0L, LocalDate.of(2026, 11, 21)),
+            sale("sale-3", "INV-003", "2026-12-01", 50_000L, 50_000L, LocalDate.of(2026, 10, 1))
+        )
+
+        val variables = CustomerDebtEngine.buildSmsMessageVariables(
+            customer = customer,
+            sales = sales,
+            businessName = "Sammena Stationery",
+            currency = "TZS",
+            supportPhone = "255712345678",
+            languageOverride = "en",
+            zoneId = zone,
+            today = today
+        )
+
+        assertEquals("2", variables["debt_count"])
+        assertEquals("300,000", variables["total_outstanding_balance"])
+        assertTrue(variables["debt_details"].orEmpty().contains("age 50 days"))
+        assertTrue(variables["debt_details_sw"].orEmpty().contains("umri siku 50"))
+        assertTrue(variables["debt_details_en"].orEmpty().contains("due 10 December 2026"))
+        assertEquals("", variables["due_date"])
+    }
+
+    @Test
     fun missingDueDateIsNotMisclassifiedAsDueToday() {
         val undatedSale = sale(
             id = "sale-undated",
