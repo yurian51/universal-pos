@@ -129,6 +129,31 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun customerFacingDefaultTemplatesIncludeTenantSupportContactInBothLanguages() {
+        val customerFacingCodes = setOf(
+            "WELCOME",
+            "DEBT_REMINDER",
+            "PAYMENT_CONFIRMATION",
+            "PARTIAL_PAYMENT",
+            "PAYMENT_FAILED",
+            "REFUND_CONFIRMATION",
+            "ORDER_CONFIRMATION",
+            "INVOICE_NOTIFICATION",
+            "INVOICE_OVERDUE",
+            "DEBT_SUMMARY",
+            "SALES_RECEIPT",
+            "FEEDBACK_REQUEST",
+            "ACCOUNT_VERIFICATION"
+        )
+        val templates = SmsTemplateEngine.DEFAULT_TEMPLATES.filter { it.code in customerFacingCodes }
+        assertEquals(customerFacingCodes.size, templates.size)
+        templates.forEach { template ->
+            assertTrue("${template.code} Swahili support footer", template.bodySw.contains("{support_contact}"))
+            assertTrue("${template.code} English support footer", template.bodyEn.contains("{support_contact}"))
+        }
+    }
+
+    @Test
     fun combinedDebtSummaryTemplateIncludesSwahiliAndEnglishVariants() {
         val template = SmsTemplateEngine.DEFAULT_TEMPLATES.first { it.code == "DEBT_SUMMARY" }
         assertTrue(template.bodySw.contains("Jumla ya salio"))
