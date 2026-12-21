@@ -7,6 +7,7 @@ export type SmsCategory =
   | 'LOW_STOCK_ALERT'
   | 'OTP'
   | 'SECURITY_ALERT'
+  | 'INTERNAL_ALERT'
   | 'BULK'
   | 'TEST';
 
