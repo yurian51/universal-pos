@@ -657,18 +657,6 @@ fun SmsBulkComposePanel(
         }
     }
 
-    LaunchedEffect(selectedBulkTemplateCode, selectedTargets, state.templates) {
-        val hasMultipleDebts = selectedTargets.any { (it.variables["debt_count"]?.toIntOrNull() ?: 0) > 1 }
-        if (selectedBulkTemplateCode == "DEBT_REMINDER" && hasMultipleDebts) {
-            val summaryTemplate = state.templates.firstOrNull { it.code == "DEBT_SUMMARY" && it.isActive }
-            if (summaryTemplate != null) {
-                selectedBulkTemplateCode = summaryTemplate.code
-                messageTemplateSw = summaryTemplate.bodySw
-                messageTemplateEn = summaryTemplate.bodyEn
-            }
-        }
-    }
-
     val selectedTargets = remember(audienceMode, eligibleCustomers, excludedIds, pastedParseResult, currency, businessName, businessSupportPhone, businessTimezone, sales, isSwahili) {
         if (audienceMode == "PASTE") {
             pastedParseResult.validRecipients.mapIndexed { idx, rec ->
@@ -700,6 +688,18 @@ fun SmsBulkComposePanel(
                     preferredMessageLanguage = cust.preferredMessageLanguage,
                     variables = buildCustomerVariables(cust)
                 )
+            }
+        }
+    }
+
+    LaunchedEffect(selectedBulkTemplateCode, selectedTargets, state.templates) {
+        val hasMultipleDebts = selectedTargets.any { (it.variables["debt_count"]?.toIntOrNull() ?: 0) > 1 }
+        if (selectedBulkTemplateCode == "DEBT_REMINDER" && hasMultipleDebts) {
+            val summaryTemplate = state.templates.firstOrNull { it.code == "DEBT_SUMMARY" && it.isActive }
+            if (summaryTemplate != null) {
+                selectedBulkTemplateCode = summaryTemplate.code
+                messageTemplateSw = summaryTemplate.bodySw
+                messageTemplateEn = summaryTemplate.bodyEn
             }
         }
     }
