@@ -127,6 +127,15 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun combinedDebtSummaryTemplateIncludesSwahiliAndEnglishVariants() {
+        val template = SmsTemplateEngine.DEFAULT_TEMPLATES.first { it.code == "DEBT_SUMMARY" }
+        assertTrue(template.bodySw.contains("Jumla ya salio"))
+        assertTrue(template.bodyEn.contains("Total outstanding"))
+        assertTrue(template.bodySw.contains("{overdue_debt_count}"))
+        assertTrue(template.bodySw.contains("{support_contact}"))
+    }
+
+    @Test
     fun calculatesGsm7AndUnicode5PartLimitsAccurately() {
         val gsmSingle = SmsPartsCalculator.calculate("A".repeat(160))
         assertEquals(SmsEncodingType.GSM7, gsmSingle.encoding)
