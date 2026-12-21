@@ -215,6 +215,8 @@ object CustomerDebtEngine {
         }
         val details = if (language == SmsMessageLanguage.SWAHILI) detailsSw else detailsEn
         val totalOutstanding = openSales.sumOf { saleUnpaidMinor(it) }
+        val customerBalance = customer.outstandingBalanceMinor.coerceAtLeast(0L)
+        val debtDataReconciled = openSales.isNotEmpty() && totalOutstanding == customerBalance
         val overdueSales = openSales.filter {
             SmsTemplateEngine.isValidDateInput(it.dueDateIso) &&
                 (CreditControlEngine.daysOverdue(it.dueDateIso, today) ?: 0L) > 0L
@@ -235,18 +237,18 @@ object CustomerDebtEngine {
             "business_name" to businessName.ifBlank { "Universal POS" },
             "customer_name" to customer.name.ifBlank { if (language == SmsMessageLanguage.SWAHILI) "Mteja" else "Customer" },
             "currency" to currency,
-            "amount" to totalText,
-            "balance" to totalText,
-            "remaining_balance" to totalText,
-            "total_outstanding_balance" to totalText,
-            "debt_count" to openSales.size.toString(),
-            "overdue_debt_count" to overdueSales.size.toString(),
-            "debt_age_days" to (maxAgeDays?.toString() ?: if (openSales.isEmpty()) "" else if (language == SmsMessageLanguage.SWAHILI) "haijathibitishwa" else "unverified"),
-            "days_overdue" to maxOverdueDays.toString(),
-            "debt_details" to details.ifEmpty { noDebtText },
-            "debt_details_sw" to detailsSw.ifEmpty { "Hakuna deni lililo wazi" },
-            "debt_details_en" to detailsEn.ifEmpty { "No open debt" },
-            "due_date" to singleDueDate,
+            "amount" to MoneyFormatter.formatAmountOnly(customerBalance, currency),
+            "balance" to MoneyFormatter.formatAmountOnly(customerBalance, currency),
+            "remaining_balance" to if (debtDataReconciled) totalText else "",
+            "total_outstanding_balance" to if (debtDataReconciled) totalText else "",
+            "debt_count" to if (debtDataReconciled) openSales.size.toString() else "",
+            "overdue_debt_count" to if (debtDataReconciled) overdueSales.size.toString() else "",
+            "debt_age_days" to if (debtDataReconciled) (maxAgeDays?.toString() ?: if (language == SmsMessageLanguage.SWAHILI) "haijathibitishwa" else "unverified") else "",
+            "days_overdue" to if (debtDataReconciled) maxOverdueDays.toString() else "",
+            "debt_details" to if (debtDataReconciled) details.ifEmpty { noDebtText } else if (language == SmsMessageLanguage.SWAHILI) "Taarifa za madeni hazijakamilika au hazijathibitishwa" else "Debt records are incomplete or unverified",
+            "debt_details_sw" to if (debtDataReconciled) detailsSw.ifEmpty { "Hakuna deni lililo wazi" } else "Taarifa za madeni hazijakamilika au hazijathibitishwa",
+            "debt_details_en" to if (debtDataReconciled) detailsEn.ifEmpty { "No open debt" } else "Debt records are incomplete or unverified",
+            "due_date" to if (debtDataReconciled) singleDueDate else "",
             "reference" to singleSale?.receiptNumber.orEmpty(),
             "invoice_number" to singleSale?.receiptNumber.orEmpty(),
             "business_support_phone" to support,
