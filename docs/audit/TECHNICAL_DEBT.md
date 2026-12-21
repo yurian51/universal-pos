@@ -24,11 +24,11 @@ This register is ordered by financial integrity, security, and operational risk.
 - **Evidence:** `app/src/main/java/space/altavox/domain/finance/FinancialYearClosingEngine.kt` (`19-21`)
 - **Status:** Open; UI/docs present this accurately as a pre-close readiness review.
 
-## TD-04 — Room schema history is not exported
+## TD-04 — Historical Room schema snapshots and end-to-end migration evidence remain incomplete
 
 - **Priority:** P1 / Medium
-- **Evidence:** `app/src/main/java/space/altavox/data/local/AppDatabase.kt` (`APP_DATABASE_VERSION = 17`, `exportSchema = false`)
-- **Status:** Open (`MIGRATION_16_17` added non-destructively in `ALL_MIGRATIONS`).
+- **Evidence:** `app/src/main/java/space/altavox/data/local/AppDatabase.kt` currently declares `APP_DATABASE_VERSION = 23` and `exportSchema = true`; the checked-in schema directory currently exposes `23.json` only.
+- **Status:** Partially mitigated. Schema export is enabled, but historical snapshots for supported upgrade paths and full database migration tests still need to be checked in and verified. The migration-chain test and selected migration tests are not a substitute for opening representative old database files and validating retained records, indices, constraints, and foreign keys across every supported upgrade path.
 
 ## TD-05 — Firestore emulator dependencies must be restored before local rule tests
 
