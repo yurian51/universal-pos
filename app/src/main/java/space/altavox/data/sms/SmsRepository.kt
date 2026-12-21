@@ -1043,6 +1043,7 @@ class SmsRepository @Inject constructor(
         return refreshed
     }
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun dispatchAutomatedEventIfEligible(
         businessId: String,
         branchId: String,
@@ -1056,6 +1057,7 @@ class SmsRepository @Inject constructor(
         isSwahili: Boolean,
         customerLanguage: String? = null,
         messageLanguageOverride: String? = null,
+        businessSupportPhone: String? = null,
         respectQuietHours: Boolean = true
     ): SmsDispatchOutcome? {
         if (businessId.isBlank() || rawPhone.isBlank()) return null
@@ -1102,6 +1104,13 @@ class SmsRepository @Inject constructor(
         val bodyTemplate = if (language == SmsMessageLanguage.SWAHILI && tpl.bodySw.isNotBlank()) tpl.bodySw else tpl.bodyEn
         val localizedVariables = variables.toMutableMap().apply {
             this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+            val supportPhone = businessSupportPhone?.trim().orEmpty()
+                .ifBlank { this["business_support_phone"].orEmpty() }
+                .ifBlank { this["support_contact"].orEmpty() }
+            if (supportPhone.isNotBlank()) {
+                this["business_support_phone"] = supportPhone
+                this["support_contact"] = supportPhone
+            }
         }
         val rendered = SmsTemplateEngine.render(bodyTemplate, localizedVariables).trim()
         if (SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).isNotEmpty()) return null
