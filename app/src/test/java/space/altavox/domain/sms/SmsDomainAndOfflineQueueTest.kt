@@ -139,6 +139,16 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun everyDefaultTemplateHasCompleteSwahiliAndEnglishPreviewData() {
+        SmsTemplateEngine.DEFAULT_TEMPLATES.forEach { template ->
+            val swahiliPreview = SmsTemplateEngine.samplePreview(template.bodySw, isSwahili = true)
+            val englishPreview = SmsTemplateEngine.samplePreview(template.bodyEn, isSwahili = false)
+            assertTrue("${template.code} Swahili preview unresolved", SmsTemplateEngine.extractUnresolvedPlaceholders(swahiliPreview).isEmpty())
+            assertTrue("${template.code} English preview unresolved", SmsTemplateEngine.extractUnresolvedPlaceholders(englishPreview).isEmpty())
+        }
+    }
+
+    @Test
     fun supportFooterIsLocalizedMandatoryAndIdempotent() {
         val swahili = SmsMessageFooter.appendIfRequired(
             message = "Habari Asha",
