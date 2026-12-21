@@ -664,13 +664,11 @@ fun SmsBulkComposePanel(
                     rawPhone = rec.phoneNormalized,
                     preferredMessageLanguage = "sw",
                     variables = mapOf(
-                        "customer_name" to rec.displayName.ifBlank { if (isSwahili) "Mteja" else "Customer" },
+                        "customer_name" to rec.displayName,
                         "business_name" to businessName.ifBlank { "Universal POS" },
                         "business_support_phone" to businessSupportPhone,
                         "support_contact" to businessSupportPhone,
-                        "currency" to currency,
-                        "amount" to "0",
-                        "balance" to "0"
+                        "currency" to currency
                     )
                 )
             }
