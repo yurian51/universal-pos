@@ -11,6 +11,7 @@ enum class SmsCategory(val code: String, val labelEn: String, val labelSw: Strin
     LOW_STOCK_ALERT("LOW_STOCK_ALERT", "Low Stock Alert", "Tahadhari ya Bidhaa Kupungua", false),
     SECURITY_ALERT("SECURITY_ALERT", "Security Alert", "Tahadhari ya Usalama", false),
     OTP("OTP", "Verification OTP", "Namba ya Siri (OTP)", false),
+    INTERNAL_ALERT("INTERNAL_ALERT", "Internal Alert", "Taarifa za Ndani", false),
     BULK_CAMPAIGN("BULK_CAMPAIGN", "Bulk SMS", "SMS kwa Wengi"),
     CUSTOM("CUSTOM", "Custom SMS", "Ujumbe Maalum");
 
