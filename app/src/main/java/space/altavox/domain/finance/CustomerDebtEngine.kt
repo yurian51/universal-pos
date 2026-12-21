@@ -193,7 +193,8 @@ object CustomerDebtEngine {
             val ageLabel = ageDays?.let { it.toString() } ?: "haijathibitishwa"
             val reference = sale.receiptNumber.ifBlank { sale.id }
             val amount = MoneyFormatter.formatAmountOnly(balance, currency)
-            "$reference: $currency $amount, umri siku $ageLabel, kuchelewa siku $overdue, mwisho $dueDate"
+            val overdueLabel = if (dueDateValid) "kuchelewa siku $overdue" else "hali ya kuchelewa haijathibitishwa"
+            "$reference: $currency $amount, umri siku $ageLabel, $overdueLabel, mwisho $dueDate"
         }
         val detailsEn = openSales.map { sale ->
             val balance = saleUnpaidMinor(sale)
@@ -211,7 +212,8 @@ object CustomerDebtEngine {
             val ageLabel = ageDays?.let { it.toString() } ?: "unverified"
             val reference = sale.receiptNumber.ifBlank { sale.id }
             val amount = MoneyFormatter.formatAmountOnly(balance, currency)
-            "$reference: $currency $amount, age $ageLabel days, overdue $overdue days, due $dueDate"
+            val overdueLabel = if (dueDateValid) "overdue $overdue days" else "overdue status unverified"
+            "$reference: $currency $amount, age $ageLabel days, $overdueLabel, due $dueDate"
         }
         val details = if (language == SmsMessageLanguage.SWAHILI) detailsSw else detailsEn
         val totalOutstanding = openSales.sumOf { saleUnpaidMinor(it) }
