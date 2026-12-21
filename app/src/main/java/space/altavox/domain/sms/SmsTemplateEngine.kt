@@ -566,6 +566,7 @@ object SmsTemplateEngine {
             "business_name" to businessName.ifBlank { "Universal POS" },
             "branch_name" to if (isSwahili) "Tawi Kuu" else "Main Branch",
             "customer_name" to if (isSwahili) "Asha Juma" else "Asha Mwita",
+            "customer_first_name" to "Asha",
             "currency" to currency.ifBlank { "TZS" },
             "amount" to "50,000",
             "total_amount" to "50,000",
