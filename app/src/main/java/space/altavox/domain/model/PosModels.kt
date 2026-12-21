@@ -430,7 +430,6 @@ data class Customer(
     val lastPaymentEpochMs: Long = 0L,
     val lastPurchaseEpochMs: Long = 0L,
     val preferredContactMethod: String = "WHATSAPP", // WHATSAPP, SMS, CALL, IN_PERSON
-    val preferredMessageLanguage: String = "sw", // sw or en; independent of application language
     val notes: String = "",
     val status: String = "ACTIVE", // ACTIVE, ON_HOLD, SUSPENDED, DISPUTED
     val recoveryStage: String = "ON_TIME", // ON_TIME, GENTLE_REMINDER, FOLLOW_UP_CALL, PROMISE_MONITORING, CREDIT_HOLD, ESCALATED_NOTICE
@@ -439,6 +438,7 @@ data class Customer(
     val visitCountInitialized: Boolean = false,
     val source: String = "CRM",
     val marketingConsent: Boolean = false,
+    val preferredMessageLanguage: String = "sw", // sw or en; independent of application language
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
