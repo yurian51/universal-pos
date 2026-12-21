@@ -3410,7 +3410,7 @@ private fun BusinessSettingsEditor(
                     modifier = Modifier.fillMaxWidth().testTag("debt_template_sw_input")
                 )
                 OutlinedButton(
-                    enabled = reminderPush,
+                    enabled = canManageSettings && (reminderPush || reminderSms),
                     onClick = {
                         space.altavox.nativebridge.services.DebtReminderScheduler(context.applicationContext).triggerImmediateCheck(
                             businessId = biz.id,
@@ -3418,7 +3418,9 @@ private fun BusinessSettingsEditor(
                             currency = currency.ifBlank { biz.currency },
                             lockScreenMasked = debtLockScreenMasked,
                             quietStartHour = (debtQuietStartInput.toIntOrNull() ?: 21).coerceIn(0, 23),
-                            quietEndHour = (debtQuietEndInput.toIntOrNull() ?: 7).coerceIn(0, 23)
+                            quietEndHour = (debtQuietEndInput.toIntOrNull() ?: 7).coerceIn(0, 23),
+                            notificationsEnabled = reminderPush,
+                            smsRemindersEnabled = reminderSms
                         )
                     },
                     modifier = Modifier.fillMaxWidth().testTag("test_debt_reminder_check_button")
