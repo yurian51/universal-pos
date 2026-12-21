@@ -129,6 +129,16 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun everyDefaultTemplatePlaceholderIsRegistered() {
+        val usedVariables = SmsTemplateEngine.DEFAULT_TEMPLATES.flatMap { template ->
+            Regex("""\\{([A-Za-z0-9_]+)""").findAll(template.bodySw + " " + template.bodyEn)
+                .map { it.groupValues[1] }
+                .toList()
+        }.toSet()
+        assertTrue((usedVariables - SmsTemplateEngine.AVAILABLE_VARIABLES.toSet()).isEmpty())
+    }
+
+    @Test
     fun supportFooterIsLocalizedMandatoryAndIdempotent() {
         val swahili = SmsMessageFooter.appendIfRequired(
             message = "Habari Asha",
@@ -181,7 +191,14 @@ class SmsDomainAndOfflineQueueTest {
             "DEBT_SUMMARY",
             "SALES_RECEIPT",
             "FEEDBACK_REQUEST",
-            "ACCOUNT_VERIFICATION"
+            "ACCOUNT_VERIFICATION",
+            "DEBT_CLEARED",
+            "DEBT_STATEMENT",
+            "PAYMENT_PENDING",
+            "PAYMENT_REVERSAL",
+            "PURCHASE_ORDER_SENT",
+            "SUPPLIER_PAYMENT",
+            "LOYALTY_REWARD"
         )
         val templates = SmsTemplateEngine.DEFAULT_TEMPLATES.filter { it.code in customerFacingCodes }
         assertEquals(customerFacingCodes.size, templates.size)
