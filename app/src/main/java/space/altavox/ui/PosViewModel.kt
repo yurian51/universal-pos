@@ -2415,7 +2415,7 @@ class PosViewModel @AssistedInject constructor(
                         is SaleSubmissionResult.Synchronized -> sub.saleId
                         is SaleSubmissionResult.QueuedOffline -> sub.localId
                     }
-                    if (reminderAtEpochMs > 0L && creditDue > 0L && saleCustomer != null && sub is SaleSubmissionResult.Synchronized) {
+                    if (reminderAtEpochMs > 0L && creditDue > 0L && saleCustomer != null && sub is SaleSubmissionResult.Synchronized && state.selectedDueDateIso.isNotBlank()) {
                         val reminderMsg = CustomerDebtEngine.renderReminderMessage(
                             business = biz,
                             customer = saleCustomer,
