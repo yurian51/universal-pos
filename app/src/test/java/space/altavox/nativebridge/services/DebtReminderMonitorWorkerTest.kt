@@ -143,6 +143,37 @@ class DebtReminderMonitorWorkerTest {
     }
 
     @Test
+    fun combinedReminderIsBlockedWhenOpenSalesDoNotReconcileWithCustomerBalance() {
+        val customer = Customer(
+            id = "customer-1",
+            name = "Asha",
+            outstandingBalanceMinor = 999_000L,
+            preferredMessageLanguage = "sw"
+        )
+        val reminder = DebtReminder(
+            id = "reminder-1",
+            customerId = "customer-1",
+            customerName = "Asha",
+            customerPhone = "255712345678",
+            saleId = "sale-1",
+            receiptNumber = "INV-001",
+            dueDateIso = "2026-12-10"
+        )
+        val variables = CombinedDebtReminderComposer.buildVariables(
+            businessName = "Sammena Stationery",
+            supportPhone = "255712345678",
+            customer = customer,
+            customerId = customer.id,
+            reminders = listOf(reminder),
+            sales = listOf(sale("sale-1", "INV-001", "2026-12-10", 100_000L, 0L, LocalDate.of(2026, 11, 1))),
+            currency = "TZS",
+            today = today,
+            businessZone = zone
+        )
+        assertEquals(null, variables)
+    }
+
+    @Test
     fun missingDueDateIsNotMisclassifiedAsDueToday() {
         val undatedSale = sale(
             id = "sale-undated",
