@@ -45,7 +45,7 @@ object SmsTemplateEngine {
             titleEn = "Payment Confirmation",
             titleSw = "Uthibitisho wa Malipo",
             category = SmsCategory.PAYMENT_CONFIRMATION,
-            bodyEn = "Thank you {customer_name}! Received {currency} {amount} at {business_name}. Balance: {currency} {balance}. Ref: {reference}. Support: {support_contact}.",
+            bodyEn = "Thank you {customer_name}! We received your payment of {currency} {paid_amount} at {business_name}. Remaining balance: {currency} {remaining_balance}. Ref: {reference}. Support: {support_contact}.",
             bodySw = "Asante {customer_name}! Tumepokea malipo ya {currency} {paid_amount} katika {business_name}. Salio lililobaki: {currency} {remaining_balance}. Kumb: {reference}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
