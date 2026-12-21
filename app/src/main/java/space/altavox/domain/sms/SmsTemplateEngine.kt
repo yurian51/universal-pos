@@ -367,7 +367,7 @@ object SmsTemplateEngine {
         templateBody: String,
         businessName: String = "Universal POS",
         currency: String = "TZS",
-        isSwahili: Boolean = false
+        isSwahili: Boolean = true
     ): String = render(
         templateBody,
         mapOf(
