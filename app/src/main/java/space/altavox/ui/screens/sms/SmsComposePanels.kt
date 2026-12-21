@@ -722,6 +722,8 @@ fun SmsBulkComposePanel(
             "amount" to "0",
             "balance" to "0"
         )).toMutableMap().apply {
+            val localizedDebtDetails = if (sampleLanguage.code == "sw") this["debt_details_sw"] else this["debt_details_en"]
+            if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
             this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, sampleLanguage) }.orEmpty()
         }
         SmsTemplateEngine.render(sampleBody, vars)
@@ -736,6 +738,8 @@ fun SmsBulkComposePanel(
             )
             val body = if (language.code == "sw") messageTemplateSw else messageTemplateEn
             val vars = target.variables.toMutableMap().apply {
+                val localizedDebtDetails = if (language.code == "sw") this["debt_details_sw"] else this["debt_details_en"]
+                if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
                 this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
             }
             val rendered = SmsTemplateEngine.render(body, vars)
