@@ -715,8 +715,10 @@ class SmsRepository @Inject constructor(
                 customerPreference = target.preferredMessageLanguage
             )
             val selectedBody = if (language == SmsMessageLanguage.SWAHILI) templateBody else templateBodyEn
-            vars["due_date"] = vars["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
-            val rendered = SmsTemplateEngine.render(selectedBody, vars).trim()
+            val localizedVars = vars.toMutableMap().apply {
+                this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+            }
+            val rendered = SmsTemplateEngine.render(selectedBody, localizedVars).trim()
             if (SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).isNotEmpty()) {
                 rejected.add("${target.customerName.ifBlank { normalized }} (missing template data)")
                 continue
