@@ -2422,7 +2422,7 @@ class PosViewModel @AssistedInject constructor(
                             amountDueMinor = creditDue,
                             dueDateIso = state.selectedDueDateIso,
                             invoiceRef = receiptNum,
-                            isSwahili = state.language == "sw"
+                            isSwahili = saleCustomer.preferredMessageLanguage != "en"
                         )
                         repository.suiteRepo.saveDebtReminder(
                             business = biz,
@@ -2445,7 +2445,6 @@ class PosViewModel @AssistedInject constructor(
                         )
                     }
                     if (saleCustomerPhone.isNotBlank() && totals.totalMinor > 0L) {
-                        val smsLangSw = state.language == "sw"
                         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             runCatching {
                                 val smsRepo = space.altavox.data.sms.SmsRepository.createStandalone(appContext)
@@ -2463,9 +2462,13 @@ class PosViewModel @AssistedInject constructor(
                                         "customer_name" to saleCustomerName.ifBlank { "Customer" },
                                         "receipt_number" to receiptNum,
                                         "currency" to biz.currency,
-                                        "amount" to MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency)
+                                        "amount" to MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency),
+                                        "business_support_phone" to biz.phone.ifBlank { biz.secondaryPhone },
+                                        "support_contact" to biz.phone.ifBlank { biz.secondaryPhone }
                                     ),
-                                    isSwahili = smsLangSw,
+                                    isSwahili = true,
+                                    customerLanguage = saleCustomer?.preferredMessageLanguage,
+                                    businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                                     respectQuietHours = false
                                 )
                             }
