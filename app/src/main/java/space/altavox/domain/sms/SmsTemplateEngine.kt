@@ -29,7 +29,7 @@ object SmsTemplateEngine {
             titleEn = "Welcome Customer",
             titleSw = "Karibu Mteja",
             category = SmsCategory.WELCOME,
-            bodyEn = "Welcome to {business_name}, {customer_name}! Thank you for choosing us.",
+            bodyEn = "Welcome to {business_name}, {customer_name}! Thank you for choosing us. Support: {support_contact}.",
             bodySw = "Habari {customer_name}, karibu katika {business_name}. Asante kwa kutuchagua. Kwa msaada zaidi: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
@@ -45,7 +45,7 @@ object SmsTemplateEngine {
             titleEn = "Payment Confirmation",
             titleSw = "Uthibitisho wa Malipo",
             category = SmsCategory.PAYMENT_CONFIRMATION,
-            bodyEn = "Thank you {customer_name}! Received {currency} {amount} at {business_name}. Balance: {currency} {balance}. Ref: {reference}.",
+            bodyEn = "Thank you {customer_name}! Received {currency} {amount} at {business_name}. Balance: {currency} {balance}. Ref: {reference}. Support: {support_contact}.",
             bodySw = "Asante {customer_name}! Tumepokea malipo ya {currency} {paid_amount} katika {business_name}. Salio lililobaki: {currency} {remaining_balance}. Kumb: {reference}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
@@ -61,31 +61,31 @@ object SmsTemplateEngine {
             titleEn = "Payment Failed Notice",
             titleSw = "Malipo Hayakukamilika",
             category = SmsCategory.PAYMENT_CONFIRMATION,
-            bodyEn = "Hi {customer_name|Customer}, your payment of {currency} {amount} to {business_name} did not complete. Ref: {reference}. Please retry.",
-            bodySw = "Habari {customer_name|Mteja}, malipo yako ya {currency} {amount} kwenda {business_name} hayakukamilika. Kumb: {reference}. Tafadhali jaribu tena."
+            bodyEn = "Hi {customer_name|Customer}, your payment of {currency} {amount} to {business_name} did not complete. Ref: {reference}. Please retry or contact support: {support_contact}.",
+            bodySw = "Habari {customer_name|Mteja}, malipo yako ya {currency} {amount} kwenda {business_name} hayakukamilika. Kumb: {reference}. Tafadhali jaribu tena au wasiliana nasi: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "REFUND_CONFIRMATION",
             titleEn = "Refund Confirmation",
             titleSw = "Uthibitisho wa Urejesho",
             category = SmsCategory.PAYMENT_CONFIRMATION,
-            bodyEn = "Refund of {currency} {amount} from {business_name} has been processed. Ref: {reference}. Thank you for your patience.",
-            bodySw = "Urejesho wa {currency} {amount} kutoka {business_name} umeshughulikiwa. Kumb: {reference}. Asante kwa uvumilivu wako."
+            bodyEn = "Refund of {currency} {amount} from {business_name} has been processed. Ref: {reference}. Support: {support_contact}. Thank you for your patience.",
+            bodySw = "Urejesho wa {currency} {amount} kutoka {business_name} umeshughulikiwa. Kumb: {reference}. Kwa msaada: {support_contact}. Asante kwa uvumilivu wako."
         ),
         DefaultSmsTemplateSpec(
             code = "ORDER_CONFIRMATION",
             titleEn = "Order Confirmation",
             titleSw = "Uthibitisho wa Oda",
             category = SmsCategory.SALES_RECEIPT,
-            bodyEn = "Order {order_number} confirmed at {business_name}. Total: {currency} {amount}. We will notify you when ready.",
-            bodySw = "Oda {order_number} imethibitishwa ({business_name}). Jumla: {currency} {amount}. Tutakujulisha ikikamilika."
+            bodyEn = "Order {order_number} confirmed at {business_name}. Total: {currency} {amount}. We will notify you when ready. Support: {support_contact}.",
+            bodySw = "Oda {order_number} imethibitishwa ({business_name}). Jumla: {currency} {amount}. Tutakujulisha ikikamilika. Msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "INVOICE_NOTIFICATION",
             titleEn = "Invoice Notification",
             titleSw = "Taarifa ya Ankara",
             category = SmsCategory.INVOICE_NOTIFICATION,
-            bodyEn = "Invoice {invoice_number} for {currency} {amount} issued by {business_name}. Due {due_date}.",
+            bodyEn = "Invoice {invoice_number} for {currency} {amount} issued by {business_name}. Due {due_date}. Support: {support_contact}.",
             bodySw = "Habari {customer_name}, ankara {invoice_number} ya {currency} {amount} imetolewa na {business_name}. Tarehe ya mwisho ya malipo: {due_date}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
@@ -109,16 +109,16 @@ object SmsTemplateEngine {
             titleEn = "Sales Receipt Summary",
             titleSw = "Muhtasari wa Risiti",
             category = SmsCategory.SALES_RECEIPT,
-            bodyEn = "Thank you for shopping at {business_name}! Receipt #{receipt_number}, Total: {currency} {amount}.",
-            bodySw = "Asante kwa manunuzi {business_name}! Risiti #{receipt_number}, Jumla: {currency} {amount}."
+            bodyEn = "Thank you for shopping at {business_name}! Receipt #{receipt_number}, Total: {currency} {amount}. Support: {support_contact}.",
+            bodySw = "Asante kwa manunuzi {business_name}! Risiti #{receipt_number}, Jumla: {currency} {amount}. Msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "FEEDBACK_REQUEST",
             titleEn = "Customer Feedback Request",
             titleSw = "Ombi la Maoni ya Mteja",
             category = SmsCategory.CUSTOM,
-            bodyEn = "Hi {customer_first_name|Customer}, thank you for visiting {business_name}! Reply with your feedback to help us serve you better.",
-            bodySw = "Habari {customer_first_name|Mteja}, asante kwa kutembelea {business_name}! Tutumie maoni yako tuboreshe huduma."
+            bodyEn = "Hi {customer_first_name|Customer}, thank you for visiting {business_name}! Reply with your feedback to help us serve you better. Support: {support_contact}.",
+            bodySw = "Habari {customer_first_name|Mteja}, asante kwa kutembelea {business_name}! Tutumie maoni yako tuboreshe huduma. Msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "DAILY_SUMMARY",
@@ -133,8 +133,8 @@ object SmsTemplateEngine {
             titleEn = "Account Verification",
             titleSw = "Uthibitisho wa Akaunti",
             category = SmsCategory.CUSTOM,
-            bodyEn = "Hello {customer_name}, your {business_name} account is verified and ready.",
-            bodySw = "Habari {customer_name}, akaunti yako ya {business_name} imethibitishwa."
+            bodyEn = "Hello {customer_name}, your {business_name} account is verified and ready. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, akaunti yako ya {business_name} imethibitishwa. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "OTP",
