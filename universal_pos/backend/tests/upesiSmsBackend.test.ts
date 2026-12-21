@@ -463,7 +463,7 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
       },
       body: JSON.stringify({
         to: '0712345678',
-        message: 'Asante kwa malipo yako ya TZS 15,000.',
+        message: 'Asante kwa malipo yako ya TZS 15,000. Kwa msaada: +255712345678.',
         reference: 'pay_ref_unique_001',
         category: 'PAYMENT_CONFIRMATION',
       }),
@@ -518,7 +518,7 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
       },
       body: JSON.stringify({
         to: '255712345678',
-        message: 'Reminder during pause',
+        message: 'Reminder during pause. For assistance: +255712345678.',
         reference: 'paused_ref_001',
       }),
     });
@@ -542,7 +542,7 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
       },
       body: JSON.stringify({
         to: '255712345678',
-        message: 'Low credits check',
+        message: 'Low credits check. For assistance: +255712345678.',
         reference: 'low_credit_ref_001',
       }),
     });
