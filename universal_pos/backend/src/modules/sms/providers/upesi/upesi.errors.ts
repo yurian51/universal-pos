@@ -14,6 +14,7 @@ export type UpesiErrorCode =
   | 'sender_not_approved'
   | 'empty_message'
   | 'missing_template_variables'
+  | 'missing_support_contact'
   | 'no_recipients'
   | 'nothing_to_send'
   | 'too_long'
@@ -44,6 +45,7 @@ const NON_RETRYABLE_CODES = new Set<string>([
   'sender_not_approved',
   'empty_message',
   'missing_template_variables',
+  'missing_support_contact',
   'no_recipients',
   'nothing_to_send',
   'too_long',
