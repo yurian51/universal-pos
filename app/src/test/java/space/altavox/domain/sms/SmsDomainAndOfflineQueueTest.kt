@@ -106,6 +106,18 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun messageLanguageResolutionIsIndependentAndUsesSwahiliFallback() {
+        assertEquals(SmsMessageLanguage.SWAHILI, SmsMessageLanguageResolver.resolve())
+        assertEquals(SmsMessageLanguage.ENGLISH, SmsMessageLanguageResolver.resolve(customerPreference = "en"))
+        assertEquals(SmsMessageLanguage.SWAHILI, SmsMessageLanguageResolver.resolve(customerPreference = "sw"))
+        assertEquals(
+            SmsMessageLanguage.ENGLISH,
+            SmsMessageLanguageResolver.resolve(manualOverride = "en", customerPreference = "sw")
+        )
+        assertEquals(SmsMessageLanguage.SWAHILI, SmsMessageLanguageResolver.resolve(manualOverride = "auto"))
+    }
+
+    @Test
     fun calculatesGsm7AndUnicode5PartLimitsAccurately() {
         val gsmSingle = SmsPartsCalculator.calculate("A".repeat(160))
         assertEquals(SmsEncodingType.GSM7, gsmSingle.encoding)
