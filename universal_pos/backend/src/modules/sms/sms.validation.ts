@@ -168,6 +168,8 @@ const TEMPLATE_VAR_ALIASES: Record<string, readonly string[]> = {
   transaction_time: ['transactionTime', 'time'],
   support_contact: ['supportContact', 'business_phone', 'business_support_phone'],
   business_support_phone: ['support_contact', 'supportContact', 'business_phone'],
+  paid_amount: ['paidAmount', 'amount'],
+  paidAmount: ['paid_amount', 'amount'],
   remaining_balance: ['remainingBalance'],
   remainingBalance: ['remaining_balance'],
   debt_age_days: ['debtAgeDays'],
