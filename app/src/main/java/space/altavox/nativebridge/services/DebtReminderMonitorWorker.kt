@@ -165,10 +165,12 @@ object CombinedDebtReminderComposer {
             val amount = MoneyFormatter.formatAmountOnly(balance, currency)
             val detail = if (language == SmsMessageLanguage.SWAHILI) {
                 val ageText = ageDays?.let { "umri siku $it" } ?: "umri haujathibitishwa"
-                "$reference: $currency $amount, $ageText, kuchelewa siku $overdue, mwisho $dueDateLabel"
+                val overdueText = if (SmsTemplateEngine.isValidDateInput(dueDateIso)) "kuchelewa siku $overdue" else "hali ya kuchelewa haijathibitishwa"
+                "$reference: $currency $amount, $ageText, $overdueText, mwisho $dueDateLabel"
             } else {
                 val ageText = ageDays?.let { "age $it days" } ?: "age unavailable"
-                "$reference: $currency $amount, $ageText, overdue $overdue days, due $dueDateLabel"
+                val overdueText = if (SmsTemplateEngine.isValidDateInput(dueDateIso)) "overdue $overdue days" else "overdue status unverified"
+                "$reference: $currency $amount, $ageText, $overdueText, due $dueDateLabel"
             }
             CombinedDebtReminderLine(
                 saleId = sale.id,
