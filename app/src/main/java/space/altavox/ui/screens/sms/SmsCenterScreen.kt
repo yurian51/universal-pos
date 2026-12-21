@@ -304,7 +304,8 @@ fun SmsCenterScreen(
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty(),
                             businessName = biz.name,
-                            currency = biz.currency
+                            currency = biz.currency,
+                            businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone }
                         )
                     },
                     sales = posState.sales,
