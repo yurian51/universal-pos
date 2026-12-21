@@ -13,6 +13,7 @@ import { canRetrySmsSubmission, MAX_SMS_TOTAL_ATTEMPTS, SmsService } from '../sr
 import { InMemorySmsStore } from '../src/modules/sms/sms.store';
 import {
   calculateSmsParts,
+  extractUnresolvedSmsTemplateVariables,
   isInsideQuietHoursEat,
   normalizeTanzaniaPhone,
   renderSmsTemplate,
@@ -30,6 +31,14 @@ describe('SMS retry policy', () => {
     assert.equal(canRetrySmsSubmission(1, 1), true);
     assert.equal(canRetrySmsSubmission(2, 1), false);
     assert.equal(canRetrySmsSubmission(0, 4), false);
+  });
+});
+
+describe('SMS template completeness', () => {
+  test('detects unresolved placeholders but ignores resolved fallback values', () => {
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello Asha, due {{due_date}}.'), ['due_date']);
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello Customer, due date not provided.'), []);
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello {{customer_name|Customer}}.'), []);
   });
 });
 
