@@ -131,7 +131,7 @@ class SmsDomainAndOfflineQueueTest {
     @Test
     fun everyDefaultTemplatePlaceholderIsRegistered() {
         val usedVariables = SmsTemplateEngine.DEFAULT_TEMPLATES.flatMap { template ->
-            Regex("""\\{([A-Za-z0-9_]+)""").findAll(template.bodySw + " " + template.bodyEn)
+            Regex("""\{([A-Za-z0-9_]+)""").findAll(template.bodySw + " " + template.bodyEn)
                 .map { it.groupValues[1] }
                 .toList()
         }.toSet()
