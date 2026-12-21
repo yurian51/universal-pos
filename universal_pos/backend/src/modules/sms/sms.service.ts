@@ -19,6 +19,7 @@ import {
 } from './sms.types';
 import { analyzeMessageIntelligence } from './sms.intelligence';
 import {
+  containsTanzaniaSupportContact,
   extractUnresolvedSmsTemplateVariables,
   calculateSmsParts,
   normalizeTanzaniaPhone,
@@ -380,6 +381,15 @@ export class SmsService {
         message: `Message contains unresolved template variables: ${unresolvedVariables.join(', ')}.`,
       });
     }
+    const category = params.category || 'TRANSACTIONAL';
+    const requiresSupportContact = !['LOW_STOCK_ALERT', 'SECURITY_ALERT', 'OTP', 'TEST'].includes(category);
+    if (requiresSupportContact && !containsTanzaniaSupportContact(renderedBody)) {
+      throw new UpesiApiError({
+        httpStatus: 422,
+        providerCode: 'missing_support_contact',
+        message: 'Customer-facing SMS must include the correct business support contact number.',
+      });
+    }
     const metrics = calculateSmsParts(renderedBody);
     if (metrics.charCount === 0) {
       throw new UpesiApiError({
@@ -600,6 +610,13 @@ export class SmsService {
             message: `Invalid Tanzanian phone at index ${idx}: ${item.to}`,
           });
         }
+        if (!containsTanzaniaSupportContact(item.message)) {
+          throw new UpesiApiError({
+            httpStatus: 422,
+            providerCode: 'missing_support_contact',
+            message: `Bulk message at index ${idx} must include the business support contact number.`,
+          });
+        }
         const metrics = calculateSmsParts(item.message);
         if (!metrics.withinLimit) {
           throw new UpesiApiError({
@@ -706,6 +723,13 @@ export class SmsService {
         });
       }
       const rendered = r.vars ? renderSmsTemplate(templateMsg, r.vars) : templateMsg;
+      if (!containsTanzaniaSupportContact(rendered)) {
+        throw new UpesiApiError({
+          httpStatus: 422,
+          providerCode: 'missing_support_contact',
+          message: `Rendered bulk message for ${phone} must include the business support contact number.`,
+        });
+      }
       const metrics = calculateSmsParts(rendered);
       if (!metrics.withinLimit) {
         throw new UpesiApiError({
