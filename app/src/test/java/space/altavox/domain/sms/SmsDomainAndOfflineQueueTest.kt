@@ -129,6 +129,44 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun supportFooterIsLocalizedMandatoryAndIdempotent() {
+        val swahili = SmsMessageFooter.appendIfRequired(
+            message = "Habari Asha",
+            category = SmsCategory.DEBT_REMINDER,
+            businessSupportPhone = "0712345678",
+            language = SmsMessageLanguage.SWAHILI
+        )
+        assertEquals("Habari Asha\nKwa msaada zaidi: 255712345678", swahili)
+
+        val alreadyIncluded = SmsMessageFooter.appendIfRequired(
+            message = "Hello Asha\nFor assistance: +255 712 345 678",
+            category = SmsCategory.DEBT_REMINDER,
+            businessSupportPhone = "0712345678",
+            language = SmsMessageLanguage.ENGLISH
+        )
+        assertEquals("Hello Asha\nFor assistance: +255 712 345 678", alreadyIncluded)
+
+        assertEquals(
+            "OTP 123456",
+            SmsMessageFooter.appendIfRequired(
+                message = "OTP 123456",
+                category = SmsCategory.OTP,
+                businessSupportPhone = "",
+                language = SmsMessageLanguage.SWAHILI
+            )
+        )
+        assertEquals(
+            null,
+            SmsMessageFooter.appendIfRequired(
+                message = "Habari Asha",
+                category = SmsCategory.DEBT_REMINDER,
+                businessSupportPhone = "",
+                language = SmsMessageLanguage.SWAHILI
+            )
+        )
+    }
+
+    @Test
     fun customerFacingDefaultTemplatesIncludeTenantSupportContactInBothLanguages() {
         val customerFacingCodes = setOf(
             "WELCOME",
