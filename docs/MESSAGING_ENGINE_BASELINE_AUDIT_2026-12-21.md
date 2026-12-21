@@ -125,3 +125,9 @@ The latest Android release workflow and Quality Gates reruns still terminate bef
 - Removed fabricated support phone and support email values from template preview variables.
 
 Verification remains blocked by GitHub Actions runner startup failures: latest attempts failed with empty step lists, and no test commands executed. Failed jobs were retried; the retry status must be checked again before any verification claim.
+
+
+### Reminder activation note
+
+- The recurring WorkManager schedule is controlled by the tenant's Business Settings SMS/push reminder toggles.
+- Actual SMS dispatch is also gated by the tenant's `DEBT_REMINDER` rule in Messaging → Automations. Both the channel toggle and the automation rule must be enabled; this prevents a scheduled worker from sending when the tenant has not enabled that message automation.
