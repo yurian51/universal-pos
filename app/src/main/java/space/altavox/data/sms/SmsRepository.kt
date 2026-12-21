@@ -40,6 +40,7 @@ data class BulkSmsTarget(
     val customerId: String = "",
     val customerName: String = "",
     val rawPhone: String,
+    val preferredMessageLanguage: String = "sw",
     val variables: Map<String, String> = emptyMap()
 )
 
