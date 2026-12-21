@@ -166,6 +166,15 @@ class SmsDomainAndOfflineQueueTest {
             )
         )
         assertEquals(
+            "Backup completed",
+            SmsMessageFooter.appendIfRequired(
+                message = "Backup completed",
+                category = SmsCategory.INTERNAL_ALERT,
+                businessSupportPhone = "",
+                language = SmsMessageLanguage.SWAHILI
+            )
+        )
+        assertEquals(
             null,
             SmsMessageFooter.appendIfRequired(
                 message = "Habari Asha",
