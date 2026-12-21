@@ -101,8 +101,8 @@ object SmsTemplateEngine {
             titleEn = "Combined Customer Debt Summary",
             titleSw = "Muhtasari wa Madeni ya Mteja",
             category = SmsCategory.DEBT_REMINDER,
-            bodyEn = "Hello {customer_name}, you have {debt_count} outstanding debts at {business_name}. Total outstanding: {currency} {total_outstanding_balance}. Overdue debts: {overdue_debt_count}. Support: {support_contact}.",
-            bodySw = "Habari {customer_name}, una madeni {debt_count} katika {business_name}. Jumla ya salio: {currency} {total_outstanding_balance}. Madeni yaliyochelewa: {overdue_debt_count}. Kwa msaada: {support_contact}."
+            bodyEn = "Hello {customer_name}, you have {debt_count} outstanding debts at {business_name}. Total outstanding: {currency} {total_outstanding_balance}. Overdue debts: {overdue_debt_count}. Details: {debt_details}. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, una madeni {debt_count} katika {business_name}. Jumla ya salio: {currency} {total_outstanding_balance}. Madeni yaliyochelewa: {overdue_debt_count}. Maelezo: {debt_details}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "SALES_RECEIPT",
