@@ -33,6 +33,21 @@ describe('SMS retry policy', () => {
   });
 });
 
+describe('Swahili-first debt messaging templates', () => {
+  test('renders combined debt summary with tenant support contact aliases', () => {
+    const rendered = renderSmsTemplate(
+      'Habari {customer_name}, una madeni {debt_count}. Jumla: {total_outstanding_balance}. Msaada: {business_support_phone}.',
+      {
+        customer_name: 'Asha',
+        debt_count: 2,
+        total_outstanding_balance: '150,000',
+        support_contact: '255712345678',
+      },
+    );
+    assert.equal(rendered, 'Habari Asha, una madeni 2. Jumla: 150,000. Msaada: 255712345678.');
+  });
+});
+
 describe('UPESI SMS Validation, Parts, Vault & Logging', () => {
   test('normalizes Tanzania numbers to 255XXXXXXXXX and rejects invalid formats', () => {
     assert.equal(normalizeTanzaniaPhone('0712345678'), '255712345678');
