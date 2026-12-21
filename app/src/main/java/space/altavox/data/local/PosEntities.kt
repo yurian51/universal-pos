@@ -572,7 +572,7 @@ data class SmsRecordEntity(
     val sourceEntityType: String = "",
     val sourceEntityId: String = "",
     val retryCount: Int = 0,
-    val maxRetries: Int = 5,
+    val maxRetries: Int = 3,
     val nextAttemptEpochMs: Long = 0L,
     val queuedByUid: String = "",
     val queuedByName: String = "",
