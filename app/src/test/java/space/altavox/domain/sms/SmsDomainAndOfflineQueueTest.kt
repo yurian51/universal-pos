@@ -136,7 +136,7 @@ class SmsDomainAndOfflineQueueTest {
             businessSupportPhone = "0712345678",
             language = SmsMessageLanguage.SWAHILI
         )
-        assertEquals("Habari Asha\nKwa msaada zaidi: 255712345678", swahili)
+        assertEquals("Habari Asha\nKwa msaada zaidi: +255712345678", swahili)
 
         val alreadyIncluded = SmsMessageFooter.appendIfRequired(
             message = "Hello Asha\nFor assistance: +255 712 345 678",
