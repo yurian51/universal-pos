@@ -37,8 +37,8 @@ object SmsTemplateEngine {
             titleEn = "Debt Payment Reminder",
             titleSw = "Kumbusho la Deni",
             category = SmsCategory.DEBT_REMINDER,
-            bodyEn = "Hello {customer_name}, your outstanding balance at {business_name} is {currency} {remaining_balance}. Debt age: {debt_age_days} days. Due date: {due_date}. Ref: {reference}. Support: {support_contact}.",
-            bodySw = "Habari {customer_name}, unakumbushwa kuwa salio la deni lako katika {business_name} ni {currency} {remaining_balance}. Deni limekaa siku {debt_age_days}. Tarehe ya mwisho ya malipo: {due_date}. Kumb: {reference}. Kwa msaada: {support_contact}."
+            bodyEn = "Hello {customer_name}, your outstanding balance at {business_name} is {currency} {remaining_balance}. Debt age: {debt_age_days} days; overdue by {days_overdue} days. Due date: {due_date}. Ref: {reference}. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, unakumbushwa kuwa salio la deni lako katika {business_name} ni {currency} {remaining_balance}. Deni limekaa siku {debt_age_days} na limechelewa kwa siku {days_overdue}. Tarehe ya mwisho ya malipo: {due_date}. Kumb: {reference}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "PAYMENT_CONFIRMATION",
