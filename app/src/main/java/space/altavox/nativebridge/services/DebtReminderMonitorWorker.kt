@@ -126,6 +126,7 @@ object CombinedDebtReminderComposer {
         businessName: String,
         supportPhone: String,
         customer: Customer?,
+        customerId: String,
         reminders: List<DebtReminder>,
         sales: List<Sale>,
         currency: String,
@@ -137,25 +138,36 @@ object CombinedDebtReminderComposer {
             customerPreference = customer?.preferredMessageLanguage,
             defaultLanguage = "sw"
         )
-        val salesById = sales.associateBy { it.id }
-        val lines = reminders.distinctBy { it.saleId.ifBlank { it.id } }.mapNotNull { reminder ->
-            val sale = salesById[reminder.saleId] ?: return@mapNotNull null
+        val remindersBySale = reminders.associateBy { it.saleId }
+        val customerSales = if (customerId.isNotBlank()) {
+            sales.filter { it.customerId == customerId && CustomerDebtEngine.saleUnpaidMinor(it) > 0L }
+        } else {
+            reminders.mapNotNull { remindersBySale[it.saleId]?.let { reminder -> sales.firstOrNull { sale -> sale.id == reminder.saleId } } }
+                .distinctBy { it.id }
+                .filter { CustomerDebtEngine.saleUnpaidMinor(it) > 0L }
+        }
+        val lines = customerSales.mapNotNull { sale ->
             val balance = CustomerDebtEngine.saleUnpaidMinor(sale)
             if (balance <= 0L) return@mapNotNull null
-            val dueDateIso = sale.dueDateIso.ifBlank { reminder.dueDateIso }
-            if (dueDateIso.isBlank()) return@mapNotNull null
-            val dueDate = SmsTemplateEngine.formatFullDate(dueDateIso, language)
-            val overdue = CreditControlEngine.daysOverdue(dueDateIso, today)?.coerceAtLeast(0L) ?: 0L
+            val reminder = remindersBySale[sale.id]
+            val dueDateIso = sale.dueDateIso.ifBlank { reminder?.dueDateIso.orEmpty() }
+            val dueDateLabel = if (dueDateIso.isBlank()) {
+                if (language == SmsMessageLanguage.SWAHILI) "tarehe haijawekwa" else "due date not set"
+            } else {
+                SmsTemplateEngine.formatFullDate(dueDateIso, language)
+            }
+            val overdue = if (dueDateIso.isBlank()) 0L
+                else CreditControlEngine.daysOverdue(dueDateIso, today)?.coerceAtLeast(0L) ?: 0L
             val createdDate = sale.createdAt?.toDate()?.toInstant()?.atZone(businessZone)?.toLocalDate()
             val ageDays = createdDate?.let { ChronoUnit.DAYS.between(it, today).coerceAtLeast(0L) }
-            val reference = sale.receiptNumber.ifBlank { reminder.receiptNumber.ifBlank { sale.id } }
+            val reference = sale.receiptNumber.ifBlank { reminder?.receiptNumber?.ifBlank { sale.id } ?: sale.id }
             val amount = MoneyFormatter.formatAmountOnly(balance, currency)
             val detail = if (language == SmsMessageLanguage.SWAHILI) {
                 val ageText = ageDays?.let { "umri siku $it" } ?: "umri haujathibitishwa"
-                "$reference: $currency $amount, $ageText, kuchelewa siku $overdue, mwisho $dueDate"
+                "$reference: $currency $amount, $ageText, kuchelewa siku $overdue, mwisho $dueDateLabel"
             } else {
                 val ageText = ageDays?.let { "age $it days" } ?: "age unavailable"
-                "$reference: $currency $amount, $ageText, overdue $overdue days, due $dueDate"
+                "$reference: $currency $amount, $ageText, overdue $overdue days, due $dueDateLabel"
             }
             CombinedDebtReminderLine(
                 saleId = sale.id,
@@ -328,13 +340,16 @@ class DebtReminderMonitorWorker(
                                     businessName = business?.name?.ifBlank { businessName } ?: businessName,
                                     supportPhone = supportPhone,
                                     customer = customer,
+                                    customerId = first.customerId,
                                     reminders = customerReminders,
                                     sales = sales,
                                     currency = currency,
                                     today = today,
                                     businessZone = businessZone
                                 ) ?: return@runCatching
-                                val saleIds = customerReminders.map { it.saleId }.filter { it.isNotBlank() }.distinct().sorted()
+                                val saleIds = sales.filter {
+                                    it.customerId == first.customerId && CustomerDebtEngine.saleUnpaidMinor(it) > 0L
+                                }.map { it.id }.filter { it.isNotBlank() }.distinct().sorted()
                                 val fingerprint = UUID.nameUUIDFromBytes(saleIds.joinToString("|").toByteArray()).toString()
                                 smsRepo.dispatchAutomatedEventIfEligible(
                                     businessId = businessId,
