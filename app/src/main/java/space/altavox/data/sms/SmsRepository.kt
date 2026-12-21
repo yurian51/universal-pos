@@ -27,6 +27,7 @@ import space.altavox.domain.sms.SmsDeliveryStatus
 import space.altavox.domain.sms.SmsPartsCalculator
 import space.altavox.domain.sms.SmsSenderIdInfo
 import space.altavox.domain.sms.SmsTemplateEngine
+import space.altavox.domain.sms.SmsRetryPolicy
 
 data class SmsDispatchOutcome(
     val record: SmsRecordEntity,
@@ -589,7 +590,7 @@ class SmsRepository @Inject constructor(
                 }
                 val nextStatus = when {
                     res.isOffline -> SmsDeliveryStatus.LOCALLY_QUEUED.code
-                    res.isRetryable && nextRetries < record.maxRetries -> SmsDeliveryStatus.AWAITING_RETRY.code
+                    res.isRetryable && SmsRetryPolicy.canRetryAfterFailedAttempt(nextRetries, record.maxRetries) -> SmsDeliveryStatus.AWAITING_RETRY.code
                     else -> SmsDeliveryStatus.FAILED.code
                 }
                 val updated = record.copy(
