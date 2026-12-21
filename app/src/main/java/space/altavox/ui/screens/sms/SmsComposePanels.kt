@@ -53,6 +53,7 @@ import space.altavox.domain.sms.SmsIntelligenceEngine
 import space.altavox.domain.sms.SmsPartsCalculator
 import space.altavox.domain.sms.SmsRecipientParser
 import space.altavox.domain.sms.SmsTemplateEngine
+import space.altavox.domain.sms.SmsMessageLanguageResolver
 import space.altavox.ui.components.ContactPhonePickerIconButton
 import space.altavox.ui.theme.JetBrainsMonoFamily
 import space.altavox.ui.theme.LocalPosColors
@@ -84,6 +85,7 @@ fun SmsSingleComposePanel(
     var messageInput by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(SmsCategory.CUSTOM) }
     var selectedTemplateCode by remember { mutableStateOf("") }
+    var messageLanguageMode by remember { mutableStateOf("AUTO") }
     var senderIdInput by remember(cfg?.defaultSenderId, state.senderIds) {
         mutableStateOf(
             cfg?.defaultSenderId?.takeIf { it.isNotBlank() }
@@ -117,7 +119,7 @@ fun SmsSingleComposePanel(
             recentRecords = state.records
         )
     }
-    val canSubmit = canSendSms && !state.isBusy && normalizedPhone != null && metrics.isValid && !intelligence.hasBlockingRisk
+    val canSubmit = canSendSms && !state.isBusy && normalizedPhone != null && metrics.isValid && unresolvedVars.isEmpty() && !intelligence.hasBlockingRisk
 
     Column(
         modifier = Modifier
@@ -227,6 +229,70 @@ fun SmsSingleComposePanel(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+                Text(if (isSwahili) "Lugha ya ujumbe (haibadilishi lugha ya App)" else "Message language (does not change App language)", style = MaterialTheme.typography.labelSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = messageLanguageMode == "AUTO",
+                        onClick = {
+                            messageLanguageMode = "AUTO"
+                            val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
+                            if (tpl != null) {
+                                val language = SmsMessageLanguageResolver.resolve(customerPreference = selectedCustomer?.preferredMessageLanguage)
+                                val vars = mapOf(
+                                    "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "customer_name" to (selectedCustomer?.name?.ifBlank { "Mteja" } ?: "Mteja"),
+                                    "currency" to currency,
+                                    "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
+                                    "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
+                                    "reference" to (selectedCustomer?.id?.take(8) ?: "POS")
+                                )
+                                messageInput = SmsTemplateEngine.render(if (language.code == "sw") tpl.bodySw else tpl.bodyEn, vars)
+                            }
+                        },
+                        label = { Text(if (isSwahili) "Lugha ya mteja" else "Customer language") }
+                    )
+                    FilterChip(
+                        selected = messageLanguageMode == "sw",
+                        onClick = {
+                            messageLanguageMode = "sw"
+                            val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
+                            if (tpl != null) {
+                                val vars = mapOf(
+                                    "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "customer_name" to (selectedCustomer?.name?.ifBlank { "Mteja" } ?: "Mteja"),
+                                    "currency" to currency,
+                                    "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
+                                    "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
+                                    "reference" to (selectedCustomer?.id?.take(8) ?: "POS")
+                                )
+                                messageInput = SmsTemplateEngine.render(tpl.bodySw, vars)
+                            }
+                        },
+                        label = { Text("Kiswahili") }
+                    )
+                    FilterChip(
+                        selected = messageLanguageMode == "en",
+                        onClick = {
+                            messageLanguageMode = "en"
+                            val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
+                            if (tpl != null) {
+                                val vars = mapOf(
+                                    "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "customer_name" to (selectedCustomer?.name?.ifBlank { "Customer" } ?: "Customer"),
+                                    "currency" to currency,
+                                    "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
+                                    "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
+                                    "reference" to (selectedCustomer?.id?.take(8) ?: "POS")
+                                )
+                                messageInput = SmsTemplateEngine.render(tpl.bodyEn, vars)
+                            }
+                        },
+                        label = { Text("English") }
+                    )
+                }
                 val usableTemplates = remember(state.templates) {
                     state.templates.filter { it.isActive && it.code != "OTP" }
                 }
@@ -241,16 +307,19 @@ fun SmsSingleComposePanel(
                                 selectedTemplateCode = tpl.code
                                 selectedCategory = SmsCategory.fromCode(tpl.category)
                                 val cust = selectedCustomer
+                                val language = SmsMessageLanguageResolver.resolve(
+                                    manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
+                                    customerPreference = cust?.preferredMessageLanguage
+                                )
                                 val vars = mapOf(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "customer_name" to (cust?.name?.ifBlank { if (isSwahili) "Mteja" else "Customer" } ?: if (isSwahili) "Mteja" else "Customer"),
+                                    "customer_name" to (cust?.name?.ifBlank { if (language.code == "sw") "Mteja" else "Customer" } ?: if (language.code == "sw") "Mteja" else "Customer"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
                                     "balance" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
-                                    "due_date" to if (isSwahili) "Leo" else "Today",
                                     "reference" to (cust?.id?.take(8) ?: "POS")
                                 )
-                                val rawBody = if (isSwahili) tpl.bodySw else tpl.bodyEn
+                                val rawBody = if (language.code == "sw") tpl.bodySw else tpl.bodyEn
                                 messageInput = SmsTemplateEngine.render(rawBody, vars)
                             },
                             label = { Text(if (isSwahili) tpl.titleSw else tpl.titleEn) }
@@ -306,6 +375,7 @@ fun SmsSingleComposePanel(
                     minLines = 4,
                     maxLines = 8,
                     label = { Text(if (isSwahili) "Ujumbe wa SMS" else "SMS Message Body") },
+                    supportingText = { if (unresolvedVars.isNotEmpty()) Text((if (isSwahili) "Jaza vigezo vilivyobaki: " else "Resolve missing variables: ") + unresolvedVars.joinToString(", ")) },
                     isError = messageInput.isNotEmpty() && !metrics.isValid,
                     modifier = Modifier.fillMaxWidth().testTag("sms_single_message_input")
                 )
@@ -497,15 +567,15 @@ fun SmsBulkComposePanel(
     var searchQuery by remember { mutableStateOf("") }
     var excludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pastedRecipientsRaw by remember { mutableStateOf("") }
-    var messageTemplate by remember(businessName) {
-        mutableStateOf(
-            if (isSwahili) {
-                "Ndugu {customer_name}, asante kwa kufanya biashara na ${businessName.ifBlank { "Universal POS" }}."
-            } else {
-                "Hello {customer_name}, thank you for shopping with ${businessName.ifBlank { "Universal POS" }}."
-            }
-        )
+    var messageTemplateSw by remember(businessName) {
+        mutableStateOf("Habari {customer_name}, asante kwa kufanya biashara na ${businessName.ifBlank { "Universal POS" }}.")
     }
+    var messageTemplateEn by remember(businessName) {
+        mutableStateOf("Hello {customer_name}, thank you for shopping with ${businessName.ifBlank { "Universal POS" }}.")
+    }
+    var messageLanguageMode by remember { mutableStateOf("AUTO") }
+    var templateEditorLanguage by remember { mutableStateOf("sw") }
+    val messageTemplate = if (templateEditorLanguage == "sw") messageTemplateSw else messageTemplateEn
     var senderIdInput by remember(cfg?.defaultSenderId, state.senderIds) {
         mutableStateOf(
             cfg?.defaultSenderId?.takeIf { it.isNotBlank() }
@@ -547,6 +617,7 @@ fun SmsBulkComposePanel(
                     customerId = "paste_${idx}_${rec.phoneNormalized}",
                     customerName = rec.displayName,
                     rawPhone = rec.phoneNormalized,
+                    preferredMessageLanguage = "sw",
                     variables = mapOf(
                         "customer_name" to rec.displayName.ifBlank { if (isSwahili) "Mteja" else "Customer" },
                         "business_name" to businessName.ifBlank { "Universal POS" },
@@ -565,6 +636,7 @@ fun SmsBulkComposePanel(
                     customerId = cust.id,
                     customerName = cust.name,
                     rawPhone = e164,
+                    preferredMessageLanguage = cust.preferredMessageLanguage,
                     variables = mapOf(
                         "customer_name" to cust.name.ifBlank { if (isSwahili) "Mteja" else "Customer" },
                         "business_name" to businessName.ifBlank { "Universal POS" },
@@ -577,17 +649,20 @@ fun SmsBulkComposePanel(
         }
     }
 
-    val sampleRendered = remember(selectedTargets, messageTemplate, businessName, currency, isSwahili) {
-        val sampleTarget = selectedTargets.firstOrNull()
-        val vars = sampleTarget?.variables ?: mapOf(
+    val sampleLanguage = SmsMessageLanguageResolver.resolve(
+        manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
+        customerPreference = selectedTargets.firstOrNull()?.preferredMessageLanguage
+    )
+    val sampleBody = if (sampleLanguage.code == "sw") messageTemplateSw else messageTemplateEn
+    val sampleRendered = remember(selectedTargets, sampleBody, businessName, currency, sampleLanguage) {
+        val vars = selectedTargets.firstOrNull()?.variables ?: mapOf(
             "customer_name" to "Asha",
             "business_name" to businessName.ifBlank { "Universal POS" },
             "currency" to currency,
             "amount" to "0",
-            "balance" to "0",
-            "due_date" to if (isSwahili) "Leo" else "Today"
+            "balance" to "0"
         )
-        SmsTemplateEngine.render(messageTemplate, vars)
+        SmsTemplateEngine.render(sampleBody, vars)
     }
     val sampleUnresolved = remember(sampleRendered) { SmsTemplateEngine.extractUnresolvedPlaceholders(sampleRendered) }
     val sampleMetrics = remember(sampleRendered) { SmsPartsCalculator.calculate(sampleRendered) }
@@ -773,6 +848,20 @@ fun SmsBulkComposePanel(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+                Text(if (isSwahili) "Lugha ya kutuma" else "Delivery language", style = MaterialTheme.typography.labelSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(selected = messageLanguageMode == "AUTO", onClick = { messageLanguageMode = "AUTO" }, label = { Text(if (isSwahili) "Lugha ya kila mteja" else "Each customer's language") })
+                    FilterChip(selected = messageLanguageMode == "sw", onClick = { messageLanguageMode = "sw" }, label = { Text("Kiswahili") })
+                    FilterChip(selected = messageLanguageMode == "en", onClick = { messageLanguageMode = "en" }, label = { Text("English") })
+                }
+                Text(if (isSwahili) "Lugha ya kuhariri templeti" else "Template language to edit", style = MaterialTheme.typography.labelSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = templateEditorLanguage == "sw", onClick = { templateEditorLanguage = "sw" }, label = { Text("Kiswahili") })
+                    FilterChip(selected = templateEditorLanguage == "en", onClick = { templateEditorLanguage = "en" }, label = { Text("English") })
+                }
                 val bulkTemplates = remember(state.templates) {
                     state.templates.filter { it.isActive && it.code != "OTP" }
                 }
@@ -785,7 +874,8 @@ fun SmsBulkComposePanel(
                             FilterChip(
                                 selected = false,
                                 onClick = {
-                                    messageTemplate = if (isSwahili) tpl.bodySw else tpl.bodyEn
+                                    messageTemplateSw = tpl.bodySw
+                                    messageTemplateEn = tpl.bodyEn
                                 },
                                 label = { Text(if (isSwahili) tpl.titleSw else tpl.titleEn) },
                                 modifier = Modifier.testTag("sms_bulk_tpl_${tpl.code.lowercase()}")
@@ -807,11 +897,11 @@ fun SmsBulkComposePanel(
                 OutlinedTextField(
                     enabled = canSendBulk && !state.isBusy,
                     value = messageTemplate,
-                    onValueChange = { messageTemplate = it },
+                    onValueChange = { if (templateEditorLanguage == "sw") messageTemplateSw = it else messageTemplateEn = it },
                     minLines = 4,
                     maxLines = 8,
                     label = { Text(if (isSwahili) "Muundo wa SMS ya Wengi" else "Bulk Message Template") },
-                    supportingText = { Text("Variables: {customer_name}, {business_name}, {currency}, {balance}") },
+                    supportingText = { Text("Variables: {customer_name}, {business_name}, {currency}, {remaining_balance}, {due_date}, {debt_age_days}, {days_overdue}") },
                     modifier = Modifier.fillMaxWidth().testTag("sms_bulk_message_input")
                 )
 
@@ -889,7 +979,7 @@ fun SmsBulkComposePanel(
                 Button(
                     onClick = {
                         showBulkConfirmDialog = false
-                        onSendBulk(senderIdInput, messageTemplate, selectedTargets)
+                        onSendBulk(senderIdInput, messageTemplateSw, messageTemplateEn, messageLanguageMode, selectedTargets)
                     },
                     modifier = Modifier.testTag("sms_confirm_bulk_send")
                 ) {
