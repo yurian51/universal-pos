@@ -354,6 +354,7 @@ object SmsTemplateEngine {
         "cashier_name",
         "support_contact",
         "business_support_phone",
+        "support_email",
         "remaining_balance",
         "debt_age_days",
         "days_overdue",
