@@ -9,7 +9,7 @@ import { validateUpesiBaseUrl } from '../src/config/environment';
 import { decryptTenantSecret, encryptTenantSecret, maskApiKey } from '../src/infrastructure/cryptoVault';
 import { redactStringValue, sanitizeForLog } from '../src/infrastructure/logging';
 import { UpesiSmsClient } from '../src/modules/sms/providers/upesi/upesi.client';
-import { SmsService } from '../src/modules/sms/sms.service';
+import { canRetrySmsSubmission, MAX_SMS_TOTAL_ATTEMPTS, SmsService } from '../src/modules/sms/sms.service';
 import { InMemorySmsStore } from '../src/modules/sms/sms.store';
 import {
   calculateSmsParts,
@@ -20,6 +20,18 @@ import {
   validateSenderId,
   validateTemplateVariables,
 } from '../src/modules/sms/sms.validation';
+
+describe('SMS retry policy', () => {
+  test('caps provider submissions at three total attempts even when configuration is higher', () => {
+    assert.equal(MAX_SMS_TOTAL_ATTEMPTS, 3);
+    assert.equal(canRetrySmsSubmission(1, 4), true);
+    assert.equal(canRetrySmsSubmission(2, 4), true);
+    assert.equal(canRetrySmsSubmission(3, 4), false);
+    assert.equal(canRetrySmsSubmission(1, 1), true);
+    assert.equal(canRetrySmsSubmission(2, 1), false);
+    assert.equal(canRetrySmsSubmission(0, 4), false);
+  });
+});
 
 describe('UPESI SMS Validation, Parts, Vault & Logging', () => {
   test('normalizes Tanzania numbers to 255XXXXXXXXX and rejects invalid formats', () => {
