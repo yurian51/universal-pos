@@ -366,6 +366,8 @@ fun SmsCenterScreen(
                             message = msg,
                             category = SmsCategory.CUSTOM,
                             senderId = senderId,
+                            messageLanguage = "sw",
+                            businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty()
                         )
