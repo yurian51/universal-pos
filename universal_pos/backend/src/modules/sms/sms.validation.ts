@@ -166,7 +166,22 @@ const TEMPLATE_VAR_ALIASES: Record<string, readonly string[]> = {
   cashier_name: ['cashierName'],
   transaction_date: ['transactionDate', 'date'],
   transaction_time: ['transactionTime', 'time'],
-  support_contact: ['supportContact', 'business_phone'],
+  support_contact: ['supportContact', 'business_phone', 'business_support_phone'],
+  business_support_phone: ['support_contact', 'supportContact', 'business_phone'],
+  remaining_balance: ['remainingBalance', 'balance'],
+  remainingBalance: ['remaining_balance', 'balance'],
+  debt_age_days: ['debtAgeDays'],
+  debtAgeDays: ['debt_age_days'],
+  days_overdue: ['daysOverdue'],
+  daysOverdue: ['days_overdue'],
+  total_outstanding_balance: ['totalOutstandingBalance'],
+  totalOutstandingBalance: ['total_outstanding_balance'],
+  debt_count: ['debtCount'],
+  debtCount: ['debt_count'],
+  overdue_debt_count: ['overdueDebtCount'],
+  overdueDebtCount: ['overdue_debt_count'],
+  debt_details: ['debtDetails'],
+  debtDetails: ['debt_details'],
 };
 
 export function renderSmsTemplate(template: string, vars: Record<string, string | number | undefined | null>): string {
