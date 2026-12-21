@@ -1,5 +1,7 @@
 package space.altavox.domain.sms
 
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import space.altavox.data.local.SmsTemplateEntity
 
 data class DefaultSmsTemplateSpec(
@@ -28,7 +30,7 @@ object SmsTemplateEngine {
             titleSw = "Karibu Mteja",
             category = SmsCategory.WELCOME,
             bodyEn = "Welcome to {business_name}, {customer_name}! Thank you for choosing us.",
-            bodySw = "Karibu {business_name}, {customer_name}! Asante kwa kutuchagua."
+            bodySw = "Habari {customer_name}, karibu katika {business_name}. Asante kwa kutuchagua. Kwa msaada zaidi: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "DEBT_REMINDER",
@@ -36,7 +38,7 @@ object SmsTemplateEngine {
             titleSw = "Kumbusho la Deni",
             category = SmsCategory.DEBT_REMINDER,
             bodyEn = "Dear {customer_name}, reminder of balance {currency} {amount} at {business_name} due {due_date}. Ref: {reference}.",
-            bodySw = "Ndugu {customer_name}, tunakukumbusha deni la {currency} {amount} kwa {business_name}, tarehe {due_date}. Kumb: {reference}."
+            bodySw = "Habari {customer_name}, unakumbushwa kuwa salio la deni lako katika {business_name} ni {currency} {remaining_balance}. Deni limekaa siku {debt_age_days}. Tarehe ya mwisho ya malipo: {due_date}. Kumb: {reference}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "PAYMENT_CONFIRMATION",
@@ -44,7 +46,7 @@ object SmsTemplateEngine {
             titleSw = "Uthibitisho wa Malipo",
             category = SmsCategory.PAYMENT_CONFIRMATION,
             bodyEn = "Thank you {customer_name}! Received {currency} {amount} at {business_name}. Balance: {currency} {balance}. Ref: {reference}.",
-            bodySw = "Asante {customer_name}! Tumepokea {currency} {amount} ({business_name}). Baki: {currency} {balance}. Kumb: {reference}."
+            bodySw = "Asante {customer_name}! Tumepokea malipo ya {currency} {paid_amount} katika {business_name}. Salio lililobaki: {currency} {remaining_balance}. Kumb: {reference}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "PARTIAL_PAYMENT",
@@ -52,7 +54,7 @@ object SmsTemplateEngine {
             titleSw = "Malipo ya Awamu",
             category = SmsCategory.PARTIAL_PAYMENT,
             bodyEn = "Partial payment of {currency} {amount} received by {business_name}. Remaining balance: {currency} {balance}.",
-            bodySw = "Malipo ya awamu {currency} {amount} yamepokelewa na {business_name}. Deni lililobaki: {currency} {balance}."
+            bodySw = "Habari {customer_name}, tumepokea malipo yako. Salio lililobaki kwa kumbukumbu {reference} ni {currency} {remaining_balance}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "PAYMENT_FAILED",
@@ -84,7 +86,7 @@ object SmsTemplateEngine {
             titleSw = "Taarifa ya Ankara",
             category = SmsCategory.INVOICE_NOTIFICATION,
             bodyEn = "Invoice {invoice_number} for {currency} {amount} issued by {business_name}. Due {due_date}.",
-            bodySw = "Ankara {invoice_number} ya {currency} {amount} imetolewa na {business_name}. Mwisho wa kulipa {due_date}."
+            bodySw = "Habari {customer_name}, ankara {invoice_number} ya {currency} {amount} imetolewa na {business_name}. Tarehe ya mwisho ya malipo: {due_date}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "INVOICE_OVERDUE",
@@ -92,7 +94,7 @@ object SmsTemplateEngine {
             titleSw = "Taarifa ya Ankara Iliyochelewa",
             category = SmsCategory.INVOICE_OVERDUE,
             bodyEn = "Invoice {invoice_number} ({currency} {amount}) at {business_name} is overdue since {due_date}. Please settle.",
-            bodySw = "Ankara {invoice_number} ({currency} {amount}) ya {business_name} imepita tarehe {due_date}. Tafadhali lipa."
+            bodySw = "Habari {customer_name}, ankara {invoice_number} ya {currency} {remaining_balance} katika {business_name} ilipaswa kulipwa tarehe {due_date} na imechelewa kwa siku {days_overdue}. Tafadhali wasiliana nasi kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "SALES_RECEIPT",
@@ -173,7 +175,15 @@ object SmsTemplateEngine {
         "min_qty",
         "transaction_date",
         "cashier_name",
-        "support_contact"
+        "support_contact",
+        "business_support_phone",
+        "remaining_balance",
+        "debt_age_days",
+        "days_overdue",
+        "total_outstanding_balance",
+        "debt_count",
+        "overdue_debt_count",
+        "debt_details"
     )
 
     /** Variables strictly forbidden inside user-editable messaging templates. */
@@ -229,7 +239,8 @@ object SmsTemplateEngine {
         "cashier_name" to listOf("cashierName"),
         "transaction_date" to listOf("transactionDate", "date"),
         "transaction_time" to listOf("transactionTime", "time"),
-        "support_contact" to listOf("supportContact", "business_phone")
+        "support_contact" to listOf("supportContact", "business_phone", "business_support_phone"),
+        "business_support_phone" to listOf("support_contact", "supportContact", "business_phone")
     )
 
     // Supports both {{variable}}, {{variable|fallback}}, {variable}, and {variable|fallback}
@@ -298,6 +309,31 @@ object SmsTemplateEngine {
         )
     }
 
+    /**
+     * Formats an actual due date as a complete localized date. Invalid or missing
+     * values are returned unchanged so callers can reject unresolved/invalid data;
+     * this function never invents a replacement date.
+     */
+    fun formatFullDate(rawDate: String?, language: SmsMessageLanguage): String {
+        val value = rawDate?.trim().orEmpty()
+        if (value.isEmpty()) return ""
+        val date = runCatching { LocalDate.parse(value.take(10)) }.getOrNull()
+            ?: runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern("d/M/uuuu")) }.getOrNull()
+            ?: runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern("d-M-uuuu")) }.getOrNull()
+            ?: return value
+        val monthsSw = listOf(
+            "Januari", "Februari", "Machi", "Aprili", "Mei", "Juni",
+            "Julai", "Agosti", "Septemba", "Oktoba", "Novemba", "Desemba"
+        )
+        val monthsEn = listOf(
+            "January", "February", "March", "April", "May", "June",
+            "July", "August", "September", "October", "November", "December"
+        )
+        val month = if (language == SmsMessageLanguage.SWAHILI) monthsSw[date.monthValue - 1]
+        else monthsEn[date.monthValue - 1]
+        return "${date.dayOfMonth} $month ${date.year}"
+    }
+
     fun samplePreview(
         templateBody: String,
         businessName: String = "Universal POS",
@@ -315,7 +351,14 @@ object SmsTemplateEngine {
             "balance" to "25,000",
             "paid_amount" to "25,000",
             "discount" to "0",
-            "due_date" to if (isSwahili) "25/12/2026" else "25 Dec 2026",
+            "due_date" to formatFullDate("2026-12-25", if (isSwahili) SmsMessageLanguage.SWAHILI else SmsMessageLanguage.ENGLISH),
+            "remaining_balance" to "25,000",
+            "debt_age_days" to "45",
+            "days_overdue" to "15",
+            "total_outstanding_balance" to "75,000",
+            "debt_count" to "3",
+            "overdue_debt_count" to "2",
+            "debt_details" to "INV-001: TZS 25,000; mwisho 25 Desemba 2026",
             "reference" to "INV-1024",
             "invoice_number" to "INV-1024",
             "receipt_number" to "RCP-408",
