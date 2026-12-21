@@ -175,6 +175,8 @@ fun SmsSingleComposePanel(
                                             val language = SmsMessageLanguageResolver.resolve(customerPreference = cust.preferredMessageLanguage)
                                             val vars = mapOf(
                                                 "business_name" to businessName.ifBlank { "Universal POS" },
+                                                "business_support_phone" to businessSupportPhone,
+                                                "support_contact" to businessSupportPhone,
                                                 "customer_name" to cust.name.ifBlank { if (language.code == "sw") "Mteja" else "Customer" },
                                                 "currency" to currency,
                                                 "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
@@ -259,7 +261,7 @@ fun SmsSingleComposePanel(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
                                     "business_support_phone" to businessSupportPhone,
                                     "support_contact" to businessSupportPhone,
-                                    "customer_name" to (selectedCustomer?.name?.ifBlank { "Mteja" } ?: "Mteja"),
+                                    "customer_name" to (selectedCustomer?.name?.ifBlank { if (language.code == "sw") "Mteja" else "Customer" } ?: if (language.code == "sw") "Mteja" else "Customer"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
                                     "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
@@ -299,6 +301,8 @@ fun SmsSingleComposePanel(
                             if (tpl != null) {
                                 val vars = mapOf(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "business_support_phone" to businessSupportPhone,
+                                    "support_contact" to businessSupportPhone,
                                     "customer_name" to (selectedCustomer?.name?.ifBlank { "Customer" } ?: "Customer"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
@@ -331,6 +335,8 @@ fun SmsSingleComposePanel(
                                 )
                                 val vars = mapOf(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "business_support_phone" to businessSupportPhone,
+                                    "support_contact" to businessSupportPhone,
                                     "customer_name" to (cust?.name?.ifBlank { if (language.code == "sw") "Mteja" else "Customer" } ?: if (language.code == "sw") "Mteja" else "Customer"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
@@ -683,6 +689,8 @@ fun SmsBulkComposePanel(
         val vars = selectedTargets.firstOrNull()?.variables ?: mapOf(
             "customer_name" to "Asha",
             "business_name" to businessName.ifBlank { "Universal POS" },
+            "business_support_phone" to businessSupportPhone,
+            "support_contact" to businessSupportPhone,
             "currency" to currency,
             "amount" to "0",
             "balance" to "0"
