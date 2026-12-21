@@ -48,6 +48,23 @@ enum class SmsDeliveryStatus(val code: String, val labelEn: String, val labelSw:
     }
 }
 
+/**
+ * Retry count in persisted SMS records represents failed provider submissions.
+ * The first failed submission is attempt 1, so a maximum of three total attempts
+ * permits retries after failures 1 and 2, but never after failure 3.
+ */
+object SmsRetryPolicy {
+    const val MAX_TOTAL_ATTEMPTS = 3
+
+    fun canRetryAfterFailedAttempt(
+        failedAttempts: Int,
+        configuredMaxAttempts: Int = MAX_TOTAL_ATTEMPTS
+    ): Boolean {
+        val effectiveLimit = configuredMaxAttempts.coerceAtLeast(1).coerceAtMost(MAX_TOTAL_ATTEMPTS)
+        return failedAttempts in 1 until effectiveLimit
+    }
+}
+
 enum class SmsEncodingType {
     GSM7,
     UNICODE
