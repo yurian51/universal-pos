@@ -28,6 +28,19 @@ import {
   validateSenderId,
 } from './sms.validation';
 
+/**
+ * retryCount is the number of failed provider submissions already observed.
+ * A maximum of three total submissions allows retries after failures 1 and 2 only.
+ * SMS_MAX_RETRIES may lower this limit but cannot raise the platform safety cap.
+ */
+export const MAX_SMS_TOTAL_ATTEMPTS = 3;
+
+export function canRetrySmsSubmission(failedAttempts: number, configuredMaxRetries: number): boolean {
+  if (!Number.isInteger(failedAttempts) || failedAttempts < 1) return false;
+  const retryLimit = Math.max(0, Math.min(MAX_SMS_TOTAL_ATTEMPTS - 1, configuredMaxRetries));
+  return failedAttempts < MAX_SMS_TOTAL_ATTEMPTS && failedAttempts <= retryLimit;
+}
+
 export interface SafeSmsSettingsView {
   businessId: string;
   isConnected: boolean;
@@ -495,7 +508,7 @@ export class SmsService {
     } catch (err) {
       if (err instanceof UpesiApiError) {
         const retryCount = baseRecord.retryCount + 1;
-        const shouldRetry = err.retryable && retryCount <= this.env.smsMaxRetries;
+        const shouldRetry = err.retryable && canRetrySmsSubmission(retryCount, this.env.smsMaxRetries);
         const backoffMs = err.sendingPaused
           ? 5 * 60 * 1000
           : this.env.smsRetryBaseMs * Math.pow(2, retryCount - 1);
