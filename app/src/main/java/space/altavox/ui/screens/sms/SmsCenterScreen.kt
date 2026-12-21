@@ -280,7 +280,9 @@ fun SmsCenterScreen(
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty()
                         )
-                    }
+                    },
+                    sales = posState.sales,
+                    businessTimezone = biz.timezone
                 )
                 2 -> SmsBulkComposePanel(
                     businessName = biz.name,
@@ -304,7 +306,9 @@ fun SmsCenterScreen(
                             businessName = biz.name,
                             currency = biz.currency
                         )
-                    }
+                    },
+                    sales = posState.sales,
+                    businessTimezone = biz.timezone
                 )
                 3 -> SmsHistoryPanel(
                     businessId = businessId,
