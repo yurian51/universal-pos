@@ -91,7 +91,7 @@ No production SMS was sent and no production deployment was performed.
 
 - Added a shared support-footer policy. Customer-facing SMS categories append the tenant's normalized support phone when it is not already present; OTP, security alerts, and internal low-stock alerts are exempt.
 - Single-message and bulk previews now include the footer before calculating SMS segments and estimated cost.
-- The backend validates that customer-facing single and bulk SMS include a Tanzanian contact number, in addition to rejecting unresolved template variables.
+- The backend validates that customer-facing single and bulk SMS include a Tanzanian contact number, in addition to rejecting unresolved template variables. The Android app appends the configured tenant contact; backend-side lookup to prove that a supplied number belongs to the tenant remains outstanding.
 - Added bilingual debt-detail variables so a bulk campaign can render each recipient's debt detail in the selected language, including explicit per-message English override.
 - The single-message composer resolves open debts from current sales, reconciles their total against the customer aggregate balance, and blocks debt templates when records cannot be reconciled.
 - The bulk composer automatically changes a selected single-debt reminder to the combined debt-summary template when any selected recipient has multiple open debts.
