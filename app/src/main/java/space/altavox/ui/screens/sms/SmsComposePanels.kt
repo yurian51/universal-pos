@@ -207,8 +207,11 @@ fun SmsSingleComposePanel(
                                     if (!isSelected) {
                                         phoneInput = cust.phone
                                         val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
-                                        if (tpl != null && messageLanguageMode == "AUTO") {
-                                            val language = SmsMessageLanguageResolver.resolve(customerPreference = cust.preferredMessageLanguage)
+                                        if (tpl != null) {
+                                            val language = SmsMessageLanguageResolver.resolve(
+                                                manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
+                                                customerPreference = cust.preferredMessageLanguage
+                                            )
                                             val vars = buildMessageVariables(cust, language)
                                             val effectiveTemplate = if (
                                                 tpl.code == "DEBT_REMINDER" && (vars["debt_count"]?.toIntOrNull() ?: 0) > 1
