@@ -109,12 +109,7 @@ fun SmsSingleComposePanel(
                 "business_name" to businessName.ifBlank { "Universal POS" },
                 "business_support_phone" to businessSupportPhone,
                 "support_contact" to businessSupportPhone,
-                "customer_name" to if (language == SmsMessageLanguage.SWAHILI) "Mteja" else "Customer",
-                "currency" to currency,
-                "amount" to "0",
-                "balance" to "0",
-                "remaining_balance" to "0",
-                "reference" to "POS"
+                "currency" to currency
             )
         }
         val zone = runCatching { ZoneId.of(businessTimezone) }
