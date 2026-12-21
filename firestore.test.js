@@ -4403,3 +4403,159 @@ test("POS checkout creates name-only or phone walk-in customer, updates visit st
 
 
 
+
+
+test("Universal Trust KYC records are tenant-scoped and client writes are denied", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1")
+      .collection("trust_kyc_cases").doc("kyc_owner_1").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        subjectUid: ALICE_UID,
+        status: "SUBMITTED",
+        fullLegalName: "Alice Example",
+        dateOfBirthEpochDay: -3653,
+        nationalityCode: "TZ",
+        phoneE164: "+255712345678",
+        residentialAddress: "Arusha, Tanzania",
+        documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyc/${ALICE_UID}/identity.jpg`],
+        submittedByUid: ALICE_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const caseRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_kyc_cases").doc("kyc_owner_1");
+
+  await assertSucceeds(caseRef.get());
+  await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_kyc_cases").doc("kyc_owner_2").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        subjectUid: CASHIER_UID,
+        status: "SUBMITTED",
+        fullLegalName: "Cashier Example",
+        dateOfBirthEpochDay: 10_000,
+        nationalityCode: "TZ",
+        phoneE164: "+255712345679",
+        residentialAddress: "Arusha, Tanzania",
+        documentRefs: [`users/${CASHIER_UID}/businesses/biz_1/trust/kyc/${CASHIER_UID}/identity.jpg`],
+        submittedByUid: CASHIER_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+  await assertFails(
+    verifiedAuthContext(BOB_UID).firestore()
+      .collection("businesses").doc("biz_1")
+      .collection("trust_kyc_cases").doc("kyc_owner_1").get()
+  );
+});
+
+test("Universal Trust KYB records are owner-private and client writes are denied", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("businesses").doc("biz_1")
+      .collection("trust_kyb_cases").doc("kyb_biz_1").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        status: "SUBMITTED",
+        legalName: "Example Limited",
+        tradingName: "Example",
+        entityType: "LIMITED_COMPANY",
+        registrationNumber: "REG-123",
+        taxIdentificationNumber: "TIN-123",
+        businessLicenceNumber: "LIC-123",
+        countryCode: "TZ",
+        registeredAddress: "Arusha, Tanzania",
+        owners: [
+          { ownerId: ALICE_UID, fullLegalName: "Alice Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
+        ],
+        ownershipDisclosureComplete: true,
+        documentRefs: [`users/${ALICE_UID}/businesses/biz_1/trust/kyb/registration.pdf`],
+        submittedByUid: ALICE_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const caseRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_kyb_cases").doc("kyb_biz_1");
+
+  await assertSucceeds(caseRef.get());
+  await assertFails(caseRef.update({ status: "VERIFIED", updatedAt: nowTs() }));
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_kyb_cases").doc("kyb_cashier").set({
+        businessId: "biz_1",
+        ownerId: ALICE_UID,
+        status: "SUBMITTED",
+        legalName: "Cashier Business",
+        tradingName: "Cashier",
+        entityType: "LIMITED_COMPANY",
+        registrationNumber: "REG-456",
+        taxIdentificationNumber: "TIN-456",
+        businessLicenceNumber: "LIC-456",
+        countryCode: "TZ",
+        registeredAddress: "Arusha, Tanzania",
+        owners: [
+          { ownerId: CASHIER_UID, fullLegalName: "Cashier Example", ownershipBasisPoints: 10000, isBeneficialOwner: true }
+        ],
+        ownershipDisclosureComplete: true,
+        documentRefs: [`users/${CASHIER_UID}/businesses/biz_1/trust/kyb/registration.pdf`],
+        submittedByUid: CASHIER_UID,
+        createdAt: nowTs(),
+        updatedAt: nowTs(),
+      })
+  );
+});
+
+test("Universal Trust evidence is reviewer-readable but server-write-only", async () => {
+  await seedBusiness("biz_1", [ALICE_UID, CASHIER_UID]);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const business = db.collection("businesses").doc("biz_1");
+    await business.collection("trust_verification_evidence").doc("evidence_1").set({
+      businessId: "biz_1",
+      caseId: "kyc_1",
+      caseType: "KYC",
+      evidenceType: "DOCUMENT_INSPECTION",
+      outcome: "MATCHED",
+      summaryCode: "IDENTITY_MATCHED",
+      recordedByUid: ALICE_UID,
+      createdAt: nowTs(),
+    });
+    await business.collection("trust_verification_events").doc("event_1").set({
+      businessId: "biz_1",
+      caseId: "kyc_1",
+      caseType: "KYC",
+      action: "EVIDENCE_RECORDED",
+      actorUid: ALICE_UID,
+      createdAt: nowTs(),
+    });
+  });
+
+  const ownerDb = verifiedAuthContext(ALICE_UID).firestore();
+  const cashierDb = verifiedAuthContext(CASHIER_UID).firestore();
+  const evidenceRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_verification_evidence").doc("evidence_1");
+  const eventRef = ownerDb.collection("businesses").doc("biz_1")
+    .collection("trust_verification_events").doc("event_1");
+
+  await assertSucceeds(evidenceRef.get());
+  await assertSucceeds(eventRef.get());
+  await assertFails(
+    cashierDb.collection("businesses").doc("biz_1")
+      .collection("trust_verification_evidence").doc("evidence_1").get()
+  );
+  await assertFails(evidenceRef.set({ businessId: "biz_1", outcome: "VERIFIED" }));
+  await assertFails(eventRef.set({ businessId: "biz_1", action: "APPROVE" }));
+});

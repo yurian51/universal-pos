@@ -1,4 +1,5 @@
 const { initializeApp } = require("firebase-admin/app");
+const { getStorage } = require("firebase-admin/storage");
 const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
 const {
@@ -374,6 +375,7 @@ exports.previewCheckout = onCall({ region: "us-central1" }, async (request) => {
 });
 
 const { completeCashSale } = require("./complete-cash-sale");
+const { createTrustVerificationHandlers } = require("./trust-verification");
 
 exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => {
   return completeCashSale(db, request.auth, request.data);
