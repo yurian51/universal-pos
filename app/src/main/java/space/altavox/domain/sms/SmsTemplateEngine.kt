@@ -160,6 +160,174 @@ object SmsTemplateEngine {
             category = SmsCategory.SECURITY_ALERT,
             bodyEn = "Security alert at {business_name}: {summary}. If unexpected, lock terminal immediately.",
             bodySw = "Tahadhari ya usalama {business_name}: {summary}. Kama hukutarajia, funga akaunti mara moja."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "DEBT_CLEARED",
+            titleEn = "Debt Fully Paid",
+            titleSw = "Deni Limelipwa Lote",
+            category = SmsCategory.DEBT_REMINDER,
+            bodyEn = "Hello {customer_name}, your debt of {currency} {amount} at {business_name} is fully paid. Thank you. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, deni lako la {currency} {amount} katika {business_name} limelipwa lote. Asante. Msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "DEBT_STATEMENT",
+            titleEn = "Debt Statement",
+            titleSw = "Taarifa ya Madeni",
+            category = SmsCategory.DEBT_REMINDER,
+            bodyEn = "Hello {customer_name}, your open debts at {business_name}: {debt_details}. Total outstanding: {currency} {total_outstanding_balance}. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, madeni yako yaliyo wazi katika {business_name}: {debt_details}. Jumla ya salio: {currency} {total_outstanding_balance}. Msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "PAYMENT_PENDING",
+            titleEn = "Payment Pending",
+            titleSw = "Malipo Yanasubiri",
+            category = SmsCategory.PAYMENT_CONFIRMATION,
+            bodyEn = "Hello {customer_name}, payment of {currency} {amount} at {business_name} is pending confirmation. Reference: {reference}. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, malipo ya {currency} {amount} katika {business_name} yanasubiri uthibitisho. Kumbukumbu: {reference}. Msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "PAYMENT_REVERSAL",
+            titleEn = "Payment Reversed",
+            titleSw = "Malipo Yamerudishwa",
+            category = SmsCategory.PAYMENT_CONFIRMATION,
+            bodyEn = "Hello {customer_name}, payment {reference} of {currency} {amount} at {business_name} was reversed. Contact us for assistance: {support_contact}.",
+            bodySw = "Habari {customer_name}, malipo {reference} ya {currency} {amount} katika {business_name} yamerudishwa. Kwa msaada wasiliana nasi: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "STOCK_OUT",
+            titleEn = "Product Out of Stock",
+            titleSw = "Bidhaa Imeisha",
+            category = SmsCategory.LOW_STOCK_ALERT,
+            bodyEn = "OUT OF STOCK: {product_name} at {business_name}. Reorder is required.",
+            bodySw = "BIDHAA IMEISHA: {product_name} katika {business_name}. Inahitajika kuagiza tena."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "STOCK_RECEIVED",
+            titleEn = "Stock Received",
+            titleSw = "Bidhaa Zimepokelewa",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Stock received at {business_name}: {product_name}, quantity {qty}. Reference: {reference}.",
+            bodySw = "Bidhaa zimepokelewa {business_name}: {product_name}, kiasi {qty}. Kumbukumbu: {reference}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "PURCHASE_ORDER_SENT",
+            titleEn = "Purchase Order Sent",
+            titleSw = "Oda ya Manunuzi Imetumwa",
+            category = SmsCategory.CUSTOM,
+            bodyEn = "Hello {supplier_name}, purchase order {purchase_order_number} from {business_name} totals {currency} {amount}. Support: {support_contact}.",
+            bodySw = "Habari {supplier_name}, oda ya manunuzi {purchase_order_number} kutoka {business_name} ina jumla ya {currency} {amount}. Msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SUPPLIER_PAYMENT",
+            titleEn = "Supplier Payment Confirmation",
+            titleSw = "Uthibitisho wa Malipo kwa Muuzaji",
+            category = SmsCategory.CUSTOM,
+            bodyEn = "Hello {supplier_name}, {business_name} has paid {currency} {paid_amount}. Reference: {reference}. Support: {support_contact}.",
+            bodySw = "Habari {supplier_name}, {business_name} imelipa {currency} {paid_amount}. Kumbukumbu: {reference}. Msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "LOYALTY_REWARD",
+            titleEn = "Loyalty Reward",
+            titleSw = "Zawadi ya Uaminifu",
+            category = SmsCategory.CUSTOM,
+            bodyEn = "Congratulations {customer_name}! You earned {loyalty_points} points at {business_name}. Your points balance is {loyalty_balance}. Support: {support_contact}.",
+            bodySw = "Hongera {customer_name}! Umepata pointi {loyalty_points} katika {business_name}. Jumla ya pointi zako ni {loyalty_balance}. Msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SUBSCRIPTION_RENEWAL",
+            titleEn = "Subscription Renewal Reminder",
+            titleSw = "Kumbusho la Kusasisha Usajili",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "{business_name} subscription {subscription_plan} renews on {renewal_date}. Review your plan before the renewal date.",
+            bodySw = "Usajili wa {business_name} wa kifurushi {subscription_plan} unasasishwa tarehe {renewal_date}. Kagua kifurushi chako kabla ya tarehe hiyo."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SUBSCRIPTION_EXPIRY",
+            titleEn = "Subscription Expiry Notice",
+            titleSw = "Taarifa ya Kuisha kwa Usajili",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "{business_name} subscription expires on {subscription_expiry}. Renew to avoid service interruption.",
+            bodySw = "Usajili wa {business_name} unaisha tarehe {subscription_expiry}. Sasisha ili kuepuka kusimama kwa huduma."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SMS_WALLET_LOW_BALANCE",
+            titleEn = "Low SMS Wallet Balance",
+            titleSw = "Salio la SMS Limekaribia Kuisha",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Your {business_name} SMS wallet balance is {sms_balance}. Top up to continue sending messages.",
+            bodySw = "Salio la SMS Wallet la {business_name} ni {sms_balance}. Ongeza salio ili kuendelea kutuma ujumbe."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SMS_PURCHASE_CONFIRMATION",
+            titleEn = "SMS Credits Purchased",
+            titleSw = "Salio la SMS Limeongezwa",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "{business_name}: {sms_credits} SMS credits purchased for {currency} {amount}. New balance: {sms_balance}.",
+            bodySw = "{business_name}: Umenunua SMS {sms_credits} kwa {currency} {amount}. Salio jipya: {sms_balance}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SMS_CAMPAIGN_COMPLETED",
+            titleEn = "SMS Campaign Completed",
+            titleSw = "Kampeni ya SMS Imekamilika",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Campaign {campaign_name} completed. Sent: {sent_count}, delivered: {delivered_count}, failed: {failed_count}.",
+            bodySw = "Kampeni {campaign_name} imekamilika. Zilizotumwa: {sent_count}, zilizofika: {delivered_count}, zilizoshindwa: {failed_count}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "BACKUP_COMPLETED",
+            titleEn = "Backup Completed",
+            titleSw = "Hifadhi Nakala Imekamilika",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "{business_name} backup completed successfully on {backup_date}. Backup reference: {reference}.",
+            bodySw = "Hifadhi nakala ya {business_name} imekamilika tarehe {backup_date}. Kumbukumbu: {reference}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "BACKUP_FAILED",
+            titleEn = "Backup Failed",
+            titleSw = "Hifadhi Nakala Imeshindwa",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Backup failed for {business_name} on {backup_date}. Error: {summary}. Check backup status.",
+            bodySw = "Hifadhi nakala ya {business_name} imeshindwa tarehe {backup_date}. Hitilafu: {summary}. Kagua hali ya backup."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "STAFF_TASK_ASSIGNED",
+            titleEn = "Staff Task Assigned",
+            titleSw = "Kazi Mpya Uliyopewa",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Hello {employee_name}, task {task_title} has been assigned to you at {business_name}. Due: {due_date}.",
+            bodySw = "Habari {employee_name}, umepewa kazi {task_title} katika {business_name}. Mwisho: {due_date}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "ATTENDANCE_REMINDER",
+            titleEn = "Attendance Reminder",
+            titleSw = "Kumbusho la Mahudhurio",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Attendance reminder for {employee_name}: your shift at {business_name} starts at {shift_start}.",
+            bodySw = "Kumbusho la mahudhurio {employee_name}: zamu yako {business_name} inaanza saa {shift_start}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "PAYROLL_NOTIFICATION",
+            titleEn = "Payroll Notification",
+            titleSw = "Taarifa ya Malipo ya Mshahara",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "Hello {employee_name}, payroll for {payroll_period} at {business_name} has been processed. Net pay: {currency} {amount}.",
+            bodySw = "Habari {employee_name}, malipo ya mshahara wa {payroll_period} katika {business_name} yamekamilika. Kiasi halisi: {currency} {amount}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "SYSTEM_MAINTENANCE",
+            titleEn = "System Maintenance Notice",
+            titleSw = "Taarifa ya Matengenezo ya Mfumo",
+            category = SmsCategory.INTERNAL_ALERT,
+            bodyEn = "{business_name} system maintenance is scheduled for {maintenance_date} at {maintenance_time}.",
+            bodySw = "Matengenezo ya mfumo wa {business_name} yamepangwa tarehe {maintenance_date} saa {maintenance_time}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "ACCOUNT_RECOVERY",
+            titleEn = "Account Recovery Notice",
+            titleSw = "Taarifa ya Kurejesha Akaunti",
+            category = SmsCategory.SECURITY_ALERT,
+            bodyEn = "A recovery request was initiated for your {business_name} account. If this was not you, contact your administrator.",
+            bodySw = "Ombi la kurejesha akaunti yako ya {business_name} limeanzishwa. Kama si wewe, wasiliana na msimamizi."
         )
     )
 
