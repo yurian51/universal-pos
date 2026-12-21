@@ -151,12 +151,12 @@ object CombinedDebtReminderComposer {
             if (balance <= 0L) return@mapNotNull null
             val reminder = remindersBySale[sale.id]
             val dueDateIso = sale.dueDateIso.ifBlank { reminder?.dueDateIso.orEmpty() }
-            val dueDateLabel = if (dueDateIso.isBlank()) {
-                if (language == SmsMessageLanguage.SWAHILI) "tarehe haijawekwa" else "due date not set"
-            } else {
-                SmsTemplateEngine.formatFullDate(dueDateIso, language)
+            val dueDateLabel = when {
+                dueDateIso.isBlank() -> if (language == SmsMessageLanguage.SWAHILI) "tarehe haijawekwa" else "due date not set"
+                !SmsTemplateEngine.isValidDateInput(dueDateIso) -> if (language == SmsMessageLanguage.SWAHILI) "tarehe haijathibitishwa" else "due date unverified"
+                else -> SmsTemplateEngine.formatFullDate(dueDateIso, language)
             }
-            val overdue = if (dueDateIso.isBlank()) 0L
+            val overdue = if (!SmsTemplateEngine.isValidDateInput(dueDateIso)) 0L
                 else CreditControlEngine.daysOverdue(dueDateIso, today)?.coerceAtLeast(0L) ?: 0L
             val createdDate = sale.createdAt?.toDate()?.toInstant()?.atZone(businessZone)?.toLocalDate()
             val ageDays = createdDate?.let { ChronoUnit.DAYS.between(it, today).coerceAtLeast(0L) }
