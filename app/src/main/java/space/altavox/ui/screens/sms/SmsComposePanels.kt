@@ -169,6 +169,19 @@ fun SmsSingleComposePanel(
                                     selectedCustomer = if (isSelected) null else cust
                                     if (!isSelected) {
                                         phoneInput = cust.phone
+                                        val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
+                                        if (tpl != null && messageLanguageMode == "AUTO") {
+                                            val language = SmsMessageLanguageResolver.resolve(customerPreference = cust.preferredMessageLanguage)
+                                            val vars = mapOf(
+                                                "business_name" to businessName.ifBlank { "Universal POS" },
+                                                "customer_name" to cust.name.ifBlank { if (language.code == "sw") "Mteja" else "Customer" },
+                                                "currency" to currency,
+                                                "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
+                                                "balance" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
+                                                "reference" to cust.id.take(8)
+                                            )
+                                            messageInput = SmsTemplateEngine.render(if (language.code == "sw") tpl.bodySw else tpl.bodyEn, vars)
+                                        }
                                     }
                                 },
                                 label = {
