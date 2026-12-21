@@ -123,7 +123,9 @@ class SmsDomainAndOfflineQueueTest {
         assertEquals("25 December 2026", SmsTemplateEngine.formatFullDate("2026-12-25", SmsMessageLanguage.ENGLISH))
         assertEquals("25/12/2026", SmsTemplateEngine.formatFullDate("25/12/2026", SmsMessageLanguage.SWAHILI))
         assertEquals("", SmsTemplateEngine.formatFullDate("", SmsMessageLanguage.SWAHILI))
-        assertEquals("not-a-date", SmsTemplateEngine.formatFullDate("not-a-date", SmsMessageLanguage.SWAHILI))
+        assertEquals("", SmsTemplateEngine.formatFullDate("not-a-date", SmsMessageLanguage.SWAHILI))
+        assertFalse(SmsTemplateEngine.isValidDateInput("not-a-date"))
+        assertTrue(SmsTemplateEngine.isValidDateInput("2026-12-25"))
     }
 
     @Test
