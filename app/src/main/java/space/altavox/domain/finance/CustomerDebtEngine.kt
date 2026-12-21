@@ -215,8 +215,7 @@ object CustomerDebtEngine {
             .mapNotNull { CreditControlEngine.daysOverdue(it.dueDateIso, today) }
             .maxOrNull()?.coerceAtLeast(0L) ?: 0L
         val singleSale = openSales.singleOrNull()
-        val singleDueDate = singleSale?.dueDateIso?.takeIf { SmsTemplateEngine.isValidDateInput(it) }
-            ?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+        val singleDueDate = singleSale?.dueDateIso?.takeIf { SmsTemplateEngine.isValidDateInput(it) }.orEmpty()
         val totalText = MoneyFormatter.formatAmountOnly(totalOutstanding, currency)
         val support = supportPhone.trim()
         val noDebtText = if (language == SmsMessageLanguage.SWAHILI) "Hakuna deni lililo wazi" else "No open debt"
