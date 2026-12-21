@@ -180,12 +180,14 @@ object CombinedDebtReminderComposer {
                 detail = detail
             )
         }
-        if (lines.isEmpty()) return null
+        if (lines.isEmpty() || customer == null) return null
         val firstReminder = reminders.first()
-        val customerName = customer?.name?.ifBlank { firstReminder.customerName }
-            ?: firstReminder.customerName
+        val customerName = customer.name.ifBlank { firstReminder.customerName }
         val resolvedSupportPhone = supportPhone.trim()
         val totalOutstanding = lines.sumOf { it.balanceMinor }
+        // Never send a partial/incorrect debt total when the customer's aggregate balance
+        // does not reconcile with the open sale ledger loaded by this worker.
+        if (customer.outstandingBalanceMinor < 0L || totalOutstanding != customer.outstandingBalanceMinor) return null
         if (customer != null && customer.outstandingBalanceMinor.coerceAtLeast(0L) != totalOutstanding) return null
         val overdueCount = lines.count { it.daysOverdue > 0L }
         val maxDebtAge = lines.mapNotNull { it.debtAgeDays }.maxOrNull()
