@@ -28,6 +28,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,9 +43,14 @@ import space.altavox.domain.finance.CreditControlEngine
 import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PromiseEvaluationStatus
+import space.altavox.domain.model.Business
+import space.altavox.domain.model.Customer
 import space.altavox.domain.model.DebtReminder
 import space.altavox.domain.model.PromiseToPay
 import space.altavox.domain.model.Sale
+import space.altavox.domain.sms.SmsMessageLanguage
+import space.altavox.domain.sms.SmsMessageLanguageResolver
+import space.altavox.domain.sms.SmsTemplateEngine
 
 data class DebtReminderDigest(
     val overdueInvoiceCount: Int,
@@ -105,6 +113,83 @@ object DebtReminderEvaluator {
     }
 }
 
+data class CombinedDebtReminderLine(
+    val saleId: String,
+    val balanceMinor: Long,
+    val daysOverdue: Long,
+    val debtAgeDays: Long?,
+    val detail: String
+)
+
+object CombinedDebtReminderComposer {
+    fun buildVariables(
+        businessName: String,
+        supportPhone: String,
+        customer: Customer?,
+        reminders: List<DebtReminder>,
+        sales: List<Sale>,
+        currency: String,
+        today: LocalDate,
+        businessZone: ZoneId
+    ): Map<String, String>? {
+        if (reminders.isEmpty()) return null
+        val language = SmsMessageLanguageResolver.resolve(
+            customerPreference = customer?.preferredMessageLanguage,
+            defaultLanguage = "sw"
+        )
+        val salesById = sales.associateBy { it.id }
+        val lines = reminders.distinctBy { it.saleId.ifBlank { it.id } }.mapNotNull { reminder ->
+            val sale = salesById[reminder.saleId] ?: return@mapNotNull null
+            val balance = CustomerDebtEngine.saleUnpaidMinor(sale)
+            if (balance <= 0L) return@mapNotNull null
+            val dueDateIso = sale.dueDateIso.ifBlank { reminder.dueDateIso }
+            if (dueDateIso.isBlank()) return@mapNotNull null
+            val dueDate = SmsTemplateEngine.formatFullDate(dueDateIso, language)
+            val overdue = CreditControlEngine.daysOverdue(dueDateIso, today)?.coerceAtLeast(0L) ?: 0L
+            val createdDate = sale.createdAt?.toDate()?.toInstant()?.atZone(businessZone)?.toLocalDate()
+            val ageDays = createdDate?.let { ChronoUnit.DAYS.between(it, today).coerceAtLeast(0L) }
+            val reference = sale.receiptNumber.ifBlank { reminder.receiptNumber.ifBlank { sale.id } }
+            val amount = MoneyFormatter.formatAmountOnly(balance, currency)
+            val detail = if (language == SmsMessageLanguage.SWAHILI) {
+                val ageText = ageDays?.let { "umri siku $it" } ?: "umri haujathibitishwa"
+                "$reference: $currency $amount, $ageText, kuchelewa siku $overdue, mwisho $dueDate"
+            } else {
+                val ageText = ageDays?.let { "age $it days" } ?: "age unavailable"
+                "$reference: $currency $amount, $ageText, overdue $overdue days, due $dueDate"
+            }
+            CombinedDebtReminderLine(
+                saleId = sale.id,
+                balanceMinor = balance,
+                daysOverdue = overdue,
+                debtAgeDays = ageDays,
+                detail = detail
+            )
+        }
+        if (lines.isEmpty()) return null
+        val firstReminder = reminders.first()
+        val customerName = customer?.name?.ifBlank { firstReminder.customerName }
+            ?: firstReminder.customerName
+        val resolvedSupportPhone = supportPhone.trim()
+        val totalOutstanding = lines.sumOf { it.balanceMinor }
+        val overdueCount = lines.count { it.daysOverdue > 0L }
+        val maxDebtAge = lines.mapNotNull { it.debtAgeDays }.maxOrNull()
+        val maxDaysOverdue = lines.maxOfOrNull { it.daysOverdue } ?: 0L
+        return mapOf(
+            "business_name" to businessName.ifBlank { "Universal POS" },
+            "customer_name" to customerName.ifBlank { if (language == SmsMessageLanguage.SWAHILI) "Mteja" else "Customer" },
+            "currency" to currency,
+            "debt_count" to lines.size.toString(),
+            "total_outstanding_balance" to MoneyFormatter.formatAmountOnly(totalOutstanding, currency),
+            "overdue_debt_count" to overdueCount.toString(),
+            "debt_details" to lines.joinToString("; ") { it.detail },
+            "debt_age_days" to maxDebtAge?.toString().orEmpty(),
+            "days_overdue" to maxDaysOverdue.toString(),
+            "business_support_phone" to resolvedSupportPhone,
+            "support_contact" to resolvedSupportPhone
+        )
+    }
+}
+
 class DebtReminderMonitorWorker(
     appContext: Context,
     params: WorkerParameters
@@ -136,6 +221,8 @@ class DebtReminderMonitorWorker(
         return try {
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
             val dbRoom = AppDatabase.getInstance(applicationContext)
+            var business: Business? = null
+            var customers = emptyList<Customer>()
             var sales = emptyList<Sale>()
             var promises = emptyList<PromiseToPay>()
             var reminders = emptyList<DebtReminder>()
@@ -144,6 +231,17 @@ class DebtReminderMonitorWorker(
                 val databaseId = applicationContext.getString(R.string.firestore_database_id)
                 val fs = FirebaseFirestore.getInstance(databaseId)
                 val bizRef = fs.collection("businesses").document(businessId)
+                business = runCatching {
+                    bizRef.get().await().toObject(Business::class.java)
+                }.getOrNull()
+                customers = runCatching {
+                    bizRef.collection("customers")
+                        .whereArrayContains("memberUids", uid)
+                        .get()
+                        .await()
+                        .documents
+                        .mapNotNull { it.toObject(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                }.getOrDefault(emptyList())
 
                 sales = runCatching {
                     bizRef.collection("sales")
@@ -195,7 +293,17 @@ class DebtReminderMonitorWorker(
                 }
             }
 
-            val digest = DebtReminderEvaluator.buildDigest(sales, promises, reminders, currency)
+            val businessZone = runCatching {
+                ZoneId.of(business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam")
+            }.getOrDefault(ZoneId.of("Africa/Dar_es_Salaam"))
+            val today = LocalDate.now(businessZone)
+            val digest = DebtReminderEvaluator.buildDigest(
+                sales = sales,
+                promises = promises,
+                reminders = reminders,
+                currency = currency,
+                today = today
+            )
             if (digest.totalAlerts > 0) {
                 postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
                 val smsRepo = runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
@@ -205,31 +313,46 @@ class DebtReminderMonitorWorker(
                         it.customerPhone.isNotBlank() &&
                             ((it.status == "SCHEDULED" && it.scheduledEpochMs <= nowMs) ||
                                 (it.status == "SNOOZED" && it.snoozedUntilEpochMs in 1L..nowMs))
-                    }.take(10)
-                    dueReminders.forEach { reminder ->
-                        runCatching {
-                            smsRepo.dispatchAutomatedEventIfEligible(
-                                businessId = businessId,
-                                branchId = "",
-                                category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
-                                rawPhone = reminder.customerPhone,
-                                customerId = reminder.customerId,
-                                customerName = reminder.customerName,
-                                sourceEntityType = "DEBT_REMINDER",
-                                sourceEntityId = reminder.id.ifBlank { reminder.saleId.ifBlank { reminder.customerId } },
-                                variables = mapOf(
-                                    "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "customer_name" to reminder.customerName.ifBlank { "Customer" },
-                                    "currency" to currency,
-                                    "amount" to MoneyFormatter.formatAmountOnly(reminder.amountDueMinor, currency),
-                                    "due_date" to reminder.dueDateIso.ifBlank { "Today" },
-                                    "reference" to reminder.receiptNumber.ifBlank { reminder.saleId }
-                                ),
-                                isSwahili = false,
-                                respectQuietHours = true
-                            )
-                        }
                     }
+                    val customersById = customers.associateBy { it.id }
+                    dueReminders.groupBy { it.customerId.ifBlank { it.customerPhone } }
+                        .values
+                        .take(10)
+                        .forEach { customerReminders ->
+                            runCatching {
+                                val first = customerReminders.first()
+                                val customer = customersById[first.customerId]
+                                val phone = customer?.phone?.ifBlank { first.customerPhone } ?: first.customerPhone
+                                val supportPhone = business?.phone?.ifBlank { business?.secondaryPhone.orEmpty() }.orEmpty()
+                                val variables = CombinedDebtReminderComposer.buildVariables(
+                                    businessName = business?.name?.ifBlank { businessName } ?: businessName,
+                                    supportPhone = supportPhone,
+                                    customer = customer,
+                                    reminders = customerReminders,
+                                    sales = sales,
+                                    currency = currency,
+                                    today = today,
+                                    businessZone = businessZone
+                                ) ?: return@runCatching
+                                val saleIds = customerReminders.map { it.saleId }.filter { it.isNotBlank() }.distinct().sorted()
+                                val fingerprint = UUID.nameUUIDFromBytes(saleIds.joinToString("|").toByteArray()).toString()
+                                smsRepo.dispatchAutomatedEventIfEligible(
+                                    businessId = businessId,
+                                    branchId = sales.firstOrNull { it.id in saleIds }?.branchId.orEmpty(),
+                                    category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
+                                    rawPhone = phone,
+                                    customerId = first.customerId,
+                                    customerName = customer?.name?.ifBlank { first.customerName } ?: first.customerName,
+                                    sourceEntityType = "COMBINED_DEBT_REMINDER",
+                                    sourceEntityId = "combined_${first.customerId}_$fingerprint",
+                                    variables = variables,
+                                    isSwahili = true,
+                                    customerLanguage = customer?.preferredMessageLanguage,
+                                    businessSupportPhone = supportPhone,
+                                    respectQuietHours = true
+                                )
+                            }
+                        }
                 }
             }
             Result.success(
