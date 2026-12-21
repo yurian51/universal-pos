@@ -422,13 +422,23 @@ class SmsRepository @Inject constructor(
         reference: String = "",
         queuedByUid: String = "",
         queuedByName: String = "",
-        messageType: String = if (category == SmsCategory.BULK_CAMPAIGN) "promotional" else "transactional"
+        messageType: String = if (category == SmsCategory.BULK_CAMPAIGN) "promotional" else "transactional",
+        businessSupportPhone: String = "",
+        messageLanguage: String = "sw"
     ): Result<SmsDispatchOutcome> {
         val normalizedPhone = SmsPartsCalculator.normalizeTanzaniaPhone(rawPhone)
             ?: return Result.failure(
                 IllegalArgumentException("Invalid Tanzania phone format. Use 07XXXXXXXX or 255XXXXXXXXX.")
             )
-        val trimmedMessage = message.trim()
+        val resolvedLanguage = SmsMessageLanguageResolver.resolve(manualOverride = messageLanguage)
+        val trimmedMessage = SmsMessageFooter.appendIfRequired(
+            message = message,
+            category = category,
+            businessSupportPhone = businessSupportPhone,
+            language = resolvedLanguage
+        ) ?: return Result.failure(
+            IllegalStateException("A valid business support number is required for this customer-facing message.")
+        )
         val parts = SmsPartsCalculator.calculate(trimmedMessage)
         if (!parts.isValid) {
             return Result.failure(IllegalArgumentException(parts.rejectionReason))
@@ -683,7 +693,8 @@ class SmsRepository @Inject constructor(
         queuedByUid: String,
         queuedByName: String,
         businessName: String,
-        currency: String
+        currency: String,
+        businessSupportPhone: String = ""
     ): Result<BulkSmsDispatchOutcome> {
         if (targets.isEmpty()) {
             return Result.failure(IllegalArgumentException("Select at least one customer recipient."))
@@ -724,7 +735,17 @@ class SmsRepository @Inject constructor(
                 if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
                 this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
             }
-            val rendered = SmsTemplateEngine.render(selectedBody, localizedVars).trim()
+            val renderedTemplate = SmsTemplateEngine.render(selectedBody, localizedVars).trim()
+            val rendered = SmsMessageFooter.appendIfRequired(
+                message = renderedTemplate,
+                category = SmsCategory.BULK_CAMPAIGN,
+                businessSupportPhone = businessSupportPhone,
+                language = language
+            )
+            if (rendered == null) {
+                rejected.add("${target.customerName.ifBlank { normalized }} (missing business support number)")
+                continue
+            }
             if (SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).isNotEmpty()) {
                 rejected.add("${target.customerName.ifBlank { normalized }} (missing template data)")
                 continue
@@ -1141,7 +1162,9 @@ class SmsRepository @Inject constructor(
             sourceEntityId = sourceEntityId,
             reference = ref,
             queuedByUid = "SYSTEM_AUTOMATION",
-            queuedByName = "Universal POS Automation"
+            queuedByName = "Universal POS Automation",
+            businessSupportPhone = businessSupportPhone.orEmpty(),
+            messageLanguage = language.code
         ).getOrNull()
     }
 
