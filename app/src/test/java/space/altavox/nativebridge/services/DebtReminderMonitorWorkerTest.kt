@@ -85,6 +85,27 @@ class DebtReminderMonitorWorkerTest {
     }
 
     @Test
+    fun missingDueDateIsNotMisclassifiedAsDueToday() {
+        val undatedSale = sale(
+            id = "sale-undated",
+            receipt = "INV-UNDATED",
+            dueDate = "",
+            total = 100_000L,
+            paid = 0L,
+            created = LocalDate.of(2026, 11, 1)
+        )
+        val digest = DebtReminderEvaluator.buildDigest(
+            sales = listOf(undatedSale),
+            promises = emptyList(),
+            reminders = emptyList(),
+            currency = "TZS",
+            today = today
+        )
+        assertEquals(0, digest.dueTodayInvoiceCount)
+        assertEquals(0, digest.overdueInvoiceCount)
+    }
+
+    @Test
     fun combinedDebtDetailsRespectCustomerEnglishPreference() {
         val customer = Customer(id = "customer-1", name = "Asha", preferredMessageLanguage = "en")
         val reminder = DebtReminder(
