@@ -387,7 +387,7 @@ export class SmsService {
       throw new UpesiApiError({
         httpStatus: 422,
         providerCode: 'missing_support_contact',
-        message: 'Customer-facing SMS must include the correct business support contact number.',
+        message: 'Customer-facing SMS must include a Tanzanian business support contact number.',
       });
     }
     const metrics = calculateSmsParts(renderedBody);
@@ -614,7 +614,7 @@ export class SmsService {
           throw new UpesiApiError({
             httpStatus: 422,
             providerCode: 'missing_support_contact',
-            message: `Bulk message at index ${idx} must include the business support contact number.`,
+            message: `Bulk message at index ${idx} must include a Tanzanian business support contact number.`,
           });
         }
         const metrics = calculateSmsParts(item.message);
