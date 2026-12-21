@@ -97,6 +97,15 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun retryPolicyAllowsAtMostThreeTotalProviderAttempts() {
+        assertTrue(SmsRetryPolicy.canRetryAfterFailedAttempt(1, 5))
+        assertTrue(SmsRetryPolicy.canRetryAfterFailedAttempt(2, 5))
+        assertFalse(SmsRetryPolicy.canRetryAfterFailedAttempt(3, 5))
+        assertFalse(SmsRetryPolicy.canRetryAfterFailedAttempt(1, 1))
+        assertFalse(SmsRetryPolicy.canRetryAfterFailedAttempt(0, 3))
+    }
+
+    @Test
     fun calculatesGsm7AndUnicode5PartLimitsAccurately() {
         val gsmSingle = SmsPartsCalculator.calculate("A".repeat(160))
         assertEquals(SmsEncodingType.GSM7, gsmSingle.encoding)
