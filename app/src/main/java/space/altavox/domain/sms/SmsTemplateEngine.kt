@@ -37,7 +37,7 @@ object SmsTemplateEngine {
             titleEn = "Debt Payment Reminder",
             titleSw = "Kumbusho la Deni",
             category = SmsCategory.DEBT_REMINDER,
-            bodyEn = "Dear {customer_name}, reminder of balance {currency} {amount} at {business_name} due {due_date}. Ref: {reference}.",
+            bodyEn = "Hello {customer_name}, your outstanding balance at {business_name} is {currency} {remaining_balance}. Debt age: {debt_age_days} days. Due date: {due_date}. Ref: {reference}. Support: {support_contact}.",
             bodySw = "Habari {customer_name}, unakumbushwa kuwa salio la deni lako katika {business_name} ni {currency} {remaining_balance}. Deni limekaa siku {debt_age_days}. Tarehe ya mwisho ya malipo: {due_date}. Kumb: {reference}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
@@ -53,7 +53,7 @@ object SmsTemplateEngine {
             titleEn = "Partial Payment Receipt",
             titleSw = "Malipo ya Awamu",
             category = SmsCategory.PARTIAL_PAYMENT,
-            bodyEn = "Partial payment of {currency} {amount} received by {business_name}. Remaining balance: {currency} {balance}.",
+            bodyEn = "Hello {customer_name}, your payment has been received. Remaining balance for reference {reference} is {currency} {remaining_balance}. Support: {support_contact}.",
             bodySw = "Habari {customer_name}, tumepokea malipo yako. Salio lililobaki kwa kumbukumbu {reference} ni {currency} {remaining_balance}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
@@ -93,8 +93,16 @@ object SmsTemplateEngine {
             titleEn = "Overdue Invoice Notice",
             titleSw = "Taarifa ya Ankara Iliyochelewa",
             category = SmsCategory.INVOICE_OVERDUE,
-            bodyEn = "Invoice {invoice_number} ({currency} {amount}) at {business_name} is overdue since {due_date}. Please settle.",
+            bodyEn = "Hello {customer_name}, invoice {invoice_number} at {business_name} was due on {due_date} and is {days_overdue} days overdue. Outstanding balance: {currency} {remaining_balance}. Support: {support_contact}.",
             bodySw = "Habari {customer_name}, ankara {invoice_number} ya {currency} {remaining_balance} katika {business_name} ilipaswa kulipwa tarehe {due_date} na imechelewa kwa siku {days_overdue}. Tafadhali wasiliana nasi kwa msaada: {support_contact}."
+        ),
+        DefaultSmsTemplateSpec(
+            code = "DEBT_SUMMARY",
+            titleEn = "Combined Customer Debt Summary",
+            titleSw = "Muhtasari wa Madeni ya Mteja",
+            category = SmsCategory.DEBT_REMINDER,
+            bodyEn = "Hello {customer_name}, you have {debt_count} outstanding debts at {business_name}. Total outstanding: {currency} {total_outstanding_balance}. Overdue debts: {overdue_debt_count}. Support: {support_contact}.",
+            bodySw = "Habari {customer_name}, una madeni {debt_count} katika {business_name}. Jumla ya salio: {currency} {total_outstanding_balance}. Madeni yaliyochelewa: {overdue_debt_count}. Kwa msaada: {support_contact}."
         ),
         DefaultSmsTemplateSpec(
             code = "SALES_RECEIPT",
