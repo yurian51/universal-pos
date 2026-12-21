@@ -260,6 +260,7 @@ fun SmsCenterScreen(
                 )
                 1 -> SmsSingleComposePanel(
                     businessName = biz.name,
+                    businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                     currency = biz.currency,
                     customers = posState.customers,
                     isSwahili = isSwahili,
