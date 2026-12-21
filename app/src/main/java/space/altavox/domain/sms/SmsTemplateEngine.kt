@@ -248,7 +248,21 @@ object SmsTemplateEngine {
         "transaction_date" to listOf("transactionDate", "date"),
         "transaction_time" to listOf("transactionTime", "time"),
         "support_contact" to listOf("supportContact", "business_phone", "business_support_phone"),
-        "business_support_phone" to listOf("support_contact", "supportContact", "business_phone")
+        "business_support_phone" to listOf("support_contact", "supportContact", "business_phone"),
+        "remaining_balance" to listOf("remainingBalance", "balance"),
+        "remainingBalance" to listOf("remaining_balance", "balance"),
+        "debt_age_days" to listOf("debtAgeDays"),
+        "debtAgeDays" to listOf("debt_age_days"),
+        "days_overdue" to listOf("daysOverdue"),
+        "daysOverdue" to listOf("days_overdue"),
+        "total_outstanding_balance" to listOf("totalOutstandingBalance"),
+        "totalOutstandingBalance" to listOf("total_outstanding_balance"),
+        "debt_count" to listOf("debtCount"),
+        "debtCount" to listOf("debt_count"),
+        "overdue_debt_count" to listOf("overdueDebtCount"),
+        "overdueDebtCount" to listOf("overdue_debt_count"),
+        "debt_details" to listOf("debtDetails"),
+        "debtDetails" to listOf("debt_details")
     )
 
     // Supports both {{variable}}, {{variable|fallback}}, {variable}, and {variable|fallback}
