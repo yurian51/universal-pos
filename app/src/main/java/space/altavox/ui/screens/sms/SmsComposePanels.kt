@@ -126,7 +126,9 @@ fun SmsSingleComposePanel(
             supportPhone = businessSupportPhone,
             languageOverride = language.code,
             zoneId = zone
-        )
+        ).toMutableMap().apply {
+            this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+        }
     }
 
     val availableSenders = remember(state.senderIds, cfg?.senderIdsJson) {
@@ -694,7 +696,7 @@ fun SmsBulkComposePanel(
     )
     val sampleBody = if (sampleLanguage.code == "sw") messageTemplateSw else messageTemplateEn
     val sampleRendered = remember(selectedTargets, sampleBody, businessName, currency, sampleLanguage) {
-        val vars = selectedTargets.firstOrNull()?.variables ?: mapOf(
+        val vars = (selectedTargets.firstOrNull()?.variables ?: mapOf(
             "customer_name" to "Asha",
             "business_name" to businessName.ifBlank { "Universal POS" },
             "business_support_phone" to businessSupportPhone,
@@ -702,7 +704,9 @@ fun SmsBulkComposePanel(
             "currency" to currency,
             "amount" to "0",
             "balance" to "0"
-        )
+        )).toMutableMap().apply {
+            this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, sampleLanguage) }.orEmpty()
+        }
         SmsTemplateEngine.render(sampleBody, vars)
     }
     val sampleUnresolved = remember(sampleRendered) { SmsTemplateEngine.extractUnresolvedPlaceholders(sampleRendered) }
