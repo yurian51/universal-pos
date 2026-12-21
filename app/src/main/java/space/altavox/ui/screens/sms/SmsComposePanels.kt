@@ -62,6 +62,7 @@ import space.altavox.ui.theme.LocalPosColors
 @Composable
 fun SmsSingleComposePanel(
     businessName: String,
+    businessSupportPhone: String = "",
     currency: String,
     customers: List<Customer>,
     isSwahili: Boolean,
@@ -256,6 +257,8 @@ fun SmsSingleComposePanel(
                                 val language = SmsMessageLanguageResolver.resolve(customerPreference = selectedCustomer?.preferredMessageLanguage)
                                 val vars = mapOf(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "business_support_phone" to businessSupportPhone,
+                                    "support_contact" to businessSupportPhone,
                                     "customer_name" to (selectedCustomer?.name?.ifBlank { "Mteja" } ?: "Mteja"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
@@ -275,6 +278,8 @@ fun SmsSingleComposePanel(
                             if (tpl != null) {
                                 val vars = mapOf(
                                     "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "business_support_phone" to businessSupportPhone,
+                                    "support_contact" to businessSupportPhone,
                                     "customer_name" to (selectedCustomer?.name?.ifBlank { "Mteja" } ?: "Mteja"),
                                     "currency" to currency,
                                     "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
@@ -563,6 +568,7 @@ fun SmsSingleComposePanel(
 @Composable
 fun SmsBulkComposePanel(
     businessName: String,
+    businessSupportPhone: String = "",
     currency: String,
     customers: List<Customer>,
     isSwahili: Boolean,
@@ -636,6 +642,8 @@ fun SmsBulkComposePanel(
                     variables = mapOf(
                         "customer_name" to rec.displayName.ifBlank { if (isSwahili) "Mteja" else "Customer" },
                         "business_name" to businessName.ifBlank { "Universal POS" },
+                        "business_support_phone" to businessSupportPhone,
+                        "support_contact" to businessSupportPhone,
                         "currency" to currency,
                         "amount" to "0",
                         "balance" to "0"
@@ -655,6 +663,8 @@ fun SmsBulkComposePanel(
                     variables = mapOf(
                         "customer_name" to cust.name.ifBlank { if (isSwahili) "Mteja" else "Customer" },
                         "business_name" to businessName.ifBlank { "Universal POS" },
+                        "business_support_phone" to businessSupportPhone,
+                        "support_contact" to businessSupportPhone,
                         "currency" to currency,
                         "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
                         "balance" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency)
