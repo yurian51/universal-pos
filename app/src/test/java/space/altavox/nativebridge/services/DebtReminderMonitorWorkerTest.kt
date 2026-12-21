@@ -59,7 +59,7 @@ class DebtReminderMonitorWorkerTest {
         )
 
         val variables = CombinedDebtReminderComposer.buildVariables(
-            businessName = "Samme​na Stationery",
+            businessName = "Sammena Stationery",
             supportPhone = "255712345678",
             customer = customer,
             customerId = customer.id,
