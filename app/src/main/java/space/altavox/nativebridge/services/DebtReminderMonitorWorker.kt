@@ -198,6 +198,39 @@ class DebtReminderMonitorWorker(
             val digest = DebtReminderEvaluator.buildDigest(sales, promises, reminders, currency)
             if (digest.totalAlerts > 0) {
                 postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
+                val smsRepo = runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
+                if (smsRepo != null) {
+                    val nowMs = System.currentTimeMillis()
+                    val dueReminders = reminders.filter {
+                        it.customerPhone.isNotBlank() &&
+                            ((it.status == "SCHEDULED" && it.scheduledEpochMs <= nowMs) ||
+                                (it.status == "SNOOZED" && it.snoozedUntilEpochMs in 1L..nowMs))
+                    }.take(10)
+                    dueReminders.forEach { reminder ->
+                        runCatching {
+                            smsRepo.dispatchAutomatedEventIfEligible(
+                                businessId = businessId,
+                                branchId = "",
+                                category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
+                                rawPhone = reminder.customerPhone,
+                                customerId = reminder.customerId,
+                                customerName = reminder.customerName,
+                                sourceEntityType = "DEBT_REMINDER",
+                                sourceEntityId = reminder.id.ifBlank { reminder.saleId.ifBlank { reminder.customerId } },
+                                variables = mapOf(
+                                    "business_name" to businessName.ifBlank { "Universal POS" },
+                                    "customer_name" to reminder.customerName.ifBlank { "Customer" },
+                                    "currency" to currency,
+                                    "amount" to MoneyFormatter.formatAmountOnly(reminder.amountDueMinor, currency),
+                                    "due_date" to reminder.dueDateIso.ifBlank { "Today" },
+                                    "reference" to reminder.receiptNumber.ifBlank { reminder.saleId }
+                                ),
+                                isSwahili = false,
+                                respectQuietHours = true
+                            )
+                        }
+                    }
+                }
             }
             Result.success(
                 workDataOf(

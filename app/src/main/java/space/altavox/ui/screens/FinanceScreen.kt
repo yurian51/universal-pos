@@ -43,6 +43,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.animation.AnimatedContent
+import space.altavox.domain.omnia.OmniaIds
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -842,6 +845,7 @@ fun FinanceScreen(
                                     Text("${ExpenseCategoryCatalog.displayLabel(exp.category, isSw)} • ${exp.paymentMethod} • ${MoneyFormatter.formatTimestamp(exp.createdAt, tz, state.activeBusiness?.dateFormat ?: "DD/MM/YYYY")}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                 }
                                 Text(MoneyFormatter.format(exp.amountMinor, currency), style = MaterialTheme.typography.titleSmall, color = posColors.danger, fontWeight = FontWeight.Bold)
+                                UniversalActionMenuButton(record = exp.toOmniaRef(currency))
                             }
                         }
                     }
@@ -868,7 +872,12 @@ fun FinanceScreen(
                         Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${pay.method} • ${pay.receiptNumber}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${pay.method} • ${pay.receiptNumber}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = if (pay.status == "CONFIRMED") posColors.successContainer else if (pay.status == "FAILED") posColors.dangerContainer else posColors.warningContainer
@@ -880,6 +889,12 @@ fun FinanceScreen(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
+                                    UniversalActionMenuButton(
+                                        record = pay.toOmniaRef(currency),
+                                        localHandlers = mapOf(
+                                            OmniaIds.PAYMENT_OPEN_RECONCILE to { reconcileTarget = pay }
+                                        )
+                                    )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {

@@ -773,7 +773,30 @@ fun ProductBarcodeScannerView(
         ) {
             OutlinedTextField(
                 value = manualCode,
-                onValueChange = { manualCode = it },
+                onValueChange = { rawInput ->
+                    if (rawInput.contains('\n') || rawInput.contains('\r')) {
+                        val trimmed = rawInput.replace("\r", "").replace("\n", "").trim()
+                        if (trimmed.isNotEmpty()) {
+                            if (onManualSubmit != null) {
+                                onManualSubmit(trimmed)
+                            } else {
+                                val scanResult = resolveBarcodeScanResult(
+                                    rawValue = trimmed,
+                                    formatLabel = "HID_WEDGE",
+                                    products = latestProducts,
+                                    localProducts = latestLocalProducts,
+                                    sales = latestSales,
+                                    isContinuousScan = continuousModeState
+                                )
+                                lastScanResult = scanResult
+                                latestOnScanned(scanResult)
+                            }
+                        }
+                        manualCode = ""
+                    } else {
+                        manualCode = rawInput
+                    }
+                },
                 label = { Text("Or enter / USB-scan barcode") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

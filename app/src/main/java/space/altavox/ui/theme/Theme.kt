@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -119,49 +120,56 @@ private val AppShapes = Shapes(
 @Composable
 fun UniversalPosTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    accentColorHex: String = "",
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val semanticColors = if (darkTheme) {
-        PosSemanticColors(
-            success = BrandEmerald,
-            successContainer = BrandEmeraldContainerDark,
-            warning = BrandGold,
-            warningContainer = BrandGoldContainerDark,
-            danger = BrandErrorDark,
-            dangerContainer = BrandErrorContainerDark,
-            border = BrandDarkBorder,
-            mutedText = BrandMutedTextDark,
-            headerNavy = BrandDeepGreenDark,
-            accentBlue = BrandEmerald,
-            accentBlueContainer = BrandEmeraldContainerDark,
-            chatBubbleIncoming = BrandDeepNavyVariant,
-            chatBubbleOutgoing = BrandDeepGreen,
-            brandDeepGreen = BrandDeepGreen,
-            brandEmerald = BrandEmerald,
-            brandGold = BrandGold,
-            brandGoldContainer = BrandGoldContainerDark
-        )
-    } else {
-        PosSemanticColors(
-            success = BrandEmeraldAccessible,
-            successContainer = BrandEmeraldContainerLight,
-            warning = BrandGoldAccessible,
-            warningContainer = BrandGoldContainerLight,
-            danger = BrandError,
-            dangerContainer = BrandErrorContainer,
-            border = BrandNeutralBorder,
-            mutedText = BrandMutedText,
-            headerNavy = BrandDeepGreen,
-            accentBlue = BrandDeepGreen,
-            accentBlueContainer = BrandEmeraldContainerLight,
-            chatBubbleIncoming = BrandWhite,
-            chatBubbleOutgoing = BrandEmeraldContainerLight,
-            brandDeepGreen = BrandDeepGreen,
-            brandEmerald = BrandEmerald,
-            brandGold = BrandGold,
-            brandGoldContainer = BrandGoldContainerLight
-        )
+    val colorScheme = remember(darkTheme, accentColorHex) {
+        val base = if (darkTheme) DarkColorScheme else LightColorScheme
+        BrandThemeEngine.applyBrandAccent(base, accentColorHex, darkTheme)
+    }
+    val semanticColors = remember(darkTheme, accentColorHex) {
+        val base = if (darkTheme) {
+            PosSemanticColors(
+                success = BrandEmerald,
+                successContainer = BrandEmeraldContainerDark,
+                warning = BrandGold,
+                warningContainer = BrandGoldContainerDark,
+                danger = BrandErrorDark,
+                dangerContainer = BrandErrorContainerDark,
+                border = BrandDarkBorder,
+                mutedText = BrandMutedTextDark,
+                headerNavy = BrandDeepGreenDark,
+                accentBlue = BrandEmerald,
+                accentBlueContainer = BrandEmeraldContainerDark,
+                chatBubbleIncoming = BrandDeepNavyVariant,
+                chatBubbleOutgoing = BrandDeepGreen,
+                brandDeepGreen = BrandDeepGreen,
+                brandEmerald = BrandEmerald,
+                brandGold = BrandGold,
+                brandGoldContainer = BrandGoldContainerDark
+            )
+        } else {
+            PosSemanticColors(
+                success = BrandEmeraldAccessible,
+                successContainer = BrandEmeraldContainerLight,
+                warning = BrandGoldAccessible,
+                warningContainer = BrandGoldContainerLight,
+                danger = BrandError,
+                dangerContainer = BrandErrorContainer,
+                border = BrandNeutralBorder,
+                mutedText = BrandMutedText,
+                headerNavy = BrandDeepGreen,
+                accentBlue = BrandDeepGreen,
+                accentBlueContainer = BrandEmeraldContainerLight,
+                chatBubbleIncoming = BrandWhite,
+                chatBubbleOutgoing = BrandEmeraldContainerLight,
+                brandDeepGreen = BrandDeepGreen,
+                brandEmerald = BrandEmerald,
+                brandGold = BrandGold,
+                brandGoldContainer = BrandGoldContainerLight
+            )
+        }
+        BrandThemeEngine.applyBrandSemanticColors(base, accentColorHex, darkTheme)
     }
 
     CompositionLocalProvider(LocalPosColors provides semanticColors) {

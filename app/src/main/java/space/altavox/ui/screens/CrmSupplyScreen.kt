@@ -63,6 +63,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
@@ -483,10 +485,46 @@ fun CrmSupplyScreen(
                                 )
                             }
                         }
+                    val customerIntel = remember(state.customers, state.sales, suiteState.partyPayments, suiteState.promisesToPay) {
+                        space.altavox.domain.finance.CustomerIntelligenceEngine.analyze(
+                            customers = state.customers,
+                            sales = state.sales,
+                            partyPayments = suiteState.partyPayments,
+                            promises = suiteState.promisesToPay
+                        )
+                    }
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (state.customers.isNotEmpty()) {
+                            item(key = "crm_customer_intelligence_strip") {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth().testTag("crm_customer_intelligence_strip")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            if (isSwahili) "VIP: ${customerIntel.vipCount} • Wanaorudia: ${customerIntel.repeatBuyersCount}"
+                                            else "VIP: ${customerIntel.vipCount} • Repeat: ${customerIntel.repeatBuyersCount}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            if (isSwahili) "Hatarini/Kimya: ${customerIntel.atRiskOrDormantCount}"
+                                            else "At-Risk/Dormant: ${customerIntel.atRiskOrDormantCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (customerIntel.atRiskOrDormantCount > 0) posColors.warning else posColors.mutedText
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (filtered.isEmpty()) {
                             item(key = "crm_customers_empty") {
                                 Card(
@@ -520,6 +558,7 @@ fun CrmSupplyScreen(
                             val ageing = remember(cust, state.sales) {
                                 UniversalReportBuilder.computeCustomerAgeing(cust, state.sales)
                             }
+                            val intelProfile = customerIntel.profilesByCustomerId[cust.id]
                             val dialNumber = remember(cust.phone) { PhoneDialHelper.sanitizeForDialer(cust.phone) }
                             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -532,6 +571,34 @@ fun CrmSupplyScreen(
                                         }
                                         Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                                             Text("${cust.loyaltyPoints} pts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                        }
+                                        UniversalActionMenuButton(record = cust.toOmniaRef(currency))
+                                    }
+                                    if (intelProfile != null) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (isSwahili) {
+                                                    "${intelProfile.segment.labelSw} • Oda ${intelProfile.totalOrders}"
+                                                } else {
+                                                    "${intelProfile.segment.labelEn} • ${intelProfile.totalOrders} orders"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = posColors.accentBlue
+                                            )
+                                            val scoreText = intelProfile.reliabilityScore?.let {
+                                                if (isSwahili) "Uaminifu: $it/100" else "Reliability: $it/100"
+                                            } ?: if (isSwahili) "Hakuna historia ya mkopo" else "No credit history"
+                                            val scoreColor = when {
+                                                intelProfile.reliabilityScore == null -> posColors.mutedText
+                                                intelProfile.reliabilityScore >= 80 -> posColors.success
+                                                intelProfile.reliabilityScore >= 55 -> posColors.warning
+                                                else -> posColors.danger
+                                            }
+                                            Text(scoreText, style = MaterialTheme.typography.labelSmall, color = scoreColor, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -679,13 +746,14 @@ fun CrmSupplyScreen(
                                             Text(sup.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                             Text("${sup.contactPerson.ifBlank { "Contact N/A" }} • ${sup.phone}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
                                         }
-                                        Row {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(onClick = { editingSupplier = sup; showSupplierDialog = true }) {
                                                 Icon(Icons.Filled.Edit, contentDescription = "Edit supplier")
                                             }
                                             IconButton(onClick = { deleteSupplierTarget = sup }) {
                                                 Icon(Icons.Filled.Delete, contentDescription = "Delete supplier", tint = posColors.danger)
                                             }
+                                            UniversalActionMenuButton(record = sup.toOmniaRef(currency))
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -876,7 +944,10 @@ fun CrmSupplyScreen(
                         onCollectPayment = { cust -> creditPayTarget = cust },
                         onOpenLedger = { cust -> ledgerTarget = cust },
                         onLogFollowUp = { followUp -> viewModel.suite.logDebtFollowUp(followUp) },
-                        onSyncOfflineQueue = { viewModel.syncOfflineQueueNow() }
+                        onSyncOfflineQueue = { viewModel.syncOfflineQueueNow() },
+                        onSendCloudSms = { cust, phone, msg, saleId ->
+                            viewModel.sendCloudDebtReminderSms(cust, phone, msg, saleId)
+                        }
                     )
                 }
             }
@@ -1033,7 +1104,10 @@ fun CrmSupplyScreen(
             onLogFollowUp = { followUp -> viewModel.suite.logDebtFollowUp(followUp) },
             onNotify = { viewModel.notify(it) },
             onDismiss = { ledgerTarget = null },
-            hideAmounts = amountsHidden
+            hideAmounts = amountsHidden,
+            onSendCloudSms = { cust, phone, msg, saleId ->
+                viewModel.sendCloudDebtReminderSms(cust, phone, msg, saleId)
+            }
         )
     }
 

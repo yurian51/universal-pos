@@ -1,6 +1,12 @@
 package space.altavox.ui.screens
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,6 +25,7 @@ import space.altavox.domain.model.Product
 import space.altavox.domain.model.Sale
 import space.altavox.ui.components.PosQuantityKeypadDialog
 import space.altavox.ui.components.ZeroPriceQuickSetDialog
+import space.altavox.ui.components.rememberCheckoutTotalScaleState
 import space.altavox.ui.theme.UniversalPosTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -341,5 +348,64 @@ class PosTerminalScreenTest {
         composeRule.onNodeWithTag("pos_checkout_button").assertIsEnabled().performClick()
         composeRule.onNodeWithText("Lipa").assertIsDisplayed()
         assertTrue(checkoutClicked)
+    }
+
+    @Test
+    fun checkoutTotalScaleState_pulsesUpOnAdd_downOnRemove_andSkipsInitialBounce() {
+        composeRule.mainClock.autoAdvance = false
+        var total by mutableLongStateOf(10_000L)
+        var count by mutableIntStateOf(1)
+        var units by mutableStateOf("1")
+        lateinit var scaleState: State<Float>
+
+        composeRule.setContent {
+            scaleState = rememberCheckoutTotalScaleState(
+                totalMinor = total,
+                itemCount = count,
+                unitsKey = units
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(160L)
+        composeRule.waitForIdle()
+        assertEquals(1f, scaleState.value, 0.001f)
+
+        // Adding an item pulses scale upward then settles smoothly back to 1f
+        composeRule.runOnUiThread {
+            total = 25_000L
+            count = 2
+            units = "2"
+        }
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        composeRule.waitForIdle()
+        var maxScale = 1f
+        repeat(12) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (scaleState.value > maxScale) maxScale = scaleState.value
+        }
+        assertTrue("Expected upward pulse > 1.03f, was $maxScale", maxScale > 1.03f)
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        assertEquals(1f, scaleState.value, 0.005f)
+
+        // Removing an item pulses scale downward then settles smoothly back to 1f
+        composeRule.runOnUiThread {
+            total = 10_000L
+            count = 1
+            units = "1"
+        }
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        composeRule.waitForIdle()
+        var minScale = 1f
+        repeat(12) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (scaleState.value < minScale) minScale = scaleState.value
+        }
+        assertTrue("Expected downward pulse < 0.97f, was $minScale", minScale < 0.97f)
+        composeRule.mainClock.advanceTimeBy(1_500L)
+        composeRule.waitForIdle()
+        assertEquals(1f, scaleState.value, 0.005f)
     }
 }

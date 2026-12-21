@@ -177,7 +177,14 @@ data class PosLocalPreferences(
     val diagnosticsSharingEnabled: Boolean = false,
     val hideFinancialAmounts: Boolean = false,
     val posCatalogListView: Boolean = false,
-    val recentMenuRoutes: List<String> = emptyList()
+    val recentMenuRoutes: List<String> = emptyList(),
+    val showFinancialPulse: Boolean = true,
+    val showSyncAndBackupHealth: Boolean = true,
+    val showAlertsAndTasks: Boolean = true,
+    val showBiHighlights: Boolean = true,
+    val showQuickActions: Boolean = true,
+    val smsBackendBaseUrl: String = "",
+    val smsFeatureEnabled: Boolean = false
 )
 
 class PosPreferencesStore(private val context: Context) {
@@ -199,6 +206,13 @@ class PosPreferencesStore(private val context: Context) {
     private val keyHideFinancialAmounts = booleanPreferencesKey("hide_financial_amounts")
     private val keyPosCatalogListView = booleanPreferencesKey("pos_catalog_list_view")
     private val keyRecentMenuRoutes = stringPreferencesKey("recent_menu_routes_v1")
+    private val keyShowFinancialPulse = booleanPreferencesKey("dash_show_financial_pulse")
+    private val keyShowSyncBackupHealth = booleanPreferencesKey("dash_show_sync_backup_health")
+    private val keyShowAlertsTasks = booleanPreferencesKey("dash_show_alerts_tasks")
+    private val keyShowBiHighlights = booleanPreferencesKey("dash_show_bi_highlights")
+    private val keyShowQuickActions = booleanPreferencesKey("dash_show_quick_actions")
+    private val keySmsBackendBaseUrl = stringPreferencesKey("sms_backend_base_url")
+    private val keySmsFeatureEnabled = booleanPreferencesKey("sms_feature_enabled")
 
     val aiAnalystServiceUrlFlow: Flow<String> = context.posSettingsDataStore.data.map { prefs ->
         prefs[keyAiAnalystServiceUrl] ?: ""
@@ -264,8 +278,38 @@ class PosPreferencesStore(private val context: Context) {
             posCatalogListView = prefs[keyPosCatalogListView] ?: false,
             recentMenuRoutes = space.altavox.domain.finance.RecentRoutesHelper.parse(
                 prefs[keyRecentMenuRoutes] ?: ""
-            )
+            ),
+            showFinancialPulse = prefs[keyShowFinancialPulse] ?: true,
+            showSyncAndBackupHealth = prefs[keyShowSyncBackupHealth] ?: true,
+            showAlertsAndTasks = prefs[keyShowAlertsTasks] ?: true,
+            showBiHighlights = prefs[keyShowBiHighlights] ?: true,
+            showQuickActions = prefs[keyShowQuickActions] ?: true,
+            smsBackendBaseUrl = prefs[keySmsBackendBaseUrl] ?: "",
+            smsFeatureEnabled = prefs[keySmsFeatureEnabled] ?: false
         )
+    }
+
+    suspend fun setSmsGatewayPreferences(backendBaseUrl: String, featureEnabled: Boolean) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keySmsBackendBaseUrl] = backendBaseUrl.trim().trimEnd('/')
+            prefs[keySmsFeatureEnabled] = featureEnabled
+        }
+    }
+
+    suspend fun setDashboardWidgets(
+        showFinancialPulse: Boolean,
+        showSyncAndBackupHealth: Boolean,
+        showAlertsAndTasks: Boolean,
+        showBiHighlights: Boolean,
+        showQuickActions: Boolean
+    ) {
+        context.posSettingsDataStore.edit { prefs ->
+            prefs[keyShowFinancialPulse] = showFinancialPulse
+            prefs[keyShowSyncBackupHealth] = showSyncAndBackupHealth
+            prefs[keyShowAlertsTasks] = showAlertsAndTasks
+            prefs[keyShowBiHighlights] = showBiHighlights
+            prefs[keyShowQuickActions] = showQuickActions
+        }
     }
 
     suspend fun setHideFinancialAmounts(hidden: Boolean) {

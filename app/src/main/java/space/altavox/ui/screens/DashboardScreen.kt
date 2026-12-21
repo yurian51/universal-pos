@@ -54,7 +54,9 @@ import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -94,10 +97,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import space.altavox.data.backup.DeviceBackupRestoreManager
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.domain.engines.BusinessPulseEngine
 import space.altavox.domain.engines.TreasuryAndRunwayEngine
@@ -105,12 +110,23 @@ import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.ReplenishmentRecommendation
 import space.altavox.domain.model.Sale
+import space.altavox.domain.sync.SyncDiagnosticsEngine
 import space.altavox.ui.DailyChartPoint
 import space.altavox.ui.EngineUiState
 import space.altavox.ui.PosUiState
 import space.altavox.ui.BusinessSuiteUiState
 import space.altavox.ui.components.BusinessLogoBadge
 import space.altavox.ui.components.PrivacyBalanceToggleButton
+import space.altavox.ui.screens.dashboard.DailySalesTrend30DayCard
+import space.altavox.ui.screens.dashboard.DashboardWidgetToggleRow
+import space.altavox.ui.screens.dashboard.DataListCard
+import space.altavox.ui.screens.dashboard.EmptyState
+import space.altavox.ui.screens.dashboard.KpiCard
+import space.altavox.ui.screens.dashboard.LegendDot
+import space.altavox.ui.screens.dashboard.QuickActionTile
+import space.altavox.ui.screens.dashboard.RankedRow
+import space.altavox.ui.screens.dashboard.SectionHeading
+import space.altavox.ui.screens.dashboard.SyncStatusPill
 import space.altavox.ui.screens.engines.RadialGoalArcGauge
 import space.altavox.ui.theme.BrandDeepGreen
 import space.altavox.ui.theme.BrandDeepGreenMid
@@ -145,14 +161,25 @@ fun DashboardScreen(
     onRefreshDashboard: () -> Unit = {},
     onMarkAnnouncementRead: (String) -> Unit = {},
     onCreatePurchaseOrder: (ReplenishmentRecommendation) -> Unit = {},
-    onToggleHideAmounts: ((Boolean) -> Unit)? = null
+    onToggleHideAmounts: ((Boolean) -> Unit)? = null,
+    onUpdateDashboardWidgets: ((PosLocalPreferences) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val currency = state.activeBusiness?.currency ?: "TZS"
     val metrics = state.dashboard
     val strings = state.strings
     val posColors = LocalPosColors.current
     val isSw = state.language == "sw"
     var showAllKpis by remember { mutableStateOf(false) }
+    var showCustomizeDashboardDialog by remember { mutableStateOf(false) }
+    var localPrefsOverride by remember(
+        prefs.showFinancialPulse,
+        prefs.showSyncAndBackupHealth,
+        prefs.showAlertsAndTasks,
+        prefs.showBiHighlights,
+        prefs.showQuickActions
+    ) { mutableStateOf<PosLocalPreferences?>(null) }
+    val activeWidgetPrefs = localPrefsOverride ?: prefs
     var localHideOverride by remember(prefs.hideFinancialAmounts) { mutableStateOf<Boolean?>(null) }
     val hideAmounts = localHideOverride ?: prefs.hideFinancialAmounts
     val greetingHour = remember { LocalTime.now().hour }
@@ -485,10 +512,126 @@ fun DashboardScreen(
             }
         }
 
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isSw) {
+                        "Upeo: ${state.activeBranch?.name ?: "Matawi Yote"} · $currency"
+                    } else {
+                        "Scope: ${state.activeBranch?.name ?: "All Branches"} · $currency"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = posColors.mutedText
+                )
+                TextButton(
+                    onClick = { showCustomizeDashboardDialog = true },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("dashboard_customize_widgets_button")
+                ) {
+                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isSw) "Panga Wijeti" else "Customize")
+                }
+            }
+        }
+
+        if (activeWidgetPrefs.showSyncAndBackupHealth) {
+            item {
+                val syncHealth = remember(
+                    state.offlineQueue,
+                    state.offlineExpenses,
+                    suiteState.offlineDebtPayments,
+                    engineState?.outboxEvents,
+                    state.catalogImageJobs,
+                    state.lastSyncSuccessEpochMs
+                ) {
+                    SyncDiagnosticsEngine.summarize(
+                        offlineSales = state.offlineQueue,
+                        offlineExpenses = state.offlineExpenses,
+                        offlineDebtPayments = suiteState.offlineDebtPayments,
+                        outboxEvents = engineState?.outboxEvents.orEmpty(),
+                        catalogImageJobs = state.catalogImageJobs,
+                        stockTransfers = emptyList(),
+                        lastSyncSuccessEpochMs = state.lastSyncSuccessEpochMs
+                    )
+                }
+                val backupHealth = remember(context, state.lastDashboardSyncEpochMs) {
+                    DeviceBackupRestoreManager.getBackupHealthSnapshot(context)
+                }
+                val syncAccent = when (syncHealth.overallStatus) {
+                    "CRITICAL_BACKLOG" -> posColors.danger
+                    "ATTENTION_NEEDED" -> posColors.warning
+                    else -> posColors.success
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth().testTag("dashboard_sync_backup_health_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, syncAccent.copy(alpha = 0.35f))
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SectionHeading(
+                                if (isSw) "Afya ya Sync & Chelezo" else "Sync 2.0 & Backup Health",
+                                if (isSw) "Foleni 6 za kifaa na hifadhi ya usalama" else "Unified 6-queue diagnostics & encrypted backups"
+                            )
+                            Surface(shape = RoundedCornerShape(8.dp), color = syncAccent.copy(alpha = 0.14f)) {
+                                Text(
+                                    text = syncHealth.overallStatus,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = syncAccent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isSw) {
+                                "Sync inasubiri: ${syncHealth.totalPending} • Imeshindwa/DLQ: ${syncHealth.totalFailuresOrDeadLetters} • Uhakiki: ${syncHealth.totalReconciliationRequired}"
+                            } else {
+                                "Pending sync: ${syncHealth.totalPending} • Failed/DLQ: ${syncHealth.totalFailuresOrDeadLetters} • Review: ${syncHealth.totalReconciliationRequired}"
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = if (isSw) {
+                                "Chelezo ya Kifaa: ${backupHealth.integrityStatus} (${backupHealth.scheduledCount} faili)"
+                            } else {
+                                "Device Backup: ${backupHealth.integrityStatus} (${backupHealth.scheduledCount} encrypted snapshots)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = posColors.mutedText
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onNavigateRoute("SETTINGS:BACKUP") },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(if (isSw) "Chelezo" else "Backups")
+                            }
+                            TextButton(
+                                onClick = { onNavigateRoute("AUTOMATION") },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(if (isSw) "Otomatiki" else "Automation")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         val unreadAnnouncements = state.globalAnnouncements.filter {
             it.status == "PUBLISHED" && it.id !in state.globalAnnouncementReadIds
         }
-        if (unreadAnnouncements.isNotEmpty()) {
+        if (activeWidgetPrefs.showAlertsAndTasks && unreadAnnouncements.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     unreadAnnouncements.take(3).forEach { ann ->
@@ -558,7 +701,8 @@ fun DashboardScreen(
             }
         }
 
-        item {
+        if (activeWidgetPrefs.showFinancialPulse) {
+            item {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -915,7 +1059,9 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
+        if (activeWidgetPrefs.showQuickActions) {
         item {
             val lipaSet = state.activeBusiness?.lipaNumber?.isNotBlank() == true
             val vaultCount = suiteState.vaultGoals.size
@@ -989,11 +1135,15 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
-        item { WeekOverWeekCard(metrics = metrics, currency = currency, isSw = isSw) }
+        if (activeWidgetPrefs.showBiHighlights) {
+            item { WeekOverWeekCard(metrics = metrics, currency = currency, isSw = isSw) }
 
-        item { SmartInsightsCard(metrics = metrics, currency = currency, isSw = isSw) }
+            item { SmartInsightsCard(metrics = metrics, currency = currency, isSw = isSw) }
+        }
 
+        if (activeWidgetPrefs.showQuickActions) {
         item {
             val totalExp = metrics.monthExpensesTotalMinor
             Card(
@@ -1145,24 +1295,28 @@ fun DashboardScreen(
                 }
             }
         }
-
-        item {
-            DailySalesTrend30DayCard(
-                thirtyDayPoints = metrics.thirtyDayTrend.ifEmpty { metrics.sevenDayTrend },
-                sevenDayPoints = metrics.sevenDayTrend,
-                currency = currency,
-                isSw = state.language == "sw"
-            )
         }
 
-        item { PeakHoursCard(metrics = metrics, currency = currency, isSw = isSw) }
+        if (activeWidgetPrefs.showBiHighlights) {
+            item {
+                DailySalesTrend30DayCard(
+                    thirtyDayPoints = metrics.thirtyDayTrend.ifEmpty { metrics.sevenDayTrend },
+                    sevenDayPoints = metrics.sevenDayTrend,
+                    currency = currency,
+                    isSw = state.language == "sw"
+                )
+            }
 
-        item { PaymentMixCard(metrics = metrics, isSw = isSw) }
+            item { PeakHoursCard(metrics = metrics, currency = currency, isSw = isSw) }
 
-        item { TopCustomersCard(metrics = metrics, currency = currency, isSw = isSw) }
+            item { PaymentMixCard(metrics = metrics, isSw = isSw) }
 
-        item { SlowMovingStockCard(metrics = metrics, currency = currency, isSw = isSw) }
+            item { TopCustomersCard(metrics = metrics, currency = currency, isSw = isSw) }
 
+            item { SlowMovingStockCard(metrics = metrics, currency = currency, isSw = isSw) }
+        }
+
+        if (activeWidgetPrefs.showAlertsAndTasks) {
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1210,7 +1364,9 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
+        if (activeWidgetPrefs.showBiHighlights) {
         item {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val columns = if (maxWidth >= 720.dp) 2 else 1
@@ -1271,7 +1427,9 @@ fun DashboardScreen(
                 }
             }
         }
+        }
 
+        if (activeWidgetPrefs.showAlertsAndTasks) {
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1313,637 +1471,78 @@ fun DashboardScreen(
                 }
             }
         }
+        }
     }
     }
-}
 
-@Composable
-private fun SectionHeading(title: String, subtitle: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText)
-    }
-}
-
-@Composable
-private fun KpiCard(
-    title: String,
-    value: String,
-    icon: ImageVector,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    onClick: (() -> Unit)? = null
-) {
-    val cardColors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    val cardBorder = BorderStroke(1.dp, LocalPosColors.current.border)
-    val cardShape = RoundedCornerShape(18.dp)
-    val cardElevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    val content: @Composable () -> Unit = {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawCircle(
-                        color = accent.copy(alpha = 0.06f),
-                        radius = size.width * 0.42f,
-                        center = Offset(size.width * 0.92f, 0f)
+    if (showCustomizeDashboardDialog) {
+        var draftPulse by remember(activeWidgetPrefs) { mutableStateOf(activeWidgetPrefs.showFinancialPulse) }
+        var draftSync by remember(activeWidgetPrefs) { mutableStateOf(activeWidgetPrefs.showSyncAndBackupHealth) }
+        var draftAlerts by remember(activeWidgetPrefs) { mutableStateOf(activeWidgetPrefs.showAlertsAndTasks) }
+        var draftBi by remember(activeWidgetPrefs) { mutableStateOf(activeWidgetPrefs.showBiHighlights) }
+        var draftQuick by remember(activeWidgetPrefs) { mutableStateOf(activeWidgetPrefs.showQuickActions) }
+        AlertDialog(
+            onDismissRequest = { showCustomizeDashboardDialog = false },
+            title = { Text(if (isSw) "Panga Wijeti za Dashibodi" else "Customize Dashboard Widgets") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DashboardWidgetToggleRow(
+                        label = if (isSw) "Muhtasari wa Fedha & Malengo" else "Financial Pulse, KPIs & Treasury",
+                        checked = draftPulse,
+                        onCheckedChange = { draftPulse = it },
+                        testTag = "widget_toggle_financial_pulse"
+                    )
+                    DashboardWidgetToggleRow(
+                        label = if (isSw) "Afya ya Sync & Chelezo" else "Sync 2.0 & Backup Health",
+                        checked = draftSync,
+                        onCheckedChange = { draftSync = it },
+                        testTag = "widget_toggle_sync_backup"
+                    )
+                    DashboardWidgetToggleRow(
+                        label = if (isSw) "Arifa, Stoo Chini & Miamala" else "Alerts, Low Stock & Recent Sales",
+                        checked = draftAlerts,
+                        onCheckedChange = { draftAlerts = it },
+                        testTag = "widget_toggle_alerts_tasks"
+                    )
+                    DashboardWidgetToggleRow(
+                        label = if (isSw) "Uchambuzi wa BI & Mienendo" else "BI Trends, Peak Hours & Rankings",
+                        checked = draftBi,
+                        onCheckedChange = { draftBi = it },
+                        testTag = "widget_toggle_bi_highlights"
+                    )
+                    DashboardWidgetToggleRow(
+                        label = if (isSw) "Njia za Haraka, M-Pesa & Ripoti" else "Quick Modules, M-Pesa & Reports",
+                        checked = draftQuick,
+                        onCheckedChange = { draftQuick = it },
+                        testTag = "widget_toggle_quick_actions"
                     )
                 }
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(title, style = MaterialTheme.typography.bodySmall, color = LocalPosColors.current.mutedText, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Surface(shape = RoundedCornerShape(12.dp), color = accent.copy(alpha = 0.13f), modifier = Modifier.size(36.dp)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp)) }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    value,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle != null || onClick != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            subtitle.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = activeWidgetPrefs.copy(
+                            showFinancialPulse = draftPulse,
+                            showSyncAndBackupHealth = draftSync,
+                            showAlertsAndTasks = draftAlerts,
+                            showBiHighlights = draftBi,
+                            showQuickActions = draftQuick
                         )
-                        if (onClick != null) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = LocalPosColors.current.mutedText.copy(alpha = 0.7f),
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
+                        localPrefsOverride = updated
+                        onUpdateDashboardWidgets?.invoke(updated)
+                        showCustomizeDashboardDialog = false
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("save_dashboard_widgets_button")
+                ) { Text(if (isSw) "Hifadhi" else "Save Layout") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCustomizeDashboardDialog = false },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) { Text(if (isSw) "Funga" else "Cancel") }
             }
-        }
-    }
-    if (onClick != null) {
-        Card(
-            onClick = onClick,
-            modifier = modifier.minimumInteractiveComponentSize(),
-            shape = cardShape,
-            colors = cardColors,
-            elevation = cardElevation,
-            border = cardBorder
-        ) { content() }
-    } else {
-        Card(
-            modifier = modifier,
-            shape = cardShape,
-            colors = cardColors,
-            elevation = cardElevation,
-            border = cardBorder
-        ) { content() }
-    }
-}
-
-@Composable
-private fun QuickActionTile(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false,
-    badge: Int = 0
-) {
-    val posColors = LocalPosColors.current
-    val container = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-    val content = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
-        border = if (highlighted) null else androidx.compose.foundation.BorderStroke(1.dp, posColors.border)
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            androidx.compose.material3.BadgedBox(
-                badge = {
-                    if (badge > 0) androidx.compose.material3.Badge { Text(if (badge > 99) "99+" else "$badge") }
-                }
-            ) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
-            }
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun RankedRow(rank: Int, label: String, detail: String, value: String, fraction: Float) {
-    val posColors = LocalPosColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(22.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("$rank", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(detail, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-        }
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier.fillMaxWidth(),
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
         )
     }
 }
 
-@Composable
-private fun SyncStatusPill(
-    isOffline: Boolean,
-    hasInternet: Boolean,
-    isRefreshing: Boolean,
-    lastSyncMs: Long?,
-    isSw: Boolean,
-    onDarkHero: Boolean = false
-) {
-    val posColors = LocalPosColors.current
-    val online = hasInternet && !isOffline
-    val statusText = when {
-        isRefreshing -> if (isSw) "Inasasisha..." else "Refreshing..."
-        online -> if (isSw) "Mtandaoni" else "Online"
-        else -> if (isSw) "Nje ya mtandao" else "Offline"
-    }
-    val lastText = lastSyncMs?.let {
-        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
-        (if (isSw) " · Imesasishwa " else " · Synced ") + time
-    }.orEmpty()
-    val containerColor = when {
-        onDarkHero -> BrandWhite.copy(alpha = 0.14f)
-        online -> posColors.successContainer
-        else -> posColors.warningContainer
-    }
-    val dotColor = when {
-        onDarkHero && online -> BrandEmerald
-        onDarkHero -> BrandGold
-        online -> posColors.success
-        else -> posColors.warning
-    }
-    val textColor = when {
-        onDarkHero -> BrandWhite
-        online -> posColors.success
-        else -> posColors.warning
-    }
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = containerColor
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(50), color = dotColor, modifier = Modifier.size(7.dp)) {}
-            Text(
-                statusText + lastText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
-@Composable
-private fun DataListCard(title: String, subtitle: String, modifier: Modifier, empty: String, content: @Composable () -> Unit) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(1.dp, LocalPosColors.current.border)
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeading(title, subtitle)
-            content()
-        }
-    }
-}
-
-@Composable
-private fun EmptyState(
-    title: String,
-    subtitle: String,
-    icon: ImageVector = Icons.AutoMirrored.Filled.TrendingUp
-) {
-    val posColors = LocalPosColors.current
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, posColors.border),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                modifier = Modifier.size(38.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
-            }
-        }
-    }
-}
-
-@Composable
-private fun LegendDot(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Surface(shape = RoundedCornerShape(50), color = color, modifier = Modifier.size(8.dp)) {}
-        Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPosColors.current.mutedText)
-    }
-}
-
-private enum class TrendMetricMode(val labelEn: String, val labelSw: String) {
-    REVENUE("Revenue", "Mapato"),
-    PROFIT("Gross Profit", "Faida Ghafi"),
-    ORDERS("Orders", "Oda")
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DailySalesTrend30DayCard(
-    thirtyDayPoints: List<DailyChartPoint>,
-    sevenDayPoints: List<DailyChartPoint>,
-    currency: String,
-    isSw: Boolean
-) {
-    val posColors = LocalPosColors.current
-    var windowDays by remember { mutableIntStateOf(30) }
-    var metricMode by remember { mutableStateOf(TrendMetricMode.REVENUE) }
-    val activePoints = remember(windowDays, thirtyDayPoints, sevenDayPoints) {
-        if (windowDays == 7 && sevenDayPoints.isNotEmpty()) sevenDayPoints else thirtyDayPoints
-    }
-    var selectedIdx by remember(activePoints.size, windowDays) {
-        mutableStateOf(activePoints.lastIndex.takeIf { it >= 0 })
-    }
-
-    val valueFor: (DailyChartPoint) -> Long = { pt ->
-        when (metricMode) {
-            TrendMetricMode.REVENUE -> pt.salesMinor
-            TrendMetricMode.PROFIT -> pt.profitMinor.coerceAtLeast(0L)
-            TrendMetricMode.ORDERS -> pt.txCount.toLong()
-        }
-    }
-
-    val totalVal = remember(activePoints, metricMode) { activePoints.sumOf(valueFor) }
-    val avgVal = remember(totalVal, activePoints.size) {
-        if (activePoints.isEmpty()) 0L else totalVal / activePoints.size
-    }
-    val peakPoint = remember(activePoints, metricMode) { activePoints.maxByOrNull(valueFor) }
-    val growthPct = remember(activePoints, metricMode) {
-        if (activePoints.size < 4) null else {
-            val mid = activePoints.size / 2
-            val firstHalf = activePoints.take(mid).sumOf(valueFor)
-            val secondHalf = activePoints.drop(mid).sumOf(valueFor)
-            if (firstHalf <= 0L) {
-                if (secondHalf > 0L) 100.0 else 0.0
-            } else {
-                ((secondHalf - firstHalf).toDouble() / firstHalf.toDouble()) * 100.0
-            }
-        }
-    }
-
-    fun formatMetric(v: Long): String = when (metricMode) {
-        TrendMetricMode.ORDERS -> "$v"
-        TrendMetricMode.REVENUE, TrendMetricMode.PROFIT -> MoneyFormatter.format(v, currency)
-    }
-
-    val primaryColor = when (metricMode) {
-        TrendMetricMode.REVENUE -> MaterialTheme.colorScheme.primary
-        TrendMetricMode.PROFIT -> posColors.success
-        TrendMetricMode.ORDERS -> posColors.accentBlue
-    }
-    val avgLineColor = MaterialTheme.colorScheme.tertiary
-    val gridColor = posColors.border
-
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("dashboard_30d_trend_card"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, posColors.border)
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SectionHeading(
-                    title = if (isSw) "Mwenendo wa Mauzo (${windowDays}d)" else "Daily Sales Trend (${windowDays}d)",
-                    subtitle = if (isSw) "Mapato ya kila siku na wastani wa siku 7" else "Daily revenue pattern & 7-day moving average"
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = windowDays == 30,
-                        onClick = { windowDays = 30 },
-                        label = { Text("30D") },
-                        modifier = Modifier.testTag("trend_window_30d")
-                    )
-                    FilterChip(
-                        selected = windowDays == 7,
-                        onClick = { windowDays = 7 },
-                        label = { Text("7D") },
-                        modifier = Modifier.testTag("trend_window_7d")
-                    )
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TrendMetricMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = metricMode == mode,
-                        onClick = { metricMode = mode },
-                        label = { Text(if (isSw) mode.labelSw else mode.labelEn) },
-                        modifier = Modifier.testTag("trend_metric_${mode.name.lowercase()}")
-                    )
-                }
-            }
-
-            // 30d / 7d summary KPIs
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cols = if (maxWidth >= 560.dp) 4 else 2
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    maxItemsInEachRow = cols
-                ) {
-                    TrendMiniKpi(
-                        label = "${windowDays}d Total",
-                        value = formatMetric(totalVal),
-                        modifier = Modifier.weight(1f)
-                    )
-                    TrendMiniKpi(
-                        label = "Daily Avg",
-                        value = formatMetric(avgVal),
-                        modifier = Modifier.weight(1f)
-                    )
-                    TrendMiniKpi(
-                        label = "Peak (${peakPoint?.label ?: "-"})",
-                        value = formatMetric(peakPoint?.let(valueFor) ?: 0L),
-                        modifier = Modifier.weight(1f)
-                    )
-                    val growthText = when {
-                        growthPct == null -> "—"
-                        growthPct >= 0 -> "+${growthPct.roundToInt()}%"
-                        else -> "${growthPct.roundToInt()}%"
-                    }
-                    TrendMiniKpi(
-                        label = if (windowDays == 30) "15d Momentum" else "Mid-Week Trend",
-                        value = growthText,
-                        valueColor = if ((growthPct ?: 0.0) >= 0.0) posColors.success else posColors.danger,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Interactive Canvas: daily bars + 7-day moving average smooth line
-            if (activePoints.isEmpty()) {
-                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        if (isSw) "Hakuna data ya mauzo bado" else "No recorded sales activity for this window",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = posColors.mutedText
-                    )
-                }
-            } else {
-                val selectedPoint = selectedIdx?.let { activePoints.getOrNull(it) } ?: activePoints.lastOrNull()
-                selectedPoint?.let { sp ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        modifier = Modifier.fillMaxWidth().testTag("dashboard_30d_selected_day_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = sp.fullDateLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${MoneyFormatter.format(sp.salesMinor, currency)} • Profit ${MoneyFormatter.format(sp.profitMinor, currency)} • ${sp.txCount} orders",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = posColors.accentBlue,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                val values = activePoints.map(valueFor)
-                val movingAvg = remember(values) {
-                    values.indices.map { i ->
-                        val start = (i - 6).coerceAtLeast(0)
-                        val slice = values.subList(start, i + 1)
-                        slice.average().toFloat()
-                    }
-                }
-                val maxVal = max(1L, values.maxOrNull() ?: 1L).toFloat()
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(176.dp)
-                        .testTag("dashboard_30d_canvas")
-                        .pointerInput(activePoints.size) {
-                            detectTapGestures { offset ->
-                                if (activePoints.isNotEmpty() && size.width > 0) {
-                                    val idx = ((offset.x / size.width.toFloat()) * activePoints.size)
-                                        .toInt()
-                                        .coerceIn(0, activePoints.lastIndex)
-                                    selectedIdx = idx
-                                }
-                            }
-                        }
-                        .pointerInput(activePoints.size) {
-                            detectDragGestures { change, _ ->
-                                change.consume()
-                                if (activePoints.isNotEmpty() && size.width > 0) {
-                                    val idx = ((change.position.x / size.width.toFloat()) * activePoints.size)
-                                        .toInt()
-                                        .coerceIn(0, activePoints.lastIndex)
-                                    selectedIdx = idx
-                                }
-                            }
-                        }
-                ) {
-                    val topPad = 14f
-                    val bottomPad = 8f
-                    val plotH = (size.height - topPad - bottomPad).coerceAtLeast(24f)
-                    val baseY = size.height - bottomPad
-                    val groupW = size.width / activePoints.size.toFloat()
-                    val barW = (groupW * 0.56f).coerceIn(3f, 22f)
-
-                    // Subtle horizontal dashed gridlines
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                    listOf(0.25f, 0.5f, 0.75f, 1.0f).forEach { frac ->
-                        val y = baseY - plotH * frac
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f,
-                            pathEffect = dash
-                        )
-                    }
-
-                    // Daily bars
-                    values.forEachIndexed { idx, v ->
-                        val centerX = idx * groupW + groupW / 2f
-                        val barH = ((v.toFloat() / maxVal) * plotH).coerceAtLeast(if (v > 0) 4f else 2f)
-                        val isSelected = idx == selectedIdx
-                        drawRoundRect(
-                            color = if (isSelected) primaryColor else primaryColor.copy(alpha = 0.42f),
-                            topLeft = Offset(centerX - barW / 2f, baseY - barH),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(4f, 4f)
-                        )
-                    }
-
-                    // 7-day moving average smooth curve + gradient fill
-                    if (movingAvg.size >= 2) {
-                        val linePath = Path()
-                        val areaPath = Path()
-                        val pts = movingAvg.mapIndexed { idx, avg ->
-                            val x = idx * groupW + groupW / 2f
-                            val y = baseY - (avg / maxVal) * plotH
-                            Offset(x, y)
-                        }
-                        linePath.moveTo(pts.first().x, pts.first().y)
-                        areaPath.moveTo(pts.first().x, baseY)
-                        areaPath.lineTo(pts.first().x, pts.first().y)
-
-                        for (i in 0 until pts.lastIndex) {
-                            val p0 = pts[i]
-                            val p1 = pts[i + 1]
-                            val midX = (p0.x + p1.x) / 2f
-                            linePath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                            areaPath.cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
-                        }
-                        areaPath.lineTo(pts.last().x, baseY)
-                        areaPath.close()
-
-                        drawPath(
-                            path = areaPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(avgLineColor.copy(alpha = 0.22f), Color.Transparent),
-                                startY = topPad,
-                                endY = baseY
-                            )
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = avgLineColor,
-                            style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    }
-                }
-
-                // Sparse X-axis labels
-                val labelIndices = remember(activePoints.size) {
-                    if (activePoints.size <= 7) {
-                        activePoints.indices.toList()
-                    } else {
-                        val step = (activePoints.size - 1) / 3f
-                        (0..3).map { (it * step).roundToInt().coerceIn(0, activePoints.lastIndex) }.distinct()
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    labelIndices.forEach { idx ->
-                        Text(
-                            text = activePoints[idx].label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = posColors.mutedText,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    LegendDot(primaryColor.copy(alpha = 0.75f), "Daily ${if (isSw) metricMode.labelSw else metricMode.labelEn}")
-                    LegendDot(avgLineColor, "7d Moving Avg")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TrendMiniKpi(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface
-) {
-    val posColors = LocalPosColors.current
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-        border = BorderStroke(1.dp, posColors.border.copy(alpha = 0.65f))
-    ) {
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = posColors.mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = MaterialTheme.typography.labelLarge, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, color = valueColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}

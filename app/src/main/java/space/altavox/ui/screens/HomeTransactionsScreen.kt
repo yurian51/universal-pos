@@ -78,6 +78,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import space.altavox.domain.omnia.OmniaIds
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -1058,7 +1061,6 @@ private fun SaleTransactionCard(
     onRecordPayment: () -> Unit
 ) {
     val posColors = LocalPosColors.current
-    var showMore by remember { mutableStateOf(false) }
     var showShareFormats by remember { mutableStateOf(false) }
     val defaultTemplateStyle = remember(defaultTemplateCode) {
         UniversalInvoiceTemplateStyle.fromCode(defaultTemplateCode)
@@ -1142,24 +1144,20 @@ private fun SaleTransactionCard(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPrint) { Icon(Icons.Filled.Print, contentDescription = "Print invoice") }
-                    Box {
-                        IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More options") }
-                        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Share receipt") },
-                                onClick = {
-                                    showMore = false
-                                    selectedTemplateStyle = defaultTemplateStyle
-                                    showShareFormats = true
-                                }
-                            )
-                            DropdownMenuItem(text = { Text("View Receipt / PDF") }, onClick = { showMore = false; onViewReceipt() })
-                            if (balanceDueMinor > 0L && sale.customerId.isNotBlank()) {
-                                DropdownMenuItem(text = { Text("Record Payment-In") }, onClick = { showMore = false; onRecordPayment() })
-                            }
-                            DropdownMenuItem(text = { Text("Return / Credit Note") }, onClick = { showMore = false; onRefund() })
-                        }
-                    }
+                    UniversalActionMenuButton(
+                        record = sale.toOmniaRef(currency),
+                        contentDescription = "More options",
+                        localHandlers = mapOf(
+                            OmniaIds.SALE_SHARE_RECEIPT to {
+                                selectedTemplateStyle = defaultTemplateStyle
+                                showShareFormats = true
+                            },
+                            OmniaIds.SALE_VIEW_RECEIPT to onViewReceipt,
+                            OmniaIds.SALE_PRINT_RECEIPT to onPrint,
+                            OmniaIds.SALE_COLLECT_PAYMENT to onRecordPayment,
+                            OmniaIds.SALE_REFUND to onRefund
+                        )
+                    )
                 }
             }
         }
@@ -1233,7 +1231,6 @@ private fun PurchaseTransactionCard(
     onRecordPaymentOut: () -> Unit
 ) {
     val posColors = LocalPosColors.current
-    var showMore by remember { mutableStateOf(false) }
     var showReceiveConfirmation by remember(po.id) { mutableStateOf(false) }
 
     Card(
@@ -1276,22 +1273,16 @@ private fun PurchaseTransactionCard(
             HorizontalDivider(color = posColors.border)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Status: ${po.status}", style = MaterialTheme.typography.labelSmall, color = posColors.mutedText)
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onShare) { Icon(Icons.Filled.Share, contentDescription = "Share purchase") }
-                    Box {
-                        IconButton(onClick = { showMore = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More purchase actions") }
-                        DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
-                            if (po.status != "RECEIVED" && po.status != "CANCELLED") {
-                                DropdownMenuItem(
-                                    text = { Text("Receive Goods (GRN)") },
-                                    onClick = { showMore = false; showReceiveConfirmation = true }
-                                )
-                            }
-                            if (po.balanceMinor > 0L) {
-                                DropdownMenuItem(text = { Text("Record Payment-Out") }, onClick = { showMore = false; onRecordPaymentOut() })
-                            }
-                        }
-                    }
+                    UniversalActionMenuButton(
+                        record = po.toOmniaRef(currency),
+                        contentDescription = "More purchase actions",
+                        localHandlers = mapOf(
+                            OmniaIds.PO_RECEIVE_GOODS to { showReceiveConfirmation = true },
+                            OmniaIds.PO_OPEN_PAYMENTS to onRecordPaymentOut
+                        )
+                    )
                 }
             }
         }

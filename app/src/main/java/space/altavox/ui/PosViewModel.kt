@@ -139,111 +139,6 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.TimeZone
 
-data class DailyChartPoint(
-    val label: String,
-    val salesMinor: Long,
-    val profitMinor: Long,
-    val txCount: Int = 0,
-    val fullDateLabel: String = label
-)
-data class BranchMetric(val branchId: String, val branchName: String, val salesMinor: Long, val txCount: Int)
-data class TopProductMetric(val name: String, val qtySold: Long, val revenueMinor: Long)
-
-object DashboardTrendCalculator {
-    private val VALID_STATUSES = setOf("COMPLETED", "PARTIALLY_REFUNDED", "REFUNDED")
-
-    fun buildDailyTrend(
-        sales: List<Sale>,
-        days: Int,
-        tz: TimeZone,
-        nowMillis: Long = System.currentTimeMillis(),
-        refunds: List<RefundRecord> = emptyList()
-    ): List<DailyChartPoint> {
-        val safeDays = days.coerceIn(1, 90)
-        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
-        val shortFmt = SimpleDateFormat("dd/MM", Locale.US).apply { timeZone = tz }
-        val fullFmt = SimpleDateFormat("EEE, dd MMM", Locale.US).apply { timeZone = tz }
-
-        data class Bucket(val shortLabel: String, val fullLabel: String, var sales: Long = 0L, var profit: Long = 0L, var count: Int = 0)
-        val buckets = linkedMapOf<String, Bucket>()
-        for (offset in (safeDays - 1) downTo 0) {
-            val cal = Calendar.getInstance(tz).apply {
-                timeInMillis = nowMillis
-                add(Calendar.DAY_OF_YEAR, -offset)
-            }
-            val dt = cal.time
-            buckets[keyFmt.format(dt)] = Bucket(
-                shortLabel = shortFmt.format(dt),
-                fullLabel = fullFmt.format(dt)
-            )
-        }
-
-        for (sale in sales) {
-            if (sale.status !in VALID_STATUSES) continue
-            val saleDate = sale.createdAt?.toDate() ?: continue
-            val bucket = buckets[keyFmt.format(saleDate)] ?: continue
-            val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
-            val profitGain = PosCalculator.grossProfit(
-                sale.totalMinor,
-                sale.costOfGoodsMinor,
-                sale.refundedMinor,
-                PosCalculator.cogsReturnedMinor(refunds, setOf(sale.id))
-            )
-            bucket.sales += netSale
-            bucket.profit += profitGain
-            bucket.count += 1
-        }
-
-        return buckets.values.map { b ->
-            DailyChartPoint(
-                label = b.shortLabel,
-                salesMinor = b.sales,
-                profitMinor = b.profit,
-                txCount = b.count,
-                fullDateLabel = b.fullLabel
-            )
-        }
-    }
-}
-
-data class DashboardMetrics(
-    val todaySalesMinor: Long = 0L,
-    val monthSalesMinor: Long = 0L,
-    val prevMonthSalesMinor: Long = 0L,
-    val momGrowthPercent: Double = 0.0,
-    val grossProfitMinor: Long = 0L,
-    val netProfitMinor: Long = 0L,
-    val totalExpensesMinor: Long = 0L,
-    val monthExpensesTotalMinor: Long = 0L,
-    val monthExpensesByCategory: List<Pair<String, Long>> = emptyList(),
-    val receivablesMinor: Long = 0L,
-    val payablesMinor: Long = 0L,
-    val transactionCount: Int = 0,
-    val todayTransactionCount: Int = 0,
-    val inventoryValuationMinor: Long = 0L,
-    val lowStockProducts: List<Product> = emptyList(),
-    val outOfStockProducts: List<Product> = emptyList(),
-    val topProducts: List<TopProductMetric> = emptyList(),
-    val branchPerformance: List<BranchMetric> = emptyList(),
-  val sevenDayTrend: List<DailyChartPoint> = emptyList(),
-  val thirtyDayTrend: List<DailyChartPoint> = emptyList(),
-  val yesterdaySalesMinor: Long = 0L,
-  val yesterdayTransactionCount: Int = 0,
-  val todayAverageBasketMinor: Long = 0L,
-  val hourlySalesToday: List<Long> = List(24) { 0L },
-  val peakHourToday: Int = -1,
-  val paymentMixThisMonth: List<Pair<String, Int>> = emptyList(),
-  val topCustomersThisMonth: List<Pair<String, Long>> = emptyList(),
-  val overdueCreditSalesCount: Int = 0,
-  val thisWeekSalesMinor: Long = 0L,
-  val prevWeekSalesMinor: Long = 0L,
-  val thisWeekTransactionCount: Int = 0,
-  val prevWeekTransactionCount: Int = 0,
-  val slowMovingProducts: List<Product> = emptyList(),
-  val slowMovingValueMinor: Long = 0L,
-  val slowMovingCount: Int = 0
-  )
-
 data class PosLocalState(
     val isBootstrapping: Boolean = true,
     val isPlatformAdmin: Boolean = false,
@@ -372,7 +267,9 @@ data class PosUiState(
     fun hasPermission(permission: PosPermission): Boolean {
         if (isPlatformAdmin) return true
         if (activeMember != null) return RolePermissionMatrix.hasPermission(activeMember, permission)
-        if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) return true
+        if (activeBusiness != null && activeBusiness.ownerId == userProfile?.userId) {
+            return permission != PosPermission.SMS_MANAGE_RESELLER
+        }
         return false
     }
 
@@ -1052,7 +949,7 @@ class PosViewModel @AssistedInject constructor(
             activeBiz, core.branches, effectiveProducts, ledger.sales, ledger.expenses,
             ledger.customers, ledger.suppliers, ledger.purchases, ledger.refunds, minuteBucket
         ) {
-            computeDashboardMetrics(
+            PosDashboardMetricsCalculator.computeDashboardMetrics(
                 business = activeBiz,
                 branches = core.branches,
                 products = effectiveProducts,
@@ -1071,7 +968,7 @@ class PosViewModel @AssistedInject constructor(
         val notifications = notificationsMemo.get(
             effectiveProducts, ledger.offlineQueue, ledger.payments, ledger.cashSessions, minuteBucket
         ) {
-            computeNotifications(
+            PosDashboardMetricsCalculator.computeNotifications(
                 products = effectiveProducts,
                 offlineQueue = ledger.offlineQueue,
                 payments = ledger.payments,
@@ -1114,7 +1011,7 @@ class PosViewModel @AssistedInject constructor(
             catalogImageJobs = core.catalogImageJobs,
             pendingImagePathsByProductId = pendingImagePathsByProductId,
             stockMovements = ledger.stockMovements,
-            stockTransfers = mergeTransfers(ledger.stockTransfers, ledger.cachedStockTransfers, local.isOfflineMode),
+            stockTransfers = PosStockTransferDelegate.mergeTransfers(ledger.stockTransfers, ledger.cachedStockTransfers, local.isOfflineMode),
             pendingOfflineTransferCount = ledger.cachedStockTransfers.count {
                 it.syncStatus in listOf(OfflineSyncStates.QUEUED, OfflineSyncStates.FAILED, OfflineSyncStates.FAILED_RETRYABLE)
             },
@@ -1193,6 +1090,47 @@ class PosViewModel @AssistedInject constructor(
         repository = repository,
         activeBizIdFlow = activeBizIdFlow,
         baseStateFlow = uiState,
+        notifyFn = { notify(it) },
+        appContext = appContext
+    )
+
+    private val offlineSyncDelegate = PosOfflineSyncDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        appContext = appContext,
+        localState = localState,
+        uiStateFlow = uiState,
+        userDisplayName = userDisplayName,
+        notifyFn = { notify(it) }
+    )
+
+    private val catalogInventoryDelegate = PosCatalogInventoryDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        appContext = appContext,
+        uiStateFlow = uiState,
+        userDisplayName = userDisplayName,
+        isNetworkConnectedFn = offlineSyncDelegate::isDeviceNetworkConnected,
+        notifyFn = { notify(it) }
+    )
+
+    private val stockTransferDelegate = PosStockTransferDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        uiStateFlow = uiState,
+        userDisplayName = userDisplayName,
+        notifyFn = { notify(it) }
+    )
+
+    private val governanceAndBackupDelegate = PosGovernanceAndBackupDelegate(
+        scope = viewModelScope,
+        repository = repository,
+        adminAiOrchestrator = adminAiOrchestrator,
+        localState = localState,
+        uiStateFlow = uiState,
+        currentUserId = currentUserId,
+        userDisplayName = userDisplayName,
+        switchBusinessFn = ::switchBusiness,
         notifyFn = { notify(it) }
     )
 
@@ -1354,11 +1292,14 @@ class PosViewModel @AssistedInject constructor(
     private val managerPinThrottle = ManagerPinThrottle()
 
     fun verifyManagerPin(pin: String, onResult: (Boolean) -> Unit) {
-        val businessId = uiState.value.activeBusiness?.id
+        val state = uiState.value
+        val businessId = state.activeBusiness?.id
         if (businessId.isNullOrBlank()) {
             onResult(false)
             return
         }
+        val actorName = state.activeMember?.displayName ?: state.userProfile?.displayName ?: "Terminal User"
+        val branchId = state.activeBranch?.id.orEmpty()
         val lockoutSec = managerPinThrottle.remainingLockoutSeconds()
         if (lockoutSec > 0) {
             notify("Too many wrong PIN attempts. Try again in ${lockoutSec}s")
@@ -1369,6 +1310,22 @@ class PosViewModel @AssistedInject constructor(
             val result = repository.verifyManagerOverridePin(businessId, pin.trim())
             val matched = result.getOrDefault(false)
             val attempt = managerPinThrottle.recordOutcome(matched)
+            if (!matched && result.isSuccess) {
+                repository.recordSecurityEvent(
+                    businessId = businessId,
+                    branchId = branchId,
+                    eventType = if (attempt.justLockedOut) "PIN_LOCKOUT" else "PIN_FAILED",
+                    severity = if (attempt.justLockedOut) "CRITICAL" else "WARNING",
+                    actorName = actorName,
+                    entityType = "MANAGER_PIN",
+                    entityId = branchId.ifBlank { businessId },
+                    summary = if (attempt.justLockedOut) {
+                        "Manager PIN locked for ${attempt.lockedRemainingSeconds}s after repeated failed attempts by $actorName"
+                    } else {
+                        "Failed Manager Override PIN attempt (${attempt.failureCountInWindow}) by $actorName"
+                    }
+                )
+            }
             if (attempt.lockedRemainingSeconds > 0) {
                 notify("Too many wrong PIN attempts. Locked for ${attempt.lockedRemainingSeconds}s")
             } else {
@@ -2487,6 +2444,33 @@ class PosViewModel @AssistedInject constructor(
                             actorName = actorName
                         )
                     }
+                    if (saleCustomerPhone.isNotBlank() && totals.totalMinor > 0L) {
+                        val smsLangSw = state.language == "sw"
+                        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val smsRepo = space.altavox.data.sms.SmsRepository.createStandalone(appContext)
+                                smsRepo.dispatchAutomatedEventIfEligible(
+                                    businessId = biz.id,
+                                    branchId = branch.id,
+                                    category = space.altavox.domain.sms.SmsCategory.SALES_RECEIPT,
+                                    rawPhone = saleCustomerPhone,
+                                    customerId = saleCustomer?.id.orEmpty(),
+                                    customerName = saleCustomerName.ifBlank { "Customer" },
+                                    sourceEntityType = "SALE",
+                                    sourceEntityId = saleDocId,
+                                    variables = mapOf(
+                                        "business_name" to biz.name,
+                                        "customer_name" to saleCustomerName.ifBlank { "Customer" },
+                                        "receipt_number" to receiptNum,
+                                        "currency" to biz.currency,
+                                        "amount" to MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency)
+                                    ),
+                                    isSwahili = smsLangSw,
+                                    respectQuietHours = false
+                                )
+                            }
+                        }
+                    }
 
                     val receiptSale = Sale(
                         id = saleDocId,
@@ -2593,7 +2577,7 @@ class PosViewModel @AssistedInject constructor(
                                 val dec = deductedByProduct[product.id] ?: 0L
                                 if (dec > 0L) product.copy(stockQty = (product.stockQty - dec).coerceAtLeast(0L)) else product
                             }
-                            evaluateLowStockAlertsAfterChange(
+                            catalogInventoryDelegate.evaluateLowStockAlertsAfterChange(
                                 businessId = biz.id,
                                 businessName = biz.name,
                                 language = state.language,
@@ -2908,216 +2892,32 @@ class PosViewModel @AssistedInject constructor(
     // -------------------------------------------------------------------------
     // Offline Sync, Workspace, Inventory, CRM, Finance & Admin Actions
     // -------------------------------------------------------------------------
-    fun toggleOfflineMode(enabled: Boolean) {
-        localState.update {
-            it.copy(
-                isOfflineMode = enabled,
-                snackbarMessage = if (enabled) "Switched to Offline Mode — sales queue locally" else "Online Mode active"
-            )
-        }
-        if (!enabled) {
-            syncOfflineQueueNow()
-        }
-    }
+    fun toggleOfflineMode(enabled: Boolean) = offlineSyncDelegate.toggleOfflineMode(enabled)
 
-    fun syncOfflineQueueNow() {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (state.isOfflineMode) {
-            notify("Disable Offline Mode to sync queued transactions")
-            return
-        }
-        viewModelScope.launch {
-            localState.update { it.copy(isSyncingQueue = true, syncErrorMessage = null) }
-            try {
-                val actorName = state.activeMember?.displayName ?: userDisplayName
-                val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-                val summary = repository.syncPendingOfflineSales(
-                    business = biz,
-                    cashierName = actorName,
-                    cashierRole = actorRole
-                )
-                val expenseSync = repository.syncPendingOfflineExpenses(
-                    business = biz,
-                    actorName = actorName,
-                    actorRole = actorRole
-                )
-                val imageSync = repository.catalogImageLifecycleRepository.syncPendingJobs(
-                    business = biz,
-                    forceImmediate = true
-                )
-                val transferSynced = repository.syncQueuedStockTransfers(
-                    business = biz,
-                    actorName = actorName,
-                    actorRole = actorRole
-                ).getOrDefault(0)
-                val debtPaymentsSynced = repository.suiteRepo.syncPendingDebtPayments(
-                    business = biz,
-                    actorName = actorName,
-                    actorRole = actorRole
-                ).getOrDefault(0)
-                val hasPartialIssues =
-                    summary.failedCount > 0 ||
-                        summary.reconciliationCount > 0 ||
-                        expenseSync.failedCount > 0 ||
-                        imageSync.failedRetryableCount > 0 ||
-                        imageSync.failedPermanentCount > 0
-                localState.update {
-                    it.copy(
-                        isSyncingQueue = false,
-                        lastSyncSuccessEpochMs = System.currentTimeMillis(),
-                        syncErrorMessage = if (hasPartialIssues) {
-                            buildList {
-                                if (summary.failedCount > 0) add("${summary.failedCount} sales failed")
-                                if (summary.reconciliationCount > 0) add("${summary.reconciliationCount} need review")
-                                if (expenseSync.failedCount > 0) add("${expenseSync.failedCount} expenses failed")
-                                val imgFail = imageSync.failedRetryableCount + imageSync.failedPermanentCount
-                                if (imgFail > 0) add("$imgFail images failed")
-                            }.joinToString(", ")
-                        } else null,
-                        snackbarMessage = buildString {
-                            append("Sync complete: ${summary.syncedCount} sales, ${expenseSync.syncedCount} expenses, ${imageSync.uploadedCount} images")
-                            if (transferSynced > 0) append(", $transferSynced transfers")
-                            if (debtPaymentsSynced > 0) append(", $debtPaymentsSynced debt payments")
-                            append(" synced")
-                            if (hasPartialIssues) {
-                                append(" (${summary.failedCount} sales failed, ${summary.reconciliationCount} review, ")
-                                append("${expenseSync.failedCount} expenses failed, ")
-                                append("${imageSync.failedRetryableCount + imageSync.failedPermanentCount} images failed)")
-                            }
-                        }
-                    )
-                }
-            } catch (err: Exception) {
-                localState.update {
-                    it.copy(
-                        isSyncingQueue = false,
-                        syncErrorMessage = err.message ?: "Synchronization failed",
-                        snackbarMessage = err.message ?: "Synchronization failed"
-                    )
-                }
-            }
-        }
-    }
+    fun syncOfflineQueueNow() = offlineSyncDelegate.syncOfflineQueueNow()
 
-    fun requeueOfflineSale(localId: String) {
-        val businessId = uiState.value.activeBusiness?.id.orEmpty()
-        if (businessId.isBlank()) {
-            notify("Select an active business before retrying an offline sale.")
-            return
-        }
-        viewModelScope.launch {
-            repository.requeueOfflineSale(localId, businessId)
-                .onSuccess {
-                    notify("Transaction re-queued for sync")
-                    if (!uiState.value.isOfflineMode) syncOfflineQueueNow()
-                }
-                .onFailure { notify(it.message ?: "Failed to re-queue transaction") }
-        }
-    }
+    fun requeueOfflineSale(localId: String) = offlineSyncDelegate.requeueOfflineSale(localId)
 
-    fun dismissOfflineQueueItem(localId: String) {
-        val businessId = uiState.value.activeBusiness?.id.orEmpty()
-        if (businessId.isBlank()) {
-            notify("Select an active business before clearing an offline sale.")
-            return
-        }
-        viewModelScope.launch {
-            repository.dismissOfflineQueueItem(localId, businessId)
-                .onSuccess { notify("Offline queue entry cleared") }
-                .onFailure { notify(it.message ?: "Failed to clear offline entry") }
-        }
-    }
+    fun dismissOfflineQueueItem(localId: String) = offlineSyncDelegate.dismissOfflineQueueItem(localId)
 
-    fun retryOfflineExpense(localId: String) {
-        val state = uiState.value
-        val business = state.activeBusiness
-        if (business == null) {
-            notify("Select an active business before retrying an expense.")
-            return
-        }
-        if (!state.hasPermission(PosPermission.ACCESS_FINANCIALS)) {
-            notify("Permission denied: ACCESS_FINANCIALS required to retry expenses.")
-            return
-        }
-        if (state.isOfflineMode) {
-            notify("Connect and switch to Online Mode before retrying an expense.")
-            return
-        }
-        val actorName = state.activeMember?.displayName ?: userDisplayName
-        val actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-        viewModelScope.launch {
-            repository.retryOfflineExpense(business, localId, actorName, actorRole)
-                .onSuccess { notify("Offline expense synchronized") }
-                .onFailure { notify(it.message ?: "Failed to retry offline expense") }
-        }
-    }
+    fun retryOfflineExpense(localId: String) = offlineSyncDelegate.retryOfflineExpense(localId)
 
-    fun switchBranch(branchId: String) {
-        val state = uiState.value
-        val bizId = state.activeBusiness?.id ?: return
-        localState.update { it.copy(activeBranchId = branchId) }
-        viewModelScope.launch {
-            repository.updateUserWorkspaceSelection(bizId, branchId, state.language)
-        }
-    }
+    fun switchBranch(branchId: String) = offlineSyncDelegate.switchBranch(branchId)
 
-    fun switchLanguage(lang: String) {
-        val state = uiState.value
-        MoneyFormatter.setLocaleTag(lang)
-        localState.update { it.copy(language = lang) }
-        val businessId = state.activeBusiness?.id ?: return
-        val branchId = state.activeBranch?.id.orEmpty()
-        viewModelScope.launch {
-            PosPreferencesStore(appContext).setPreferredLanguage(lang)
-            if (businessId.isNotBlank()) {
-                repository.updateUserWorkspaceSelection(businessId, branchId, lang)
-            }
-        }
-    }
-
-    private fun isDeviceNetworkConnected(): Boolean {
-        if (uiState.value.isOfflineMode) return false
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return true
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    fun switchLanguage(lang: String) = offlineSyncDelegate.switchLanguage(lang)
 
     suspend fun stageCatalogImage(
         uri: Uri,
         previousStagedPath: String? = null
-    ): Result<StagedCatalogImage> = withContext(Dispatchers.IO) {
-        CatalogImageProcessor.stageSelectedUri(
-            context = appContext,
-            uri = uri,
-            previousStagedPath = previousStagedPath
-        )
-    }
+    ): Result<StagedCatalogImage> = catalogInventoryDelegate.stageCatalogImage(uri, previousStagedPath)
 
-    fun discardStagedCatalogImage(stagedPath: String?) {
-        val path = stagedPath?.trim().orEmpty()
-        if (path.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            CatalogImageProcessor.deleteStagedFileSafely(
-                CatalogImageProcessor.stagingDirectory(appContext),
-                path
-            )
-        }
-    }
+    fun discardStagedCatalogImage(stagedPath: String?) =
+        catalogInventoryDelegate.discardStagedCatalogImage(stagedPath)
 
     suspend fun verifyExistingCatalogImage(
         imageUrl: String,
         storagePath: String
-    ): Result<Boolean> = withContext(Dispatchers.IO) {
-        if (!isDeviceNetworkConnected()) return@withContext Result.success(true)
-        val target = storagePath.trim().ifBlank { imageUrl.trim() }
-        if (target.isBlank() || target.startsWith("data:image/", ignoreCase = true)) {
-            return@withContext Result.success(true)
-        }
-        repository.catalogImageStorageGateway.verifyObjectExists(target)
-    }
+    ): Result<Boolean> = catalogInventoryDelegate.verifyExistingCatalogImage(imageUrl, storagePath)
 
     suspend fun saveProductWithImageLifecycle(
         product: Product,
@@ -3127,461 +2927,96 @@ class PosViewModel @AssistedInject constructor(
         queuePendingOnUploadFailure: Boolean = false,
         useCompactInlineFallback: Boolean = false,
         onUploadProgress: (Float) -> Unit = {}
-    ): Result<CatalogImageSaveOutcome> {
-        val state = uiState.value
-        val biz = state.activeBusiness
-            ?: return Result.failure(
-                CatalogImageDiagnosticException(
-                    CatalogImageDiagnostic(
-                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
-                        userMessage = "Select an active business before saving a product.",
-                        stage = "business_check",
-                        retryable = false
-                    )
-                )
-            )
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            return Result.failure(
-                CatalogImageDiagnosticException(
-                    CatalogImageDiagnostic(
-                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
-                        userMessage = "Permission denied: MANAGE_INVENTORY required",
-                        stage = "permission_check",
-                        retryable = false
-                    )
-                )
-            )
-        }
-        val sku = product.sku.trim()
-        val barcode = product.barcode.trim()
-        if (product.name.isBlank() || sku.isBlank()) {
-            return Result.failure(
-                CatalogImageDiagnosticException(
-                    CatalogImageDiagnostic(
-                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
-                        userMessage = if (product.isService) "Service name and service code are required" else "Product name and SKU are required",
-                        stage = "validation",
-                        retryable = false
-                    )
-                )
-            )
-        }
-        val identityConflict = state.products.firstOrNull { current ->
-            current.id != product.id && (
-                current.sku.trim().equals(sku, ignoreCase = true) ||
-                    (barcode.isNotBlank() && current.barcode.trim().equals(barcode, ignoreCase = true))
-                )
-        }
-        if (identityConflict != null) {
-            val conflictMsg = if (identityConflict.sku.trim().equals(sku, ignoreCase = true)) {
-                "SKU already belongs to ${identityConflict.name}"
-            } else {
-                "Barcode already belongs to ${identityConflict.name}"
-            }
-            return Result.failure(
-                CatalogImageDiagnosticException(
-                    CatalogImageDiagnostic(
-                        errorCode = CatalogImageErrorCode.PRODUCT_SAVE_FAILED,
-                        userMessage = conflictMsg,
-                        stage = "validation",
-                        retryable = false
-                    )
-                )
-            )
-        }
+    ): Result<CatalogImageSaveOutcome> = catalogInventoryDelegate.saveProductWithImageLifecycle(
+        product = product,
+        imageState = imageState,
+        previousImageUrl = previousImageUrl,
+        previousUpdatedEpochMs = previousUpdatedEpochMs,
+        queuePendingOnUploadFailure = queuePendingOnUploadFailure,
+        useCompactInlineFallback = useCompactInlineFallback,
+        onUploadProgress = onUploadProgress
+    )
 
-        val normalizedProduct = product.copy(
-            name = product.name.trim(),
-            sku = sku,
-            barcode = barcode,
-            category = product.category.trim().ifBlank { "General" },
-            unit = product.unit.trim().ifBlank { "Pcs" }
-        )
-        val result = withContext(Dispatchers.IO) {
-            repository.catalogImageLifecycleRepository.saveProductWithImageLifecycle(
-                business = biz,
-                product = normalizedProduct,
-                imageState = imageState,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
-                isOnline = isDeviceNetworkConnected(),
-                queuePendingOnUploadFailure = queuePendingOnUploadFailure,
-                useCompactInlineFallback = useCompactInlineFallback,
-                autoCompactInlineWhenStorageUnavailable = !queuePendingOnUploadFailure,
-                onUploadProgress = onUploadProgress
-            )
-        }
-        result.onSuccess { outcome ->
-            val savedId = when (outcome) {
-                is CatalogImageSaveOutcome.SavedWithoutImage -> outcome.productId
-                is CatalogImageSaveOutcome.SavedSynced -> outcome.productId
-                is CatalogImageSaveOutcome.SavedPendingUpload -> outcome.productId
-            }
-            if (previousImageUrl.isNotBlank() &&
-                (imageState is ProductImageState.NewImageSelected || imageState is ProductImageState.ImageRemoved)
-            ) {
-                CatalogImageUtils.evictCatalogImageCache(
-                    context = appContext,
-                    productId = savedId,
-                    rawUrl = previousImageUrl,
-                    updatedEpochMs = previousUpdatedEpochMs
-                )
-            }
-            when (outcome) {
-                is CatalogImageSaveOutcome.SavedPendingUpload -> {
-                    notify(
-                        if (outcome.diagnostic != null) {
-                            "Product saved locally — image queued for retry when connection improves"
-                        } else {
-                            "Product saved offline — image will upload automatically when online"
-                        }
-                    )
-                }
-                is CatalogImageSaveOutcome.SavedSynced -> {
-                    val savedCompactInline = outcome.storagePath.isBlank() &&
-                        outcome.imageUrl.startsWith("data:image/", ignoreCase = true)
-                    notify(
-                        when {
-                            product.isService && savedCompactInline -> "Service saved with compact cloud photo"
-                            savedCompactInline -> "Product saved with compact cloud photo"
-                            product.isService -> "Service saved"
-                            else -> "Product saved"
-                        }
-                    )
-                }
-                else -> notify(if (product.isService) "Service saved" else "Product saved")
-            }
-        }
-        return result
-    }
+    fun saveProduct(product: Product) = catalogInventoryDelegate.saveProduct(product)
 
-    fun saveProduct(product: Product) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied: MANAGE_INVENTORY required")
-            return
-        }
-        val sku = product.sku.trim()
-        val barcode = product.barcode.trim()
-        if (product.name.isBlank() || sku.isBlank()) {
-            notify(if (product.isService) "Service name and service code are required" else "Product name and SKU are required")
-            return
-        }
-        val identityConflict = state.products.firstOrNull { current ->
-            current.id != product.id && (
-                current.sku.trim().equals(sku, ignoreCase = true) ||
-                    (barcode.isNotBlank() && current.barcode.trim().equals(barcode, ignoreCase = true))
-                )
-        }
-        if (identityConflict != null) {
-            notify(
-                if (identityConflict.sku.trim().equals(sku, ignoreCase = true)) {
-                    "SKU already belongs to ${identityConflict.name}"
-                } else {
-                    "Barcode already belongs to ${identityConflict.name}"
-                }
-            )
-            return
-        }
-        viewModelScope.launch {
-            repository.saveProduct(
-                business = biz,
-                product = product.copy(
-                    name = product.name.trim(),
-                    sku = sku,
-                    barcode = barcode,
-                    category = product.category.trim().ifBlank { "General" },
-                    unit = product.unit.trim().ifBlank { "Pcs" }
-                ),
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify(if (product.isService) "Service saved" else "Product saved") }
-                .onFailure { notify(it.message ?: "Failed to save product") }
-        }
-    }
+    fun bulkAdjustProductPrices(products: List<Product>, percentageChange: Double) =
+        catalogInventoryDelegate.bulkAdjustProductPrices(products, percentageChange)
 
-    /**
-     * Applies a percentage price adjustment to a reviewed set of active products.
-     * A positive percentage increases prices; a negative percentage reduces them.
-     * Each product is persisted through the normal audited repository path.
-     */
-    fun bulkAdjustProductPrices(products: List<Product>, percentageChange: Double) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied: MANAGE_INVENTORY required")
-            return
-        }
-        if (products.isEmpty()) {
-            notify("Select at least one active product")
-            return
-        }
-        if (!percentageChange.isFinite() || percentageChange !in -99.0..500.0) {
-            notify("Price adjustment must be between -99% and +500%")
-            return
-        }
-        viewModelScope.launch {
-            var updated = 0
-            var failed = 0
-            products.distinctBy { it.id }.filter { it.isActive }.forEach { product ->
-                val adjustedProduct = BulkPriceAdjustmentEngine.adjustProduct(product, percentageChange)
-                val result = repository.saveProduct(
-                    business = biz,
-                    product = adjustedProduct,
-                    actorName = state.activeMember?.displayName ?: userDisplayName,
-                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-                )
-                if (result.isSuccess) updated++ else failed++
-            }
-            notify("Bulk price update: $updated updated, $failed failed")
-        }
-    }
+    fun bulkAssignProductCategory(products: List<Product>, categoryName: String) =
+        catalogInventoryDelegate.bulkAssignProductCategory(products, categoryName)
 
-    /**
-     * Reassigns the category for a reviewed set of active inventory items.
-     * Updates use the regular repository write path so tenant checks and audit logs remain active.
-     */
-    fun bulkAssignProductCategory(products: List<Product>, categoryName: String) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied: MANAGE_INVENTORY required")
-            return
-        }
-        val normalizedCategory = categoryName.trim().replace(Regex("\\s+"), " ")
-        if (normalizedCategory.isBlank() || normalizedCategory.length > 80) {
-            notify("Category name must contain 1–80 characters")
-            return
-        }
-        val targets = products.distinctBy { it.id }.filter { it.isActive }
-        if (targets.isEmpty()) {
-            notify("No active products match the current filters")
-            return
-        }
-        viewModelScope.launch {
-            var updated = 0
-            var failed = 0
-            targets.forEach { product ->
-                val result = repository.saveProduct(
-                    business = biz,
-                    product = product.copy(category = normalizedCategory),
-                    actorName = state.activeMember?.displayName ?: userDisplayName,
-                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-                )
-                if (result.isSuccess) updated++ else failed++
-            }
-            notify("Bulk category update: $updated updated, $failed failed")
-        }
-    }
+    fun bulkSetMinimumStockLevel(products: List<Product>, minimumStockLevel: Long) =
+        catalogInventoryDelegate.bulkSetMinimumStockLevel(products, minimumStockLevel)
 
-    /**
-     * Applies one low-stock alert threshold to a filtered set of active products.
-     */
-    fun bulkSetMinimumStockLevel(products: List<Product>, minimumStockLevel: Long) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied: MANAGE_INVENTORY required")
-            return
-        }
-        if (minimumStockLevel !in 0L..1_000_000_000L) {
-            notify("Minimum stock level must be between 0 and 1,000,000,000")
-            return
-        }
-        val targets = products.distinctBy { it.id }.filter { it.isActive }
-        if (targets.isEmpty()) {
-            notify("No active products match the current filters")
-            return
-        }
-        viewModelScope.launch {
-            var updated = 0
-            var failed = 0
-            targets.forEach { product ->
-                val result = repository.saveProduct(
-                    business = biz,
-                    product = product.copy(minStockLevel = minimumStockLevel),
-                    actorName = state.activeMember?.displayName ?: userDisplayName,
-                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-                )
-                if (result.isSuccess) updated++ else failed++
-            }
-            notify("Bulk stock alert update: $updated updated, $failed failed")
-        }
-    }
+    fun importProducts(products: List<Product>) = catalogInventoryDelegate.importProducts(products)
 
-    fun importProducts(products: List<Product>) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied: MANAGE_INVENTORY required")
-            return
-        }
-        if (products.isEmpty()) {
-            notify("No product rows to import")
-            return
-        }
-        viewModelScope.launch {
-            val preflight = ProductImportValidationEngine.validate(
-                incoming = products,
-                existing = state.products,
-                defaultBranchId = state.activeBranch?.id.orEmpty()
-            )
-            var imported = 0
-            var failed = preflight.rejected.size
-            preflight.accepted.forEach { candidate ->
-                val result = repository.saveProduct(
-                    business = biz,
-                    product = candidate,
-                    actorName = state.activeMember?.displayName ?: userDisplayName,
-                    actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-                )
-                if (result.isSuccess) imported++ else failed++
-            }
-            notify("Import complete: $imported added, $failed skipped. Preflight rejected ${preflight.rejected.size} rows.")
-        }
-    }
+    fun archiveProduct(product: Product) = catalogInventoryDelegate.archiveProduct(product)
 
-    fun archiveProduct(product: Product) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.archiveProductWithAudit(
-                biz,
-                product,
-                state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Product archived with audit log") }
-        }
-    }
+    fun restoreProduct(product: Product) = catalogInventoryDelegate.restoreProduct(product)
 
-    fun restoreProduct(product: Product) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied: MANAGE_INVENTORY required")
-            return
-        }
-        if (product.isActive) {
-            notify("Product is not in the recycle bin")
-            return
-        }
-        viewModelScope.launch {
-            repository.restoreProductWithAudit(
-                biz,
-                product,
-                state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Product restored to active inventory") }
-                .onFailure { notify(it.message ?: "Could not restore product") }
-        }
-    }
+    fun adjustStock(productId: String, type: String, delta: Long, reason: String) =
+        catalogInventoryDelegate.adjustStock(productId, type, delta, reason)
 
-    fun adjustStock(productId: String, type: String, delta: Long, reason: String) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.adjustStockAtomic(
-                biz,
-                productId,
-                type,
-                delta,
-                reason,
-                state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess {
-                notify("Stock adjusted ($type)")
-                val projected = state.products.map { product ->
-                    if (product.id == productId) {
-                        product.copy(stockQty = (product.stockQty + delta).coerceAtLeast(0L))
-                    } else {
-                        product
-                    }
-                }
-                evaluateLowStockAlertsAfterChange(
-                    businessId = biz.id,
-                    businessName = biz.name,
-                    language = state.language,
-                    products = projected
-                )
-            }
-                .onFailure { notify(it.message ?: "Adjustment failed") }
-        }
-    }
-
-    private fun evaluateLowStockAlertsAfterChange(
-        businessId: String,
-        businessName: String,
-        language: String,
-        products: List<Product>
+    fun sendCloudDebtReminderSms(
+        customer: Customer,
+        phone: String,
+        message: String,
+        saleId: String = ""
     ) {
-        if (businessId.isBlank() || products.isEmpty()) return
+        val state = uiState.value
+        val biz = state.activeBusiness ?: return
+        val branch = state.activeBranch
+        if (!state.hasPermission(PosPermission.SMS_SEND)) {
+            notify("Permission denied: SMS_SEND required")
+            return
+        }
+        val actorName = state.activeMember?.displayName?.ifBlank { userDisplayName } ?: userDisplayName
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val prefs = PosPreferencesStore(appContext).preferencesFlow.first()
-                if (!prefs.lowStockNotificationsEnabled) return@launch
-                space.altavox.nativebridge.services.InventoryThresholdMonitorWorker.evaluateAndNotifyLocal(
-                    context = appContext,
-                    businessId = businessId,
-                    businessName = businessName,
-                    products = products,
-                    thresholdOverride = prefs.lowStockThresholdOverride,
-                    language = language,
-                    force = false
+            val smsRepo = space.altavox.data.sms.SmsRepository.createStandalone(appContext)
+            smsRepo.ensureDefaultsSeeded(biz.id)
+            val result = smsRepo.enqueueAndAttemptSend(
+                businessId = biz.id,
+                branchId = branch?.id.orEmpty(),
+                rawPhone = phone,
+                message = message,
+                category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
+                templateCode = "DEBT_REMINDER",
+                customerId = customer.id,
+                customerName = customer.name,
+                sourceEntityType = "DEBT_REMINDER",
+                sourceEntityId = saleId.ifBlank { customer.id },
+                queuedByUid = currentUserId,
+                queuedByName = actorName
+            )
+            result.onSuccess { outcome ->
+                suite.logDebtFollowUp(
+                    space.altavox.domain.model.DebtFollowUpAction(
+                        businessId = biz.id,
+                        customerId = customer.id,
+                        customerName = customer.name,
+                        saleId = saleId,
+                        channel = "UPESI_SMS",
+                        outcome = if (outcome.sentImmediately) "REMINDER_SENT" else "QUEUED_OFFLINE",
+                        messagePreview = message,
+                        note = outcome.userMessage,
+                        actionEpochMs = System.currentTimeMillis()
+                    )
                 )
+                if (!outcome.sentImmediately) {
+                    space.altavox.nativebridge.services.SmsSyncScheduler(appContext).enqueueImmediateDrain(biz.id)
+                }
+                notify(outcome.userMessage)
+            }.onFailure { err ->
+                notify(err.message ?: "Failed to queue UPESI SMS reminder")
             }
         }
     }
 
-    fun transferWarehouseStock(sourceProduct: Product, targetWarehouseId: String, qty: Long, reason: String) {
-        val state = uiState.value
-        val business = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.transferWarehouseStockAtomic(
-                business,
-                sourceProduct,
-                targetWarehouseId,
-                qty,
-                reason,
-                state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Stock transferred between warehouses") }
-                .onFailure { notify(it.message ?: "Warehouse transfer failed") }
-        }
-    }
+    fun transferWarehouseStock(sourceProduct: Product, targetWarehouseId: String, qty: Long, reason: String) =
+        stockTransferDelegate.transferWarehouseStock(sourceProduct, targetWarehouseId, qty, reason)
 
-    fun transferStock(sourceProduct: Product, targetBranchId: String, qty: Long, reason: String) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.transferStockAtomic(
-                biz,
-                sourceProduct,
-                targetBranchId,
-                qty,
-                reason,
-                state.activeMember?.displayName ?: userDisplayName,
-                state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Stock transferred") }
-                .onFailure { notify(it.message ?: "Transfer failed") }
-        }
-    }
+    fun transferStock(sourceProduct: Product, targetBranchId: String, qty: Long, reason: String) =
+        stockTransferDelegate.transferStock(sourceProduct, targetBranchId, qty, reason)
 
     fun createStockTransferRequest(
         sourceBranchId: String,
@@ -3590,241 +3025,33 @@ class PosViewModel @AssistedInject constructor(
         reason: String,
         notes: String = "",
         onComplete: (Boolean) -> Unit = {}
-    ) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            onComplete(false)
-            return
-        }
-        val sourceBranch = state.branches.firstOrNull { it.id == sourceBranchId }
-        val targetBranch = state.branches.firstOrNull { it.id == targetBranchId }
-        if (sourceBranch == null || targetBranch == null) {
-            notify("Select valid source and destination branches")
-            onComplete(false)
-            return
-        }
-        viewModelScope.launch {
-            repository.createStockTransferRequest(
-                business = biz,
-                sourceBranch = sourceBranch,
-                targetBranch = targetBranch,
-                lines = lines,
-                reason = reason,
-                notes = notes,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name,
-                isOfflineMode = state.isOfflineMode,
-                existingTransferCount = state.stockTransfers.size
-            ).onSuccess {
-                notify(
-                    if (state.isOfflineMode) "Transfer request queued offline for branch sync"
-                    else "Transfer request submitted to ${sourceBranch.name}"
-                )
-                onComplete(true)
-            }.onFailure {
-                notify(it.message ?: "Failed to create transfer request")
-                onComplete(false)
-            }
-        }
-    }
+    ) = stockTransferDelegate.createStockTransferRequest(sourceBranchId, targetBranchId, lines, reason, notes, onComplete)
 
-    fun approveStockTransferRequest(transfer: StockTransferRequest, notes: String = transfer.notes) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.approveStockTransferRequest(
-                business = biz,
-                transfer = transfer,
-                notes = notes,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("Transfer ${transfer.transferNumber} approved") }
-                .onFailure { notify(it.message ?: "Approval failed") }
-        }
-    }
+    fun approveStockTransferRequest(transfer: StockTransferRequest, notes: String = transfer.notes) =
+        stockTransferDelegate.approveStockTransferRequest(transfer, notes)
 
     fun dispatchStockTransfer(
         transfer: StockTransferRequest,
         dispatchedByProductId: Map<String, Long> = emptyMap(),
         notes: String = transfer.notes
-    ) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.dispatchStockTransferAtomic(
-                business = biz,
-                transfer = transfer,
-                dispatchedQuantitiesBySourceProductId = dispatchedByProductId,
-                notes = notes,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("${transfer.transferNumber} dispatched — stock now in transit") }
-                .onFailure { notify(it.message ?: "Dispatch failed") }
-        }
-    }
+    ) = stockTransferDelegate.dispatchStockTransfer(transfer, dispatchedByProductId, notes)
 
     fun receiveStockTransfer(
         transfer: StockTransferRequest,
         receivedByProductId: Map<String, Long> = emptyMap(),
         discrepancyNote: String = ""
-    ) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.receiveStockTransferAtomic(
-                business = biz,
-                transfer = transfer,
-                receivedQuantitiesBySourceProductId = receivedByProductId,
-                discrepancyNote = discrepancyNote,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { notify("${transfer.transferNumber} received at ${transfer.targetBranchName}") }
-                .onFailure { notify(it.message ?: "Receiving transfer failed") }
-        }
-    }
+    ) = stockTransferDelegate.receiveStockTransfer(transfer, receivedByProductId, discrepancyNote)
 
     fun rejectOrCancelStockTransfer(
         transfer: StockTransferRequest,
         targetStatus: String,
         reasonNote: String
-    ) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.rejectOrCancelStockTransferAtomic(
-                business = biz,
-                transfer = transfer,
-                targetStatus = targetStatus,
-                reasonNote = reasonNote,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess {
-                val returnedMsg = if (transfer.status == StockTransferStatus.IN_TRANSIT) " and source stock restored" else ""
-                notify("${transfer.transferNumber} marked $targetStatus$returnedMsg")
-            }.onFailure { notify(it.message ?: "Action failed") }
-        }
-    }
+    ) = stockTransferDelegate.rejectOrCancelStockTransfer(transfer, targetStatus, reasonNote)
 
     fun syncProductCatalogToBranches(
         sourceProduct: Product,
         targetBranchIds: List<String>
-    ) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_INVENTORY)) {
-            notify("Permission denied")
-            return
-        }
-        viewModelScope.launch {
-            repository.syncProductCatalogToBranches(
-                business = biz,
-                sourceProduct = sourceProduct,
-                targetBranchIds = targetBranchIds,
-                existingProducts = state.products,
-                actorName = state.activeMember?.displayName ?: userDisplayName,
-                actorRole = state.activeMember?.role ?: PosRole.BUSINESS_OWNER.name
-            ).onSuccess { count ->
-                notify("Synced ${sourceProduct.sku} across $count remote branch(es)")
-            }.onFailure {
-                notify(it.message ?: "Branch catalog sync failed")
-            }
-        }
-    }
-
-    private fun mergeTransfers(
-        remote: List<StockTransferRequest>?,
-        cached: List<CachedStockTransferEntity>,
-        isOfflineMode: Boolean
-    ): List<StockTransferRequest> {
-        val queuedLocal = cached
-            .filter { it.syncStatus in listOf(OfflineSyncStates.QUEUED, OfflineSyncStates.FAILED, OfflineSyncStates.FAILED_RETRYABLE) }
-            .map { cachedEntityToTransfer(it) }
-        val base = when {
-            remote != null && (!isOfflineMode || remote.isNotEmpty()) -> remote
-            remote != null && remote.isNotEmpty() -> remote
-            else -> cached.filter { it.syncStatus == OfflineSyncStates.SYNCHRONIZED }.map { cachedEntityToTransfer(it) }
-        }
-        val remoteIds = base.mapTo(HashSet()) { it.id }
-        val merged = queuedLocal.filter { it.id !in remoteIds } + base
-        return merged.sortedByDescending {
-            it.requestedEpochMs.takeIf { ts -> ts > 0L } ?: (it.createdAt?.seconds?.times(1000L) ?: 0L)
-        }
-    }
-
-    private fun cachedEntityToTransfer(entity: CachedStockTransferEntity): StockTransferRequest {
-        val parsedItems = runCatching {
-            val arr = org.json.JSONArray(entity.itemsJson)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    add(
-                        StockTransferLine(
-                            sourceProductId = obj.optString("sourceProductId"),
-                            targetProductId = obj.optString("targetProductId"),
-                            sku = obj.optString("sku"),
-                            productName = obj.optString("productName"),
-                            unit = obj.optString("unit", "Pcs"),
-                            requestedQty = obj.optLong("requestedQty", 0L),
-                            dispatchedQty = obj.optLong("dispatchedQty", 0L),
-                            receivedQty = obj.optLong("receivedQty", 0L),
-                            unitCostMinor = obj.optLong("unitCostMinor", 0L)
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-        return StockTransferRequest(
-            id = entity.id,
-            businessId = entity.businessId,
-            ownerId = entity.ownerId,
-            transferNumber = entity.transferNumber,
-            sourceBranchId = entity.sourceBranchId,
-            sourceBranchName = entity.sourceBranchName,
-            sourceWarehouseId = entity.sourceWarehouseId,
-            targetBranchId = entity.targetBranchId,
-            targetBranchName = entity.targetBranchName,
-            targetWarehouseId = entity.targetWarehouseId,
-            status = entity.status,
-            items = parsedItems,
-            totalRequestedQty = entity.totalRequestedQty,
-            totalDispatchedQty = entity.totalDispatchedQty,
-            totalReceivedQty = entity.totalReceivedQty,
-            reason = entity.reason,
-            notes = entity.notes,
-            discrepancyNote = entity.discrepancyNote,
-            requestedByUid = entity.requestedByUid,
-            requestedByName = entity.requestedByName,
-            approvedByUid = entity.approvedByUid,
-            approvedByName = entity.approvedByName,
-            dispatchedByUid = entity.dispatchedByUid,
-            dispatchedByName = entity.dispatchedByName,
-            receivedByUid = entity.receivedByUid,
-            receivedByName = entity.receivedByName,
-            cancelledOrRejectedByUid = entity.cancelledOrRejectedByUid,
-            cancelledOrRejectedByName = entity.cancelledOrRejectedByName,
-            requestedEpochMs = entity.requestedEpochMs,
-            dispatchedEpochMs = entity.dispatchedEpochMs,
-            receivedEpochMs = entity.receivedEpochMs
-        )
-    }
+    ) = stockTransferDelegate.syncProductCatalogToBranches(sourceProduct, targetBranchIds)
 
     private fun mergeCustomers(
         remote: List<Customer>,
@@ -4767,41 +3994,7 @@ class PosViewModel @AssistedInject constructor(
         }
     }
 
-    fun askAdminCopilot(question: String) {
-        val state = uiState.value
-        if (!state.isPlatformAdmin) {
-            notify("Verified platform administrator access is required")
-            return
-        }
-        if (question.isBlank()) {
-            localState.update { it.copy(adminCopilotError = "Enter a question to continue.") }
-            return
-        }
-        val tenantContext = buildString {
-            appendLine("tenantCount=${state.businesses.size}")
-            appendLine("suspendedTenantCount=${state.businesses.count { it.isSuspended }}")
-            appendLine("enterpriseErpUnlockedForAll=true")
-            appendLine("setupCompletedCount=${state.businesses.count { it.initialSetupComplete }}")
-        }
-        localState.update {
-            it.copy(isAdminCopilotBusy = true, adminCopilotResponse = "", adminCopilotError = null)
-        }
-        viewModelScope.launch {
-            adminAiOrchestrator.askPlatformAdminCopilot(
-                question = question,
-                platformContext = tenantContext,
-                language = state.language
-            ).onSuccess { response ->
-                localState.update {
-                    it.copy(isAdminCopilotBusy = false, adminCopilotResponse = response)
-                }
-            }.onFailure { error ->
-                val message = space.altavox.domain.ai.AiOrchestrator.toFriendlyUserNotice(error, state.language)
-                localState.update { it.copy(isAdminCopilotBusy = false, adminCopilotError = message) }
-                notify(message)
-            }
-        }
-    }
+    fun askAdminCopilot(question: String) = governanceAndBackupDelegate.askAdminCopilot(question)
 
     fun updateTenantEntitlements(
         businessId: String,
@@ -4813,46 +4006,20 @@ class PosViewModel @AssistedInject constructor(
         enableProjects: Boolean,
         enableQuality: Boolean,
         enableManufacturingBom: Boolean
-    ) {
-        val state = uiState.value
-        if (!state.isPlatformAdmin) {
-            notify("Verified platform administrator access is required")
-            return
-        }
-        if (state.businesses.none { it.id == businessId }) {
-            notify("Workspace is not present in the verified tenant directory")
-            return
-        }
-        viewModelScope.launch {
-            repository.updatePlatformTenantEntitlements(
-                businessId = businessId,
-                subscriptionTier = subscriptionTier,
-                isSuspended = isSuspended,
-                enableHrPayroll = enableHrPayroll,
-                enableAssets = enableAssets,
-                enableFleet = enableFleet,
-                enableProjects = enableProjects,
-                enableQuality = enableQuality,
-                enableManufacturingBom = enableManufacturingBom
-            ).onSuccess { notify("Tenant entitlements updated") }
-                .onFailure { notify(it.message ?: "Failed to update tenant entitlements") }
-        }
-    }
+    ) = governanceAndBackupDelegate.updateTenantEntitlements(
+        businessId = businessId,
+        subscriptionTier = subscriptionTier,
+        isSuspended = isSuspended,
+        enableHrPayroll = enableHrPayroll,
+        enableAssets = enableAssets,
+        enableFleet = enableFleet,
+        enableProjects = enableProjects,
+        enableQuality = enableQuality,
+        enableManufacturingBom = enableManufacturingBom
+    )
 
-    fun quickToggleTenantSuspension(business: Business) {
-        updateTenantEntitlements(
-            businessId = business.id,
-            subscriptionTier = business.subscriptionTier.trim().uppercase()
-                .takeIf { it in setOf("FREE", "STANDARD", "ENTERPRISE") } ?: "ENTERPRISE",
-            isSuspended = !business.isSuspended,
-            enableHrPayroll = business.enableHrPayroll,
-            enableAssets = business.enableAssets,
-            enableFleet = business.enableFleet,
-            enableProjects = business.enableProjects,
-            enableQuality = business.enableQuality,
-            enableManufacturingBom = business.enableManufacturingBom
-        )
-    }
+    fun quickToggleTenantSuspension(business: Business) =
+        governanceAndBackupDelegate.quickToggleTenantSuspension(business)
 
     fun publishPlatformRelease(
         platformId: String,
@@ -4863,248 +4030,40 @@ class PosViewModel @AssistedInject constructor(
         releaseNotes: String,
         downloadUrl: String,
         playStoreUrl: String
-    ) {
-        val state = uiState.value
-        if (!state.isPlatformAdmin) {
-            notify("Verified platform administrator access is required")
-            return
-        }
-        viewModelScope.launch {
-            repository.publishPlatformRelease(
-                platformId = platformId,
-                latestVersionCode = latestVersionCode,
-                latestVersionName = latestVersionName,
-                minSupportedVersionCode = minSupportedVersionCode,
-                releaseChannel = releaseChannel,
-                releaseNotes = releaseNotes,
-                downloadUrl = downloadUrl,
-                playStoreUrl = playStoreUrl
-            ).onSuccess { notify("Published release manifest for $platformId") }
-                .onFailure { notify(it.message ?: "Failed to publish release manifest") }
-        }
-    }
+    ) = governanceAndBackupDelegate.publishPlatformRelease(
+        platformId = platformId,
+        latestVersionCode = latestVersionCode,
+        latestVersionName = latestVersionName,
+        minSupportedVersionCode = minSupportedVersionCode,
+        releaseChannel = releaseChannel,
+        releaseNotes = releaseNotes,
+        downloadUrl = downloadUrl,
+        playStoreUrl = playStoreUrl
+    )
 
-    fun logBackupExport(exportType: String, summary: String) {
-        val state = uiState.value
-        val business = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS) &&
-            !state.hasPermission(PosPermission.ACCESS_FINANCIALS) &&
-            !state.hasPermission(PosPermission.MANAGE_ACCOUNTING)
-        ) {
-            notify("Permission denied: backup export audit requires financial or settings access")
-            return
-        }
-        viewModelScope.launch {
-            repository.recordBackupExport(business, exportType, summary)
-                .onFailure { notify(it.message ?: "Failed to record backup export") }
-        }
-    }
+    fun logBackupExport(exportType: String, summary: String) =
+        governanceAndBackupDelegate.logBackupExport(exportType, summary)
 
     fun restoreWorkspaceBackup(
         preview: WorkspaceBackupPreview,
         selectedModules: Set<BackupEntityModule>,
         onComplete: (Result<String>) -> Unit
-    ) {
-        val state = uiState.value
-        val business = state.activeBusiness
-        if (business == null) {
-            onComplete(Result.failure(IllegalStateException("Select a workspace before restoring a backup.")))
-            return
-        }
-        if (!state.hasPermission(PosPermission.MANAGE_SETTINGS)) {
-            onComplete(Result.failure(SecurityException("MANAGE_SETTINGS permission is required to restore workspace data.")))
-            return
-        }
-        if (preview.businessId != business.id) {
-            onComplete(Result.failure(IllegalArgumentException("This backup belongs to a different workspace.")))
-            return
-        }
-        if (state.isInspectingExternalTenant) {
-            onComplete(Result.failure(SecurityException("Workspace restore is unavailable while inspecting another tenant.")))
-            return
-        }
-        if (selectedModules.isEmpty() || !preview.availableModules.containsAll(selectedModules)) {
-            onComplete(Result.failure(IllegalArgumentException("Choose one or more modules available in this backup.")))
-            return
-        }
-        val expenseIdsAlreadyPresent = if (BackupEntityModule.EXPENSES in selectedModules) {
-            val existingIds = state.expenses.map { it.id }.toSet()
-            preview.parsedSnapshot.expenses
-                .filter { it.id.isNotBlank() && it.id in existingIds }
-                .map { it.id }
-        } else {
-            emptyList()
-        }
-        if (expenseIdsAlreadyPresent.isNotEmpty()) {
-            onComplete(
-                Result.failure(
-                    IllegalStateException(
-                        "Expense restore would duplicate ${expenseIdsAlreadyPresent.size} existing record(s); " +
-                            "the current ledger does not support safe in-place expense restore."
-                    )
-                )
-            )
-            return
-        }
-        viewModelScope.launch {
-            var completedWrites = 0
-            try {
-                val actorName = state.activeMember?.displayName.orEmpty().ifBlank { userDisplayName }
-                val actorRole = state.activeMember?.role.orEmpty().ifBlank {
-                    if (business.ownerId == state.userProfile?.userId) PosRole.BUSINESS_OWNER.name else PosRole.CASHIER.name
-                }
-                val snapshot = preview.parsedSnapshot
-                if (BackupEntityModule.PRODUCTS in selectedModules) {
-                    snapshot.products.forEach { product ->
-                        repository.saveProduct(business, product, actorName, actorRole).getOrThrow()
-                        completedWrites++
-                    }
-                }
-                if (BackupEntityModule.CUSTOMERS in selectedModules) {
-                    snapshot.customers.forEach { customer ->
-                        repository.saveCustomer(business, customer).getOrThrow()
-                        completedWrites++
-                    }
-                }
-                if (BackupEntityModule.SUPPLIERS in selectedModules) {
-                    snapshot.suppliers.forEach { supplier ->
-                        repository.saveSupplier(business, supplier).getOrThrow()
-                        completedWrites++
-                    }
-                }
-                if (BackupEntityModule.EXPENSES in selectedModules) {
-                    snapshot.expenses.forEachIndexed { index, expense ->
-                        repository.recordExpense(
-                            business = business,
-                            branchId = expense.branchId.ifBlank { state.activeBranch?.id.orEmpty() },
-                            title = expense.title,
-                            category = expense.category,
-                            amountMinor = expense.amountMinor,
-                            paymentMethod = expense.paymentMethod,
-                            notes = expense.notes,
-                            actorName = actorName,
-                            actorRole = actorRole,
-                            idempotencyKey = "workspace_backup_${preview.sha256Checksum}_${expense.id.ifBlank { index.toString() }}",
-                            taxEnabled = expense.taxEnabled,
-                            taxMinor = expense.taxMinor
-                        ).getOrThrow()
-                        completedWrites++
-                    }
-                }
-                if (BackupEntityModule.BANK_ACCOUNTS in selectedModules) {
-                    snapshot.bankAccounts.forEach { account ->
-                        repository.suiteRepo.saveBankAccount(business, account).getOrThrow()
-                        completedWrites++
-                    }
-                }
-                if (BackupEntityModule.SETTINGS in selectedModules) {
-                    val patch = snapshot.settings
-                        ?: throw IllegalArgumentException("The selected backup does not contain business settings.")
-                    repository.updateBusinessSettings(
-                        business.copy(
-                            taxRateBps = patch.taxRateBps,
-                            receiptFooter = patch.receiptFooter,
-                            allowNegativeStock = patch.allowNegativeStock,
-                            requireMobileMoneyRef = patch.requireMobileMoneyRef
-                        )
-                    ).getOrThrow()
-                    completedWrites++
-                }
-                onComplete(Result.success("Restored $completedWrites record(s) across ${selectedModules.size} selected module(s)."))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                onComplete(
-                    Result.failure(
-                        IllegalStateException(
-                            "Restore stopped after $completedWrites write(s); earlier changes remain applied. ${e.message}",
-                            e
-                        )
-                    )
-                )
-            }
-        }
-    }
+    ) = governanceAndBackupDelegate.restoreWorkspaceBackup(preview, selectedModules, onComplete)
 
-    fun updateDeviceSessionId(deviceSessionId: String) {
-        val state = uiState.value
-        val business = state.activeBusiness ?: return
-        val cleanId = deviceSessionId.trim()
-        if (cleanId.isBlank()) {
-            notify("Device session ID is required")
-            return
-        }
-        viewModelScope.launch {
-            repository.staffGovernanceRepo.registerOrHeartbeatDevice(
-                business = business,
-                deviceId = cleanId,
-                deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(120),
-                osVersion = Build.VERSION.RELEASE.orEmpty().take(80),
-                appVersion = "",
-                userName = state.activeMember?.displayName.orEmpty(),
-                branchId = state.activeBranch?.id.orEmpty()
-            ).onSuccess { notify("Device session registered") }
-                .onFailure { notify(it.message ?: "Failed to register device session") }
-        }
-    }
+    fun updateDeviceSessionId(deviceSessionId: String) =
+        governanceAndBackupDelegate.updateDeviceSessionId(deviceSessionId)
 
-    fun revokeDevice(deviceId: String, reason: String) {
-        setDeviceRevocation(deviceId, revoke = true, reason = reason)
-    }
+    fun revokeDevice(deviceId: String, reason: String) =
+        governanceAndBackupDelegate.revokeDevice(deviceId, reason)
 
-    fun restoreDevice(deviceId: String) {
-        setDeviceRevocation(deviceId, revoke = false, reason = "")
-    }
+    fun restoreDevice(deviceId: String) =
+        governanceAndBackupDelegate.restoreDevice(deviceId)
 
-    private fun setDeviceRevocation(deviceId: String, revoke: Boolean, reason: String) {
-        val state = uiState.value
-        val business = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES) &&
-            !state.hasPermission(PosPermission.MANAGE_SETTINGS)
-        ) {
-            notify("Permission denied: device management permission required")
-            return
-        }
-        viewModelScope.launch {
-            repository.staffGovernanceRepo.setDeviceRevocation(business, deviceId, revoke, reason)
-                .onSuccess {
-                    notify(if (revoke) "Device revoked" else "Device restored")
-                }
-                .onFailure { notify(it.message ?: "Failed to update device") }
-        }
-    }
+    fun toggleStaffMemberActive(member: BusinessMember) =
+        governanceAndBackupDelegate.toggleStaffMemberActive(member)
 
-    fun toggleStaffMemberActive(member: BusinessMember) {
-        val state = uiState.value
-        val business = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
-            notify("Permission denied: MANAGE_EMPLOYEES required")
-            return
-        }
-        if (member.userId == business.ownerId) {
-            notify("Workspace owner cannot be deactivated")
-            return
-        }
-        viewModelScope.launch {
-            repository.setStaffMemberActive(business, member.userId, !member.isActive)
-                .onSuccess { notify(if (member.isActive) "Staff member suspended" else "Staff member restored") }
-                .onFailure { notify(it.message ?: "Failed to update staff status") }
-        }
-    }
-
-    fun deleteStaffMember(staffUid: String) {
-        val state = uiState.value
-        val biz = state.activeBusiness ?: return
-        if (!state.hasPermission(PosPermission.MANAGE_EMPLOYEES)) {
-            notify("Permission denied: MANAGE_EMPLOYEES required")
-            return
-        }
-        viewModelScope.launch {
-            repository.deleteStaffMember(biz, staffUid)
-                .onSuccess { notify("Staff member removed from workspace") }
-                .onFailure { notify(it.message ?: "Failed to remove staff member") }
-        }
-    }
+    fun deleteStaffMember(staffUid: String) =
+        governanceAndBackupDelegate.deleteStaffMember(staffUid)
 
     fun clearSnackbar() {
         localState.update { it.copy(snackbarMessage = null, errorMessage = null) }
@@ -5114,367 +4073,10 @@ class PosViewModel @AssistedInject constructor(
         localState.update { it.copy(snackbarMessage = message) }
     }
 
-    private fun computeDashboardMetrics(
-        business: Business?,
-        branches: List<Branch>,
-        products: List<Product>,
-        sales: List<Sale>,
-        refunds: List<RefundRecord> = emptyList(),
-        expenses: List<Expense>,
-        customers: List<Customer> = emptyList(),
-        suppliers: List<Supplier> = emptyList(),
-        purchases: List<PurchaseOrder> = emptyList()
-    ): DashboardMetrics {
-        val tz = business?.timezone
-            ?.takeIf { it.isNotBlank() }
-            ?.let { configuredZone -> runCatching { TimeZone.getTimeZone(ZoneId.of(configuredZone)) }.getOrNull() }
-            ?: TimeZone.getDefault()
-        val nowCal = Calendar.getInstance(tz)
-        val todayYear = nowCal.get(Calendar.YEAR)
-        val todayDay = nowCal.get(Calendar.DAY_OF_YEAR)
-        val todayMonth = nowCal.get(Calendar.MONTH)
+    fun returnToOwnWorkspace() = governanceAndBackupDelegate.returnToOwnWorkspace()
 
-        val prevCal = (nowCal.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
-        val prevYear = prevCal.get(Calendar.YEAR)
-        val prevMonth = prevCal.get(Calendar.MONTH)
-        val currentMonthIsoPrefix = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = tz }.format(nowCal.time)
-
-        val validSales = sales.filter { it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED" || it.status == "REFUNDED" }
-
-        var todaySales = 0L
-        var todayTxCount = 0
-        var monthSales = 0L
-        var prevMonthSales = 0L
-        var totalRevenue = 0L
-        var totalRefunded = 0L
-        var totalCogs = 0L
-
-        val productAgg = mutableMapOf<String, Pair<Long, Long>>()
-        val branchAgg = mutableMapOf<String, Pair<Long, Int>>()
-
-        val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-        val yesterdayYear = yesterdayCal.get(Calendar.YEAR)
-        val yesterdayDay = yesterdayCal.get(Calendar.DAY_OF_YEAR)
-        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }.format(nowCal.time)
-        var yesterdaySales = 0L
-        var yesterdayTxCount = 0
-        val hourlyToday = LongArray(24)
-        val paymentMixAgg = mutableMapOf<String, Int>()
-        val customerAgg = mutableMapOf<String, Long>()
-        var overdueCreditCount = 0
-        var thisWeekSales = 0L
-        var prevWeekSales = 0L
-        var thisWeekTxCount = 0
-        var prevWeekTxCount = 0
-        val recentlySoldProductIds = mutableSetOf<String>()
-        val recentlySoldProductNames = mutableSetOf<String>()
-        val dayMillis = 24L * 60L * 60L * 1000L
-        val startOfTodayMillis = (nowCal.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-
-        for (sale in validSales) {
-            val netSale = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
-            totalRevenue += sale.totalMinor
-            totalRefunded += sale.refundedMinor
-            totalCogs += sale.costOfGoodsMinor
-
-            if (sale.dueAmountMinor > 0L && sale.dueDateIso.length >= 10 && sale.dueDateIso.take(10) < todayIso) {
-                overdueCreditCount += 1
-            }
-
-            // Missing timestamps must not be silently treated as sales from today.
-            // Keep the sale in lifetime totals, but only dated sales belong in period metrics.
-            sale.createdAt?.toDate()?.let { saleDate ->
-                val saleCal = Calendar.getInstance(tz).apply { time = saleDate }
-                val saleMillis = saleDate.time
-                val daysAgo = if (saleMillis >= startOfTodayMillis) 0L
-                else Math.floorDiv(startOfTodayMillis - saleMillis + dayMillis - 1L, dayMillis)
-                if (daysAgo in 0L..6L) {
-                    thisWeekSales += netSale
-                    thisWeekTxCount += 1
-                } else if (daysAgo in 7L..13L) {
-                    prevWeekSales += netSale
-                    prevWeekTxCount += 1
-                }
-                if (daysAgo in 0L..29L) {
-                    for (item in sale.items) {
-                        (item["productId"] as? String)?.takeIf { it.isNotBlank() }?.let { recentlySoldProductIds.add(it) }
-                        (item["name"] as? String)?.takeIf { it.isNotBlank() }?.let { recentlySoldProductNames.add(it) }
-                    }
-                }
-                if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.DAY_OF_YEAR) == todayDay) {
-                    todaySales += netSale
-                    todayTxCount += 1
-                    hourlyToday[saleCal.get(Calendar.HOUR_OF_DAY)] += netSale
-                }
-                if (saleCal.get(Calendar.YEAR) == yesterdayYear && saleCal.get(Calendar.DAY_OF_YEAR) == yesterdayDay) {
-                    yesterdaySales += netSale
-                    yesterdayTxCount += 1
-                }
-                if (saleCal.get(Calendar.YEAR) == todayYear && saleCal.get(Calendar.MONTH) == todayMonth) {
-                    monthSales += netSale
-                    sale.paymentSummary.split("+")
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                        .forEach { method -> paymentMixAgg[method] = (paymentMixAgg[method] ?: 0) + 1 }
-                    val customerLabel = sale.customerName.trim()
-                    if (customerLabel.isNotBlank() && !customerLabel.equals("Walk-in Customer", ignoreCase = true)) {
-                        customerAgg[customerLabel] = (customerAgg[customerLabel] ?: 0L) + netSale
-                    }
-                }
-                if (saleCal.get(Calendar.YEAR) == prevYear && saleCal.get(Calendar.MONTH) == prevMonth) {
-                    prevMonthSales += netSale
-                }
-            }
-
-            val curBr = branchAgg[sale.branchId] ?: (0L to 0)
-            branchAgg[sale.branchId] = (curBr.first + netSale) to (curBr.second + 1)
-
-            for (item in sale.items) {
-                val pName = item["name"] as? String ?: continue
-                val qty = (item["qty"] as? Number)?.toLong() ?: 0L
-                val line = (item["netLineMinor"] as? Number)?.toLong() ?: 0L
-                val cur = productAgg[pName] ?: (0L to 0L)
-                productAgg[pName] = (cur.first + qty) to (cur.second + line)
-            }
-        }
-
-        val momGrowth = when {
-            prevMonthSales > 0L -> ((monthSales - prevMonthSales).toDouble() / prevMonthSales.toDouble()) * 100.0
-            monthSales > 0L -> 100.0
-            else -> 0.0
-        }
-
-        val totalExpenses = expenses.sumOf { it.amountMinor }
-        val monthExpenses = expenses.filter { exp ->
-            val createdDate = exp.createdAt?.toDate()
-            if (createdDate != null) {
-                val expCal = Calendar.getInstance(tz).apply { time = createdDate }
-                expCal.get(Calendar.YEAR) == todayYear && expCal.get(Calendar.MONTH) == todayMonth
-            } else {
-                exp.expenseDateIso.startsWith(currentMonthIsoPrefix)
-            }
-        }
-        val monthExpensesTotal = monthExpenses.sumOf { it.amountMinor }
-        val monthExpByCategory = monthExpenses
-            .groupBy { it.category.ifBlank { "Operations" } }
-            .mapValues { (_, list) -> list.sumOf { it.amountMinor } }
-            .entries
-            .sortedByDescending { it.value }
-            .map { it.key to it.value }
-
-        val cogsReturned = PosCalculator.cogsReturnedMinor(refunds, validSales.mapTo(mutableSetOf()) { it.id })
-        val grossProfit = PosCalculator.grossProfit(totalRevenue, totalCogs, totalRefunded, cogsReturned)
-        val netProfit = PosCalculator.netProfit(grossProfit, totalExpenses)
-
-        val receivablesMinor = customers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) }
-        val payablesMinor = suppliers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) } +
-            purchases.filter { it.supplierId.isBlank() }.sumOf { it.balanceMinor.coerceAtLeast(0L) }
-
-        val activeProducts = products.filter { it.isActive && !it.isService }
-        val inventoryValuation = activeProducts.sumOf { it.stockQty.coerceAtLeast(0L) * it.purchasePriceMinor }
-        val lowStock = activeProducts.filter { it.stockQty in 1..it.minStockLevel }
-        val outOfStock = activeProducts.filter { it.stockQty <= 0L }
-
-        // Products stocked for 30+ days with no sale in the last 30 days. Skipped entirely when there is
-        // no recent sales history, otherwise every product of a brand-new business would look "slow".
-        val hasRecentSalesHistory = recentlySoldProductIds.isNotEmpty() || recentlySoldProductNames.isNotEmpty()
-        val thirtyDaysAgoMillis = nowCal.timeInMillis - 30L * dayMillis
-        val slowMoving = if (!hasRecentSalesHistory) emptyList() else activeProducts.filter { product ->
-            val stockedLongEnough = product.createdAt?.toDate()?.time?.let { it <= thirtyDaysAgoMillis } ?: true
-            product.stockQty > 0L &&
-                stockedLongEnough &&
-                product.id !in recentlySoldProductIds &&
-                product.name !in recentlySoldProductNames
-        }
-        val slowMovingSorted = slowMoving.sortedByDescending { it.stockQty * it.purchasePriceMinor }
-
-        val topProducts = productAgg.entries
-            .sortedByDescending { it.value.second }
-            .take(5)
-            .map { TopProductMetric(it.key, it.value.first, it.value.second) }
-
-        val branchPerf = branches.map { br ->
-            val agg = branchAgg[br.id] ?: (0L to 0)
-            BranchMetric(br.id, br.name, agg.first, agg.second)
-        }
-
-        val thirtyDayTrend = DashboardTrendCalculator.buildDailyTrend(
-            sales = validSales,
-            days = 30,
-            tz = tz,
-            nowMillis = nowCal.timeInMillis,
-            refunds = refunds
-        )
-        val trend = thirtyDayTrend.takeLast(7)
-
-        return DashboardMetrics(
-            todaySalesMinor = todaySales,
-            monthSalesMinor = monthSales,
-            prevMonthSalesMinor = prevMonthSales,
-            momGrowthPercent = momGrowth,
-            grossProfitMinor = grossProfit,
-            netProfitMinor = netProfit,
-            totalExpensesMinor = totalExpenses,
-            monthExpensesTotalMinor = monthExpensesTotal,
-            monthExpensesByCategory = monthExpByCategory,
-            receivablesMinor = receivablesMinor,
-            payablesMinor = payablesMinor,
-            transactionCount = validSales.size,
-            todayTransactionCount = todayTxCount,
-            inventoryValuationMinor = inventoryValuation,
-            lowStockProducts = lowStock,
-            outOfStockProducts = outOfStock,
-            topProducts = topProducts,
-            branchPerformance = branchPerf,
-            sevenDayTrend = trend,
-            thirtyDayTrend = thirtyDayTrend,
-            yesterdaySalesMinor = yesterdaySales,
-            yesterdayTransactionCount = yesterdayTxCount,
-            todayAverageBasketMinor = if (todayTxCount > 0) todaySales / todayTxCount else 0L,
-            hourlySalesToday = hourlyToday.toList(),
-            peakHourToday = hourlyToday.withIndex().maxByOrNull { it.value }?.takeIf { it.value > 0L }?.index ?: -1,
-            paymentMixThisMonth = paymentMixAgg.entries.sortedByDescending { it.value }.map { it.key to it.value },
-            topCustomersThisMonth = customerAgg.entries.sortedByDescending { it.value }.take(5).map { it.key to it.value },
-            overdueCreditSalesCount = overdueCreditCount,
-            thisWeekSalesMinor = thisWeekSales,
-            prevWeekSalesMinor = prevWeekSales,
-            thisWeekTransactionCount = thisWeekTxCount,
-            prevWeekTransactionCount = prevWeekTxCount,
-            slowMovingProducts = slowMovingSorted.take(5),
-            slowMovingValueMinor = slowMovingSorted.sumOf { it.stockQty * it.purchasePriceMinor },
-            slowMovingCount = slowMovingSorted.size
-        )
-    }
-
-    private fun computeNotifications(
-        products: List<Product>,
-        offlineQueue: List<OfflineSaleQueueEntity>,
-        payments: List<PaymentRecord>,
-        cashSessions: List<CashSession>
-    ): List<PosNotification> {
-        val list = mutableListOf<PosNotification>()
-        val stockTrackedProducts = products.filter { it.isActive && !it.isService }
-        val outCount = stockTrackedProducts.count { it.stockQty <= 0L }
-        if (outCount > 0) {
-            list.add(
-                PosNotification(
-                    id = "notif_out_stock",
-                    severity = NotificationSeverity.CRITICAL,
-                    category = "Inventory",
-                    title = "$outCount Out-of-Stock SKU(s)",
-                    message = "Replenish stock or raise a Purchase Order in CRM & Supply."
-                )
-            )
-        }
-        val lowCount = stockTrackedProducts.count { it.stockQty in 1..it.minStockLevel }
-        if (lowCount > 0) {
-            list.add(
-                PosNotification(
-                    id = "notif_low_stock",
-                    severity = NotificationSeverity.WARNING,
-                    category = "Inventory",
-                    title = "$lowCount Low-Stock Alert(s)",
-                    message = "Items at or below configured minimum reorder levels."
-                )
-            )
-        }
-        val cutoffIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(
-            Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 90) }.time
-        )
-        val quarantined = stockTrackedProducts.count { it.isQuarantined }
-        val expiring = stockTrackedProducts.count { it.expiryDateIso.isNotBlank() && it.expiryDateIso <= cutoffIso }
-        if (quarantined > 0 || expiring > 0) {
-            list.add(
-                PosNotification(
-                    id = "notif_expiry",
-                    severity = NotificationSeverity.WARNING,
-                    category = "FEFO / Expiry",
-                    title = "$quarantined Quarantined • $expiring Expiring Batch(es)",
-                    message = "Review batch expiry dates and quarantine status in Inventory."
-                )
-            )
-        }
-        val pendingSync = offlineQueue.count { it.syncStatus != "SYNCHRONIZED" }
-        if (pendingSync > 0) {
-            list.add(
-                PosNotification(
-                    id = "notif_offline_sync",
-                    severity = NotificationSeverity.INFO,
-                    category = "Offline Sync",
-                    title = "$pendingSync Queued Offline Sale(s)",
-                    message = "Go online and tap Sync Now to commit pending transactions."
-                )
-            )
-        }
-        val unverifiedPay = payments.count { it.status == "PENDING_VERIFICATION" || it.status == "RECONCILIATION_REQUIRED" }
-        if (unverifiedPay > 0) {
-            list.add(
-                PosNotification(
-                    id = "notif_pay_recon",
-                    severity = NotificationSeverity.WARNING,
-                    category = "Payments",
-                    title = "$unverifiedPay Payment(s) Need Reconciliation",
-                    message = "Mobile Money / unverified callbacks awaiting manual confirmation in Finance."
-                )
-            )
-        }
-        val varianceSessions = cashSessions.count { it.status == "CLOSED" && it.varianceMinor != 0L }
-        if (varianceSessions > 0) {
-            list.add(
-                PosNotification(
-                    id = "notif_cash_variance",
-                    severity = NotificationSeverity.INFO,
-                    category = "Cash Drawer",
-                    title = "$varianceSessions Shift(s) Closed with Variance",
-                    message = "Inspect cash drawer reconciliation history in Finance."
-                )
-            )
-        }
-        return list
-    }
-
-    // -------------------------------------------------------------------------
-    // Platform Super Admin & Global Broadcast Actions
-    // -------------------------------------------------------------------------
-    fun returnToOwnWorkspace() {
-        val current = uiState.value
-        val ownBizId = current.businesses
-            .firstOrNull { it.ownerId == currentUserId || currentUserId in it.memberUids }
-            ?.id
-            ?: current.personalBusinessId
-        if (ownBizId.isBlank()) {
-            notify(if (current.language == "sw") "Biashara yako haikupatikana" else "Own workspace not found")
-            return
-        }
-        switchBusiness(ownBizId)
-    }
-
-    fun inspectTenantDiagnostics(businessId: String) {
-        if (!uiState.value.isPlatformAdmin) return
-        viewModelScope.launch {
-            localState.update { it.copy(inspectingDiagnosticsBusinessId = businessId) }
-            val result = withContext(Dispatchers.IO) {
-                repository.fetchPlatformTenantSnapshot(businessId)
-            }
-            result.onSuccess { summary ->
-                localState.update { cur ->
-                    cur.copy(
-                        inspectingDiagnosticsBusinessId = null,
-                        tenantDiagnostics = cur.tenantDiagnostics + (businessId to summary)
-                    )
-                }
-            }.onFailure { err ->
-                localState.update { it.copy(inspectingDiagnosticsBusinessId = null) }
-                notify(err.message ?: "Failed to inspect tenant telemetry")
-            }
-        }
-    }
+    fun inspectTenantDiagnostics(businessId: String) =
+        governanceAndBackupDelegate.inspectTenantDiagnostics(businessId)
 
     fun publishGlobalAnnouncement(
         title: String,
@@ -5483,64 +4085,23 @@ class PosViewModel @AssistedInject constructor(
         swahiliMessage: String = "",
         severity: String,
         targetRoute: String
-    ) {
-        if (!uiState.value.isPlatformAdmin) {
-            notify("Platform super-admin privileges required")
-            return
-        }
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                repository.publishGlobalAnnouncement(
-                    title = title,
-                    message = message,
-                    swahiliTitle = swahiliTitle,
-                    swahiliMessage = swahiliMessage,
-                    severity = severity,
-                    targetRoute = targetRoute
-                )
-            }
-            result.onSuccess {
-                notify(if (localState.value.language == "sw") "Tangazo limechapishwa kwa watumiaji wote" else "Global announcement published to all workspaces")
-            }.onFailure { err ->
-                notify(err.message ?: "Failed to publish announcement")
-            }
-        }
-    }
+    ) = governanceAndBackupDelegate.publishGlobalAnnouncement(
+        title = title,
+        message = message,
+        swahiliTitle = swahiliTitle,
+        swahiliMessage = swahiliMessage,
+        severity = severity,
+        targetRoute = targetRoute
+    )
 
-    fun toggleGlobalAnnouncementStatus(announcementId: String, currentStatus: String) {
-        if (!uiState.value.isPlatformAdmin) return
-        val nextStatus = if (currentStatus == "PUBLISHED") "ARCHIVED" else "PUBLISHED"
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                repository.updateGlobalAnnouncementStatus(announcementId, nextStatus)
-            }.onSuccess {
-                notify("Announcement marked $nextStatus")
-            }.onFailure { err ->
-                notify(err.message ?: "Failed to update announcement status")
-            }
-        }
-    }
+    fun toggleGlobalAnnouncementStatus(announcementId: String, currentStatus: String) =
+        governanceAndBackupDelegate.toggleGlobalAnnouncementStatus(announcementId, currentStatus)
 
-    fun deleteGlobalAnnouncement(announcementId: String) {
-        if (!uiState.value.isPlatformAdmin) return
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                repository.deleteGlobalAnnouncement(announcementId)
-            }.onSuccess {
-                notify("Announcement deleted")
-            }.onFailure { err ->
-                notify(err.message ?: "Failed to delete announcement")
-            }
-        }
-    }
+    fun deleteGlobalAnnouncement(announcementId: String) =
+        governanceAndBackupDelegate.deleteGlobalAnnouncement(announcementId)
 
-    fun markGlobalAnnouncementRead(announcementId: String) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                repository.markGlobalAnnouncementRead(announcementId)
-            }
-        }
-    }
+    fun markGlobalAnnouncementRead(announcementId: String) =
+        governanceAndBackupDelegate.markGlobalAnnouncementRead(announcementId)
 
     private companion object {
         const val TAG = "PosViewModel"

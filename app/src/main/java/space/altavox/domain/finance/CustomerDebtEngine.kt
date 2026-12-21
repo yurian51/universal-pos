@@ -128,13 +128,12 @@ object CustomerDebtEngine {
     fun resolvePaymentStatus(totalMinor: Long, paidMinor: Long, dueAmountMinor: Long, saleStatus: String = "COMPLETED"): String {
         if (saleStatus.equals("REFUNDED", ignoreCase = true)) return "REFUNDED"
         if (saleStatus.equals("VOIDED", ignoreCase = true) || saleStatus.equals("CANCELLED", ignoreCase = true)) return "CANCELLED"
-        val safeTotal = totalMinor.coerceAtLeast(0L)
         val safeDue = dueAmountMinor.coerceAtLeast(0L)
         val safePaid = paidMinor.coerceAtLeast(0L)
         return when {
-            safeDue <= 0L || (safeTotal > 0L && safePaid >= safeTotal) -> "PAID"
-            safePaid > 0L -> "PARTIALLY_PAID"
-            else -> "UNPAID"
+            safeDue > 0L && safePaid > 0L -> "PARTIALLY_PAID"
+            safeDue > 0L -> "UNPAID"
+            else -> "PAID"
         }
     }
 

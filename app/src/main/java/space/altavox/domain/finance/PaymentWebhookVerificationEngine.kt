@@ -16,7 +16,8 @@ enum class PaymentProviderType(
     MIXX_BY_YAS("Mixx by Yas", "API Token + HMAC-SHA256 Callback", "X-Mixx-Signature"),
     HALOPESA("HaloPesa", "HMAC-SHA256 + Merchant Secret", "X-HaloPesa-Signature"),
     AZAMPESA("AzamPesa", "OAuth2 Bearer + Azam Callback Secret", "X-AzamPesa-Signature"),
-    BANK_INTEGRATION("Bank Payment Gateway", "mTLS / ISO-20022 HMAC-SHA256", "X-Bank-Signature")
+    BANK_INTEGRATION("Bank Payment Gateway", "mTLS / ISO-20022 HMAC-SHA256", "X-Bank-Signature"),
+    FIMIPAY("FimiPay Payment Gateway", "Server-Side Secret Key + HMAC-SHA256 Webhook", "X-FimiPay-Signature")
 }
 
 data class PaymentProviderConfig(

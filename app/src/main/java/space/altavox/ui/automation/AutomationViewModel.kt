@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 enum class AutomationSection(val title: String) {
+    LOCAL_RULES("Local Rules"),
     DASHBOARD("Dashboard"),
     LIBRARY("Workflows"),
     ACTIVE("Active"),

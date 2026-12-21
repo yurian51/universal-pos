@@ -10,6 +10,9 @@ import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.RiskAlert
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.StockMovement
+import space.altavox.domain.security.HashChainVerificationResult
+import space.altavox.domain.security.SecurityEventSignal
+import space.altavox.domain.security.SecurityMonitorEngine
 import kotlin.math.abs
 
 /**
@@ -27,7 +30,9 @@ object ProfitProtectionEngine {
         cashSessions: List<CashSession>,
         products: List<Product>,
         stockMovements: List<StockMovement>,
-        purchases: List<PurchaseOrder>
+        purchases: List<PurchaseOrder>,
+        securitySignals: List<SecurityEventSignal> = emptyList(),
+        hashVerification: HashChainVerificationResult? = null
     ): List<RiskAlert> {
         if (business == null) return emptyList()
         val currency = business.currency.ifBlank { "TZS" }
@@ -213,6 +218,18 @@ object ProfitProtectionEngine {
                 }
             }
         }
+
+        alerts.addAll(
+            SecurityMonitorEngine.evaluateSecurityRisks(
+                business = business,
+                sales = sales,
+                refunds = refunds,
+                stockMovements = stockMovements,
+                securitySignals = securitySignals,
+                hashVerification = hashVerification,
+                timezoneId = business.timezone.ifBlank { "Africa/Dar_es_Salaam" }
+            )
+        )
 
         return alerts.sortedWith(
             compareBy<RiskAlert> {

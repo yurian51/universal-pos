@@ -92,4 +92,30 @@ class PortableBackupArchiveTest {
             PortableBackupArchive.open(archive, "biz", 6, password)
         }
     }
+
+    @Test
+    fun verifyArchive_confirmsIntegrityAndReturnsDeterministicChecksums() {
+        val archive = PortableBackupArchive.seal(
+            businessId = "business_tz_001",
+            schemaVersion = 6,
+            payload = payload,
+            password = password,
+            createdAtEpochMs = 1_800_000_000_000L
+        )
+        val result = PortableBackupArchive.verifyArchive(
+            archive = archive,
+            expectedBusinessId = "business_tz_001",
+            supportedSchemaVersion = 6,
+            password = password
+        )
+        assertEquals("business_tz_001", result.businessId)
+        assertEquals(6, result.schemaVersion)
+        assertEquals(64, result.archiveSha256Hex.length)
+        assertEquals(64, result.payloadSha256Hex.length)
+
+        archive[archive.lastIndex] = (archive.last().toInt() xor 0xFF).toByte()
+        assertThrows(SecurityException::class.java) {
+            PortableBackupArchive.verifyArchive(archive, "business_tz_001", 6, password)
+        }
+    }
 }

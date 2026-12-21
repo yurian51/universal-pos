@@ -53,6 +53,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.LocalDate
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import java.time.ZoneId
 import space.altavox.data.local.OfflineDebtPaymentQueueEntity
 import space.altavox.domain.finance.CustomerDebtEngine
@@ -96,7 +98,8 @@ fun CustomerDebtCommandPanel(
     onCollectPayment: (Customer) -> Unit,
     onOpenLedger: (Customer) -> Unit,
     onLogFollowUp: (DebtFollowUpAction) -> Unit,
-    onSyncOfflineQueue: () -> Unit
+    onSyncOfflineQueue: () -> Unit,
+    onSendCloudSms: ((Customer, String, String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val posColors = LocalPosColors.current
@@ -365,6 +368,13 @@ fun CustomerDebtCommandPanel(
                                     }
                                 )
                             }
+                            UniversalActionMenuButton(
+                                record = cust.toOmniaRef(
+                                    currency = currency,
+                                    asDebtor = true,
+                                    authoritativeBalanceMinor = summary.authoritativeOutstandingMinor
+                                )
+                            )
                         }
 
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -496,6 +506,23 @@ fun CustomerDebtCommandPanel(
                                     Icon(Icons.Filled.Sms, contentDescription = "Send SMS reminder", modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("SMS")
+                                }
+                                if (onSendCloudSms != null) {
+                                    TextButton(
+                                        onClick = {
+                                            onSendCloudSms(
+                                                cust,
+                                                dialNumber,
+                                                reminderText,
+                                                primaryInvoice?.sale?.id.orEmpty()
+                                            )
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("debtor_upesi_sms_${cust.id}")
+                                    ) {
+                                        Icon(Icons.Filled.CloudUpload, contentDescription = "Send UPESI Cloud SMS", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isSwahili) "UPESI SMS" else "UPESI SMS")
+                                    }
                                 }
                             }
                             TextButton(

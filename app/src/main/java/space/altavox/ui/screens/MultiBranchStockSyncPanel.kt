@@ -53,6 +53,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -622,6 +624,7 @@ private fun StockTransferCard(
                     foreground = fg,
                     container = bg
                 )
+                UniversalActionMenuButton(record = transfer.toOmniaRef())
             }
 
             if (transfer.reason.isNotBlank()) {

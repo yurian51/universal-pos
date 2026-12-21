@@ -15,8 +15,7 @@ import space.altavox.data.local.PosDatabase
 import space.altavox.data.local.ProcessedPaymentCallbackDao
 import space.altavox.data.remote.EngineRepository
 import space.altavox.data.remote.PosRepository
-import space.altavox.data.remote.TrustVerificationRepository
-import space.altavox.data.remote.TrustDocumentStorageRepository
+import space.altavox.data.security.PosPreferencesStore
 import space.altavox.domain.finance.PaymentGatewayRegistry
 import space.altavox.nativebridge.services.BackgroundSyncService
 import com.google.firebase.Firebase
@@ -140,30 +139,7 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideTrustVerificationRepository(
-        functions: FirebaseFunctions,
-        auth: FirebaseAuth
-    ): TrustVerificationRepository = TrustVerificationRepository(functions = functions, auth = auth)
-
-    @Provides
-    @Singleton
-    fun provideFirebaseFunctions(): FirebaseFunctions = FirebaseFunctions.getInstance()
-
-    @Provides
-    @Singleton
-    fun provideFirebaseStorage(): FirebaseStorage = FirebaseStorage.getInstance()
-
-    @Provides
-    @Singleton
-    fun provideTrustDocumentStorageRepository(
-        @ApplicationContext context: Context,
-        auth: FirebaseAuth,
-        db: FirebaseFirestore,
-        storage: FirebaseStorage
-    ): TrustDocumentStorageRepository = TrustDocumentStorageRepository(
-        context = context.applicationContext,
-        auth = auth,
-        db = db,
-        storage = storage
-    )
+    fun providePosPreferencesStore(
+        @ApplicationContext context: Context
+    ): PosPreferencesStore = PosPreferencesStore(context)
 }

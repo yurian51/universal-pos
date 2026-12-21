@@ -63,6 +63,9 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import space.altavox.domain.omnia.OmniaIds
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -134,6 +137,8 @@ import space.altavox.domain.catalog.CatalogImageSyncStatus
 import space.altavox.domain.catalog.ProductImageState
 import space.altavox.domain.catalog.StagedCatalogImage
 import space.altavox.ui.components.CatalogImageUtils
+import space.altavox.ui.components.CatalogItemThumbnail
+import space.altavox.ui.components.rememberCatalogThumbSizePx
 import space.altavox.data.security.PosLocalPreferences
 import space.altavox.data.security.PosPreferencesStore
 import space.altavox.nativebridge.services.InventoryAlertEvaluator
@@ -263,6 +268,7 @@ fun InventoryScreen(
     var adjustTarget by remember { mutableStateOf<Product?>(null) }
     var transferTarget by remember { mutableStateOf<Product?>(null) }
     var qrPreviewProduct by remember { mutableStateOf<Product?>(null) }
+    var actionCenterProduct by remember { mutableStateOf<Product?>(null) }
     var showSearchScanner by remember { mutableStateOf(false) }
     var showScanAndLoadScanner by remember { mutableStateOf(false) }
     var showStockCountDialog by remember { mutableStateOf(false) }
@@ -1440,6 +1446,7 @@ fun InventoryScreen(
                             key = { it.id },
                             contentType = { "inventory_product_row" }
                         ) { prod ->
+                            val (thumbWidthPx, thumbHeightPx) = rememberCatalogThumbSizePx()
                             Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1447,7 +1454,26 @@ fun InventoryScreen(
                             border = BorderStroke(1.dp, posColors.border)
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogItemThumbnail(
+                                        productId = prod.id,
+                                        name = prod.name,
+                                        imageUrl = prod.imageUrl,
+                                        imageUpdatedEpochMs = prod.imageUpdatedEpochMs,
+                                        isService = prod.isService,
+                                        localStagedFilePath = state.pendingImagePathsByProductId[prod.id].orEmpty(),
+                                        thumbWidthPx = thumbWidthPx,
+                                        thumbHeightPx = thumbHeightPx,
+                                        shape = RoundedCornerShape(10.dp),
+                                        iconSize = 22.dp,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .testTag("inventory_product_image_${prod.sku}")
+                                    )
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             prod.name,
@@ -1659,16 +1685,30 @@ fun InventoryScreen(
                                         Text(if (state.language == "sw") "Weka bei ya kuuza" else "Set selling price", color = posColors.danger)
                                     }
                                 }
-                                TextButton(
-                                    onClick = { expandedProductIds[prod.id] = expandedProductIds[prod.id] != true },
-                                    modifier = Modifier.testTag("inventory_product_details_${prod.sku}")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        if (expandedProductIds[prod.id] == true) {
-                                            if (state.language == "sw") "Ficha maelezo" else "Hide details"
-                                        } else {
-                                            if (state.language == "sw") "Maelezo zaidi" else "More details"
-                                        }
+                                    TextButton(
+                                        onClick = { expandedProductIds[prod.id] = expandedProductIds[prod.id] != true },
+                                        modifier = Modifier.testTag("inventory_product_details_${prod.sku}")
+                                    ) {
+                                        Text(
+                                            if (expandedProductIds[prod.id] == true) {
+                                                if (state.language == "sw") "Ficha maelezo" else "Hide details"
+                                            } else {
+                                                if (state.language == "sw") "Maelezo zaidi" else "More details"
+                                            }
+                                        )
+                                    }
+                                    UniversalActionMenuButton(
+                                        record = prod.toOmniaRef(currency),
+                                        localHandlers = mapOf(
+                                            OmniaIds.GENERATE_QR to { qrPreviewProduct = prod },
+                                            OmniaIds.PRODUCT_FULL_EDIT to { editingProduct = prod },
+                                            OmniaIds.PRODUCT_ADJUST_STOCK to { adjustTarget = prod }
+                                        )
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1715,6 +1755,17 @@ fun InventoryScreen(
                                             Icon(Icons.Filled.Archive, contentDescription = "Archive product")
                                         }
                                     }
+                                    IconButton(
+                                        onClick = { actionCenterProduct = prod },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("product_action_center_${prod.sku}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = if (state.language == "sw") "Fungua kituo cha vitendo" else "Open action center"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1750,9 +1801,29 @@ fun InventoryScreen(
                         key = { it.id },
                         contentType = { "inventory_service_row" }
                     ) { service ->
+                        val (thumbWidthPx, thumbHeightPx) = rememberCatalogThumbSizePx()
                         Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogItemThumbnail(
+                                        productId = service.id,
+                                        name = service.name,
+                                        imageUrl = service.imageUrl,
+                                        imageUpdatedEpochMs = service.imageUpdatedEpochMs,
+                                        isService = true,
+                                        localStagedFilePath = state.pendingImagePathsByProductId[service.id].orEmpty(),
+                                        thumbWidthPx = thumbWidthPx,
+                                        thumbHeightPx = thumbHeightPx,
+                                        shape = RoundedCornerShape(10.dp),
+                                        iconSize = 22.dp,
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .testTag("inventory_service_image_${service.sku}")
+                                    )
                                     Column(Modifier.weight(1f)) {
                                         Text(service.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                         if (service.description.isNotBlank()) Text(service.description, style = MaterialTheme.typography.bodySmall, color = posColors.mutedText)
@@ -1765,10 +1836,26 @@ fun InventoryScreen(
                                         if (service.taxCalculationType == "FIXED_AMOUNT") " • Fixed tax: ${MoneyFormatter.format(service.fixedTaxMinorPerUnit, currency)}" else " • Tax: ${String.format(java.util.Locale.US, "%.1f%%", service.taxRateBps / 100.0)}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                if (canManage) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (canManage) {
                                         TextButton(onClick = { editingProduct = service }) { Text("Edit service") }
                                         TextButton(onClick = { viewModel.archiveProduct(service) }) { Text("Archive") }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { actionCenterProduct = service },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("service_action_center_${service.sku}")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = if (state.language == "sw") "Fungua kituo cha vitendo" else "Open action center"
+                                        )
                                     }
                                 }
                             }
@@ -1875,7 +1962,11 @@ fun InventoryScreen(
                     branches = state.branches,
                     currency = currency,
                     isSwahili = isSw,
-                    hideAmounts = hideAmounts
+                    hideAmounts = hideAmounts,
+                    sales = state.sales,
+                    refunds = state.refunds,
+                    purchases = state.purchases,
+                    stockMovements = state.stockMovements
                 )
             } else if (activeTab == 5) {
                 InventoryStocktakeQueue(
@@ -1909,6 +2000,21 @@ fun InventoryScreen(
             }
             }
         }
+    }
+
+    actionCenterProduct?.let { target ->
+        space.altavox.ui.screens.actions.ProductActionSheetHost(
+            product = target,
+            state = state,
+            viewModel = viewModel,
+            currency = currency,
+            isSw = isSw,
+            onEdit = { editingProduct = it },
+            onAdjustStock = { adjustTarget = it },
+            onDuplicateDraft = { prefillDraft = it },
+            onOpenQr = { qrPreviewProduct = it },
+            onDismiss = { actionCenterProduct = null }
+        )
     }
 
     if (showAddProduct || editingProduct != null || prefillDraft != null) {

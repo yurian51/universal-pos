@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.model.PosPermission
 import space.altavox.ui.PosUiState
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 
 @Composable
 fun RecycleBinScreen(
@@ -104,7 +106,8 @@ fun RecycleBinScreen(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
                                     enabled = canRestore,
@@ -117,6 +120,7 @@ fun RecycleBinScreen(
                                     )
                                     Text(if (state.language == "sw") " Rejesha" else " Restore")
                                 }
+                                UniversalActionMenuButton(record = product.toOmniaRef(state.activeBusiness?.currency ?: "TZS"))
                             }
                         }
                     }

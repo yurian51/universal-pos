@@ -78,8 +78,10 @@ class Stage6FeaturesTest {
         assertEquals(CoreRolePreset.CASHIER, CoreRolePreset.fromPosRole(PosRole.CASHIER))
         assertEquals(CoreRolePreset.CASHIER, CoreRolePreset.fromPosRole(PosRole.INVENTORY_MANAGER))
         assertEquals(CoreRolePreset.VIEWER, CoreRolePreset.fromPosRole(PosRole.AUDITOR))
+        assertEquals(CoreRolePreset.ACCOUNTANT, CoreRolePreset.fromPosRole(PosRole.COMPLIANCE_OFFICER))
+        assertEquals(CoreRolePreset.CASHIER, CoreRolePreset.fromPosRole(PosRole.VERIFICATION_AGENT))
         assertEquals(CoreRolePreset.VIEWER, CoreRolePreset.fromPosRole(null))
-        assertEquals(16, PosRole.entries.size)
+        assertEquals(18, PosRole.entries.size)
         assertEquals(4, CoreRolePreset.entries.size)
     }
 

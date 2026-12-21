@@ -24,6 +24,12 @@ import space.altavox.data.local.PromiseToPayDao
 import space.altavox.data.local.SimulationScenarioDao
 import space.altavox.data.local.ServiceOrderDao
 import space.altavox.data.local.StockTransferCacheDao
+import space.altavox.data.local.AutomationDao
+import space.altavox.data.local.SecurityEventDao
+import space.altavox.data.local.SmsDao
+import space.altavox.data.local.OmniaDao
+import space.altavox.data.local.FimiPayDao
+import space.altavox.data.local.UniversalTrustDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -104,6 +110,24 @@ object DatabaseModule {
 
     @Provides
     fun providePaperDao(database: AppDatabase): PaperDao = database.paperDao()
+
+    @Provides
+    fun provideUniversalTrustDao(database: AppDatabase): UniversalTrustDao = database.universalTrustDao()
+
+    @Provides
+    fun provideSecurityEventDao(database: AppDatabase): SecurityEventDao = database.securityEventDao()
+
+    @Provides
+    fun provideAutomationDao(database: AppDatabase): AutomationDao = database.automationDao()
+
+    @Provides
+    fun provideSmsDao(database: AppDatabase): SmsDao = database.smsDao()
+
+    @Provides
+    fun provideOmniaDao(database: AppDatabase): OmniaDao = database.omniaDao()
+
+    @Provides
+    fun provideFimiPayDao(database: AppDatabase): FimiPayDao = database.fimiPayDao()
 
     @Provides
     @Singleton

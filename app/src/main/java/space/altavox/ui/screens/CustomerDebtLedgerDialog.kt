@@ -112,7 +112,8 @@ fun CustomerDebtLedgerDialog(
     onLogFollowUp: (DebtFollowUpAction) -> Unit,
     onNotify: (String) -> Unit,
     onDismiss: () -> Unit,
-    hideAmounts: Boolean = false
+    hideAmounts: Boolean = false,
+    onSendCloudSms: ((Customer, String, String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -529,6 +530,18 @@ fun CustomerDebtLedgerDialog(
                                                 Icon(Icons.Filled.Sms, contentDescription = "SMS customer", modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("SMS")
+                                            }
+                                            if (onSendCloudSms != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onSendCloudSms(customer, dialNumber, renderedReminder, "")
+                                                    },
+                                                    modifier = Modifier.testTag("ledger_upesi_sms_button")
+                                                ) {
+                                                    Icon(Icons.Filled.Sms, contentDescription = "Send via UPESI SMS", modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("UPESI SMS")
+                                                }
                                             }
                                         }
                                         OutlinedButton(onClick = {

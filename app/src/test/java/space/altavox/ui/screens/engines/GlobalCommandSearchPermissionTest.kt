@@ -37,5 +37,7 @@ class GlobalCommandSearchPermissionTest {
         assertFalse(inventoryManager.canSearchCustomers())
         assertTrue(inventoryManager.canSearchSuppliers())
         assertTrue(inventoryManager.canSearchRiskAlerts())
+        assertTrue(inventoryManager.canAccessCommandRoute("OMNIA_ACTION_CENTER"))
+        assertFalse(PosUiState().canAccessCommandRoute("OMNIA_ACTION_CENTER"))
     }
 }

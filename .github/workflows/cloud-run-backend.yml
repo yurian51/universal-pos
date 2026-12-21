@@ -1,0 +1,100 @@
+name: Cloud Run Backend CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "universal_pos/backend/**"
+      - ".github/workflows/cloud-run-backend.yml"
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - "universal_pos/backend/**"
+      - ".github/workflows/cloud-run-backend.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Cloud Run environment"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - prod
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cloud-run-backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, test, build, and Docker check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: universal_pos/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: universal_pos/backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build:prod
+      - name: Verify production Docker image builds
+        run: docker build -t universal-pos-backend:ci .
+
+  deploy:
+    name: Deploy to Google Cloud Run
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    env:
+      TARGET_ENV: ${{ inputs.environment || 'dev' }}
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION || 'europe-west1' }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Cloud Run deployment variables
+        id: check
+        run: |
+          if [ -z "$GCP_PROJECT_ID" ] || [ -z "$GCP_WIF_PROVIDER" ] || [ -z "$GCP_DEPLOY_SA" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Cloud Run deploy because GCP_PROJECT_ID, GCP_WIF_PROVIDER, or GCP_DEPLOY_SA repo variables are not configured."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: google-github-actions/auth@v2
+        if: steps.check.outputs.configured == 'true'
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: steps.check.outputs.configured == 'true'
+      - name: Deploy backend to Cloud Run
+        if: steps.check.outputs.configured == 'true'
+        working-directory: universal_pos/backend
+        run: |
+          PROJECT_ID="${GCP_PROJECT_ID}" \
+          REGION="${GCP_REGION}" \
+          ENV_NAME="${TARGET_ENV}" \
+          ./deploy/deploy-cloud-run.sh
+      - name: Smoke test Cloud Run health probes
+        if: steps.check.outputs.configured == 'true'
+        run: |
+          SERVICE_URL="$(gcloud run services describe "universal-pos-backend-${TARGET_ENV}" --project="${GCP_PROJECT_ID}" --region="${GCP_REGION}" --format='value(status.url)')"
+          curl -sf "${SERVICE_URL}/health/live"
+          curl -sf "${SERVICE_URL}/health/ready"

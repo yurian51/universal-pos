@@ -50,8 +50,11 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -323,6 +326,18 @@ fun MenuHubScreen(
                 searchKeywords = "QR Warranty Hub verified receipts serial"
             ))
             add(MenuModuleEntry(
+                if (sw) "Universal Trust (KYC & KYB)" else "Universal Trust (KYC & KYB)",
+                if (sw) "Uhakiki wa utambulisho, biashara, UBO, hatari & ukaguzi" else "KYC, KYB, UBO, encrypted vault, risk scoring & audit",
+                "UNIVERSAL_TRUST", Icons.Filled.VerifiedUser, "Workspace & Settings",
+                searchKeywords = "Universal Trust KYC KYB NIDA BRELA TRA TIN UBO verification compliance"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Kituo cha Vitendo (Omnia)" else "Action Center (Omnia)",
+                if (sw) "Foleni, idhini, urejeshaji, uhamisho, ukaguzi & sera" else "Activity queue, approvals, recovery, transfers, audit & policies",
+                "OMNIA_ACTION_CENTER", Icons.Filled.Tune, "Workspace & Settings",
+                searchKeywords = "Omnia Action Center approvals audit recovery recycle bin undo history policies"
+            ))
+            add(MenuModuleEntry(
                 if (sw) "Ulinzi wa Faida & Hatari" else "Profit & Risk Guard",
                 if (sw) "Vikomo vya punguzo & makosa ya faida" else "Discount caps & margin anomalies",
                 "PROFIT_PROTECTION", Icons.Filled.Shield, "Intelligence & Team",
@@ -353,6 +368,30 @@ fun MenuHubScreen(
                 if (sw) "Ushirikiano wa wafanyakazi wa matawi" else "Branch staff collaboration",
                 "COMMAND_CENTER", Icons.Filled.Forum, "Intelligence & Team",
                 searchKeywords = "Team Command Chat branch collaboration"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Kituo cha SMS (UPESI)" else "UPESI SMS Center",
+                if (sw) "Tuma SMS, kampeni kwa wengi, templeti & salio" else "Receipts, debt reminders, bulk SMS, templates & Cloud gateway",
+                "SMS_CENTER", Icons.Filled.Sms, "Intelligence & Team",
+                searchKeywords = "SMS UPESI bulk reminder receipts templates credits"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Operesheni za V3 (Loyalty & Fedha)" else "Enterprise Ops Hub (v3)",
+                if (sw) "Loyalty 2.0, Usajili, Kesi za Hatari & Hesabu za TZS" else "Loyalty 2.0, Subscriptions, Risk Cases & TZS Cash Counts",
+                "ENTERPRISE_OPS", Icons.Filled.Shield, "Intelligence & Team",
+                searchKeywords = "Loyalty coupons gift card subscriptions recurring risk fraud cash denomination count"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Kituo cha Udhibiti V4" else "Control Center V4",
+                if (sw) "Sheria za Biashara, Funga Kipindi, Hitilafu & Idhini" else "Rules Engine, Period Close, Recon, Exceptions & Approvals",
+                "ENTERPRISE_CONTROL_V4", Icons.Filled.Shield, "Intelligence & Team",
+                searchKeywords = "Rules Engine dry run period lock close reconciliation exceptions approvals four eyes feature intelligence"
+            ))
+            add(MenuModuleEntry(
+                if (sw) "Studio ya V4 & BI Copilot" else "V4 Studio & BI Copilot",
+                if (sw) "Bulk Ops, CSV Import, Copilot AI, Plugins & Utiifu" else "Bulk Ops, CSV Import, Command Shortcuts, AI Copilot, Plugins & Compliance",
+                "ENTERPRISE_V4_STUDIO", Icons.Filled.AutoAwesome, "Intelligence & Team",
+                searchKeywords = "bulk operations csv import migration command palette bi copilot gemini plugins sdk compliance tra pdpa"
             ))
             add(MenuModuleEntry(
                 if (sw) "Afya ya Duka & Viongezi" else "Health & Extensions",

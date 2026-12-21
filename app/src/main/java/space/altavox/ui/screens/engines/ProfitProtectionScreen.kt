@@ -104,6 +104,32 @@ fun ProfitProtectionScreen(
             }
         }
 
+        engineState.hashChainVerification?.let { hashRes ->
+            Card(
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (hashRes.isValid) posColors.successContainer else posColors.dangerContainer
+                ),
+                modifier = Modifier.fillMaxWidth().testTag("shield_hash_chain_card")
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (hashRes.isValid) {
+                            "Universal Shield • Tamper-Evident Audit Chain Verified"
+                        } else {
+                            "Universal Shield • Audit Chain Integrity Alert"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = hashRes.summary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
         if (visibleAlerts.isEmpty()) {
             Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {

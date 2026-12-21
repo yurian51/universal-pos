@@ -71,6 +71,8 @@ class CustomerDebtEngineTest {
         assertEquals("PARTIALLY_PAID", CustomerDebtEngine.resolvePaymentStatus(2000L, 500L, 1500L))
         assertEquals("UNPAID", CustomerDebtEngine.resolvePaymentStatus(2000L, 0L, 2000L))
         assertEquals("REFUNDED", CustomerDebtEngine.resolvePaymentStatus(2000L, 2000L, 0L, "REFUNDED"))
+        assertEquals("PARTIALLY_PAID", CustomerDebtEngine.resolvePaymentStatus(2000L, 2000L, 250L))
+        assertEquals("UNPAID", CustomerDebtEngine.resolvePaymentStatus(0L, 0L, 500L))
 
         val partialSale = Sale(
             id = "s1",

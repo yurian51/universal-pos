@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import space.altavox.ui.omnia.UniversalActionMenuButton
+import space.altavox.ui.omnia.toOmniaRef
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
@@ -863,6 +865,7 @@ private fun SaleDocumentCard(
                     }
                 }
                 PosStatusBadge(doc.status, statusColor, statusBg)
+                UniversalActionMenuButton(record = doc.toOmniaRef(currency))
             }
             Text(
                 text = "${doc.items.size} ${if (isSw) "bidhaa" else "items"} • ${mask(doc.totalMinor)}" +

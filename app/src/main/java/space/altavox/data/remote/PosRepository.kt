@@ -27,11 +27,18 @@ import space.altavox.data.catalog.CatalogCacheDiffSyncer
 import space.altavox.data.catalog.CatalogImageLifecycleRepository
 import space.altavox.data.catalog.CatalogImageProcessor
 import space.altavox.data.catalog.FirebaseCatalogImageStorageGateway
+import space.altavox.data.local.AutomationRuleEntity
+import space.altavox.data.local.AutomationRunHistoryEntity
 import space.altavox.data.local.PosDatabase
+import space.altavox.data.local.SecurityEventEntity
 import space.altavox.domain.catalog.CatalogImageSyncStatus
 import space.altavox.nativebridge.services.BackgroundSyncService
 import space.altavox.domain.automation.AutomationEventTypes
+import space.altavox.domain.automation.OutboxBackoff
 import space.altavox.domain.automation.PosDomainEvent
+import space.altavox.domain.security.AuditHashChain
+import space.altavox.domain.security.HashChainVerificationResult
+import space.altavox.domain.security.HashChainedAuditEntry
 import space.altavox.domain.finance.AccountingEngine
 import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.numbering.DocumentNumberFormatter
@@ -1496,6 +1503,104 @@ class PosRepository(
     fun observeParkedCarts(businessId: String): Flow<List<ParkedCartEntity>> =
         localDb?.parkedCartDao()?.observeParkedCarts(businessId) ?: flow { emit(emptyList()) }
 
+    fun observeSecurityEvents(businessId: String): Flow<List<SecurityEventEntity>> =
+        localDb?.securityEventDao()?.observeEvents(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeAutomationRules(businessId: String): Flow<List<AutomationRuleEntity>> =
+        localDb?.automationDao()?.observeRules(businessId) ?: flow { emit(emptyList()) }
+
+    fun observeAutomationRunHistory(businessId: String): Flow<List<AutomationRunHistoryEntity>> =
+        localDb?.automationDao()?.observeHistory(businessId) ?: flow { emit(emptyList()) }
+
+    suspend fun getAutomationRulesSnapshot(businessId: String): List<AutomationRuleEntity> =
+        localDb?.automationDao()?.getRules(businessId) ?: emptyList()
+
+    suspend fun upsertAutomationRules(rules: List<AutomationRuleEntity>) {
+        if (rules.isEmpty()) return
+        localDb?.automationDao()?.upsertRules(rules)
+    }
+
+    suspend fun setAutomationRuleEnabled(businessId: String, ruleId: String, enabled: Boolean, actorUid: String) {
+        localDb?.automationDao()?.setRuleEnabled(ruleId, businessId, enabled, actorUid)
+    }
+
+    suspend fun insertAutomationRunHistory(entries: List<AutomationRunHistoryEntity>) {
+        val dao = localDb?.automationDao() ?: return
+        entries.forEach { dao.insertHistory(it) }
+    }
+
+    suspend fun recordSecurityEvent(
+        businessId: String,
+        branchId: String = "",
+        eventType: String,
+        severity: String = "WARNING",
+        actorUid: String = auth.currentUser?.uid.orEmpty(),
+        actorName: String = "",
+        entityType: String = "SECURITY",
+        entityId: String = "",
+        summary: String
+    ) {
+        val dao = localDb?.securityEventDao() ?: return
+        if (businessId.isBlank()) return
+        runCatching {
+            val prevHash = dao.getLatestHash(businessId).orEmpty().ifBlank { AuditHashChain.GENESIS_HASH }
+            val nowMs = System.currentTimeMillis()
+            val id = newDocId("sec")
+            val entryHash = AuditHashChain.computeEntryHash(
+                prevHash = prevHash,
+                businessId = businessId,
+                branchId = branchId,
+                action = eventType,
+                entityType = entityType,
+                entityId = entityId.ifBlank { id },
+                actorUid = actorUid,
+                summary = summary,
+                createdEpochMs = nowMs
+            )
+            dao.insert(
+                SecurityEventEntity(
+                    id = id,
+                    businessId = businessId,
+                    branchId = branchId,
+                    eventType = eventType,
+                    severity = severity,
+                    actorUid = actorUid,
+                    actorName = actorName.take(80),
+                    entityType = entityType,
+                    entityId = entityId.ifBlank { id },
+                    summary = summary.take(280),
+                    prevHash = prevHash,
+                    entryHash = entryHash,
+                    createdEpochMs = nowMs
+                )
+            )
+        }
+    }
+
+    suspend fun verifySecurityHashChain(businessId: String): HashChainVerificationResult {
+        val dao = localDb?.securityEventDao() ?: return HashChainVerificationResult(
+            isValid = true,
+            totalChecked = 0,
+            summary = "Local security audit store not initialized."
+        )
+        val entries = dao.getAllAscending(businessId).map { e ->
+            HashChainedAuditEntry(
+                id = e.id,
+                businessId = e.businessId,
+                branchId = e.branchId,
+                action = e.eventType,
+                entityType = e.entityType,
+                entityId = e.entityId,
+                actorUid = e.actorUid,
+                summary = e.summary,
+                createdEpochMs = e.createdEpochMs,
+                prevHash = e.prevHash,
+                entryHash = e.entryHash
+            )
+        }
+        return AuditHashChain.verifyChain(entries)
+    }
+
     fun observeStockMovements(businessId: String): Flow<List<StockMovement>> {
         val path = "businesses/$businessId/stock_movements"
         return safeCollectionFlow(path) { uid ->
@@ -2001,8 +2106,21 @@ class PosRepository(
             java.util.Base64.getDecoder().decode(encoded)
         }.getOrNull() ?: return encoded.take(maxInlineChars)
 
-        val bitmap = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
-            ?: return encoded.take(maxInlineChars)
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size, boundsOpts)
+        var sampleSize = 1
+        val maxTargetDim = 384
+        while ((boundsOpts.outWidth / sampleSize) > maxTargetDim * 2 ||
+            (boundsOpts.outHeight / sampleSize) > maxTargetDim * 2
+        ) {
+            sampleSize *= 2
+        }
+        val bitmap = BitmapFactory.decodeByteArray(
+            decodedBytes,
+            0,
+            decodedBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        ) ?: return encoded.take(maxInlineChars)
         return try {
             for (maxDim in listOf(384, 288, 224)) {
                 val longest = maxOf(bitmap.width, bitmap.height).coerceAtLeast(1)
@@ -5586,17 +5704,30 @@ class PosRepository(
                     } else {
                         "FAILED"
                     }
-                    queueDao.updateSyncState(entry.localId, nextStatus, entry.retryCount + 1, msg)
+                    val nextAttemptMs = if (requiresReconciliation) 0L else {
+                        OutboxBackoff.nextAttemptEpochMs(entry.retryCount + 1, System.currentTimeMillis())
+                    }
+                    queueDao.updateSyncStateWithBackoff(
+                        entry.localId,
+                        business.id,
+                        nextStatus,
+                        entry.retryCount + 1,
+                        msg,
+                        nextAttemptMs
+                    )
                     if (requiresReconciliation) reconciliation++ else failed++
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                queueDao.updateSyncState(
+                val nextAttemptMs = OutboxBackoff.nextAttemptEpochMs(entry.retryCount + 1, System.currentTimeMillis())
+                queueDao.updateSyncStateWithBackoff(
                     entry.localId,
+                    business.id,
                     "FAILED",
                     entry.retryCount + 1,
-                    e.message ?: "Sync error"
+                    e.message ?: "Sync error",
+                    nextAttemptMs
                 )
                 failed++
             }
@@ -6927,6 +7058,9 @@ class PosRepository(
             val uid = requireUserId()
             require(orderedQty > 0L) { "Order quantity must be positive." }
             require(unitCostMinor >= 0L) { "Purchase unit cost cannot be negative." }
+            require(!product.isService && !product.itemType.equals("SERVICE", ignoreCase = true)) {
+                "Services cannot be ordered from suppliers. Select physical products only."
+            }
             val totalCost = Math.multiplyExact(orderedQty, unitCostMinor)
             val cappedPaid = paidMinor.coerceIn(0L, totalCost)
             val poId = newDocId("po")
@@ -6939,6 +7073,9 @@ class PosRepository(
             db.runTransaction { tx ->
                 val prodSnap = tx.get(prodRef)
                 val supSnap = tx.get(supRef)
+                if (prodSnap.exists() && prodSnap.getString("itemType")?.equals("SERVICE", ignoreCase = true) == true) {
+                    throw IllegalStateException("${product.name} is a service and cannot be ordered from a supplier.")
+                }
                 val prevQty = prodSnap.getLong("stockQty") ?: 0L
                 val receivedQty = if (receiveImmediately) orderedQty else 0L
                 val status = if (receiveImmediately) "RECEIVED" else "ORDERED"
@@ -7275,8 +7412,12 @@ class PosRepository(
                 paymentMethod = input.paymentMethod
             )
             db.runTransaction { tx ->
+                val expRef = bizRef.collection("expenses").document(expId)
+                if (!idempotencyKey.isNullOrBlank() && tx.get(expRef).exists()) {
+                    return@runTransaction
+                }
                 tx.set(
-                    bizRef.collection("expenses").document(expId),
+                    expRef,
                     mapOf(
                         "businessId" to business.id,
                         "ownerId" to business.ownerId,

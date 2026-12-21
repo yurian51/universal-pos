@@ -73,42 +73,21 @@ service firebase.storage {
         request.resource.contentType.matches('image/(jpeg|png)');
       allow delete: if isVerifiedOwner(uid) && isProfileAvatarFile();
     }
-    // Universal Trust documents are private to the authenticated subject/uploader.
-    // Review access must be mediated by a trusted backend; no public download URLs.
-    function isValidTrustDocumentName(fileName) {
-      return fileName.matches('^[A-Za-z0-9_-]{1,100}\\.(jpg|png|pdf)$');
-    }
 
-    match /users/{uid}/businesses/{businessId}/trust/kyc/{subjectUid}/{fileName} {
-      allow read: if isVerifiedOwner(uid) &&
-        uid == subjectUid &&
-        isValidSafeSegment(businessId) &&
-        isValidTrustDocumentName(fileName);
-      allow write: if isVerifiedOwner(uid) &&
-        uid == subjectUid &&
-        isValidSafeSegment(businessId) &&
-        isValidTrustDocumentName(fileName) &&
-        resource == null &&
-        request.resource != null &&
-        request.resource.size > 0 &&
-        request.resource.size <= 10485760 &&
-        request.resource.contentType in ['image/jpeg', 'image/png', 'application/pdf'];
-      allow delete: if false;
-    }
-
-    match /users/{uid}/businesses/{businessId}/trust/kyb/{fileName} {
+    // Universal Trust 1.0 encrypted identity/KYB document vault (5 MiB + GCM envelope max).
+    match /users/{uid}/businesses/{businessId}/trust_vault/{caseId}/{docFile} {
       allow read: if isVerifiedOwner(uid) &&
         isValidSafeSegment(businessId) &&
-        isValidTrustDocumentName(fileName);
+        isValidSafeSegment(caseId);
       allow write: if isVerifiedOwner(uid) &&
         isValidSafeSegment(businessId) &&
-        isValidTrustDocumentName(fileName) &&
-        resource == null &&
+        isValidSafeSegment(caseId) &&
+        docFile.matches('^doc-[A-Za-z0-9_-]{1,64}\\.enc$') &&
         request.resource != null &&
-        request.resource.size > 0 &&
-        request.resource.size <= 10485760 &&
-        request.resource.contentType in ['image/jpeg', 'image/png', 'application/pdf'];
-      allow delete: if false;
+        request.resource.size <= 5308416;
+      allow delete: if isVerifiedOwner(uid) &&
+        isValidSafeSegment(businessId) &&
+        isValidSafeSegment(caseId);
     }
   }
 }

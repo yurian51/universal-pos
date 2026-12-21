@@ -39,7 +39,7 @@ object MoneyFormatter {
 
     fun isTwoDecimalCurrency(currency: String): Boolean = currencyFractionDigits(currency) == 2
 
-    fun format(amountMinor: Long, currency: String = "TZS", localeTag: String = activeLocaleTag): String {
+    fun formatAmountOnly(amountMinor: Long, currency: String = "TZS", localeTag: String = activeLocaleTag): String {
         val code = currency.uppercase(Locale.US)
         val fractionDigits = currencyFractionDigits(code)
         val amount = java.math.BigDecimal.valueOf(amountMinor, fractionDigits)
@@ -47,7 +47,12 @@ object MoneyFormatter {
             minimumFractionDigits = fractionDigits
             maximumFractionDigits = fractionDigits
         }
-        return "$code ${formatter.format(amount)}"
+        return formatter.format(amount)
+    }
+
+    fun format(amountMinor: Long, currency: String = "TZS", localeTag: String = activeLocaleTag): String {
+        val code = currency.uppercase(Locale.US)
+        return "$code ${formatAmountOnly(amountMinor, code, localeTag)}"
     }
 
     fun parseInputToMinor(rawInput: String, currency: String = "TZS", localeTag: String = activeLocaleTag): Long {

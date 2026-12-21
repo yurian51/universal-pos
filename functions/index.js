@@ -381,48 +381,227 @@ exports.completeCashSale = onCall({ region: "us-central1" }, async (request) => 
   return completeCashSale(db, request.auth, request.data);
 });
 
-const trustVerificationHandlers = createTrustVerificationHandlers({
-  db,
-  FieldValue,
-  HttpsError,
-  requireBusinessMember,
-  storage: getStorage(),
+const {
+  hasTrustPermission,
+  validateReviewTransition,
+  resolveProviderCheckOutcome,
+  evaluateDataSubjectRequest
+} = require("./universal-trust-core");
+
+async function loadTenantAndMember(uid, businessId) {
+  if (!isValidBusinessId(businessId)) {
+    throw new HttpsError("invalid-argument", "A valid businessId is required.");
+  }
+  const businessRef = db.collection("businesses").doc(businessId);
+  const [businessSnap, memberSnap] = await Promise.all([
+    businessRef.get(),
+    businessRef.collection("members").doc(uid).get()
+  ]);
+  if (!businessSnap.exists) {
+    throw new HttpsError("not-found", "Business not found.");
+  }
+  const business = businessSnap.data() || {};
+  if (business.isSuspended === true) {
+    throw new HttpsError("failed-precondition", "Business tenant is suspended.");
+  }
+  const member = memberSnap.exists ? memberSnap.data() : null;
+  const isOwner = business.ownerId === uid;
+  const isMember = Array.isArray(business.memberUids) && business.memberUids.includes(uid);
+  if (!isOwner && (!isMember || member?.isActive !== true)) {
+    throw new HttpsError("permission-denied", "Active business membership is required.");
+  }
+  return { businessRef, business, member };
+}
+
+exports.reviewTrustCase = onCall({ region: "us-central1" }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
+
+  const data = request.data ?? {};
+  const businessId = typeof data.businessId === "string" ? data.businessId.trim() : "";
+  const caseId = typeof data.caseId === "string" ? data.caseId.trim() : "";
+  const caseType = data.caseType === "KYB" ? "KYB" : "KYC";
+  const targetStatus = typeof data.targetStatus === "string" ? data.targetStatus.trim().toUpperCase() : "";
+  const reason = typeof data.reason === "string" ? data.reason.trim().slice(0, 500) : "";
+  const requireMakerChecker = data.requireMakerChecker !== false;
+
+  if (!isValidBusinessId(businessId) || !/^[A-Za-z0-9_-]{1,128}$/.test(caseId)) {
+    throw new HttpsError("invalid-argument", "Valid businessId and caseId are required.");
+  }
+
+  const { businessRef, business, member } = await loadTenantAndMember(uid, businessId);
+  const neededPerm = (targetStatus === "VERIFIED" || targetStatus === "REJECTED")
+    ? "TRUST_APPROVE_CASES"
+    : "TRUST_REVIEW_CASES";
+  if (!hasTrustPermission(business, member, uid, neededPerm)) {
+    throw new HttpsError("permission-denied", `Permission ${neededPerm} is required.`);
+  }
+
+  const collectionName = caseType === "KYB" ? "trust_kyb_cases" : "trust_kyc_cases";
+  const caseRef = businessRef.collection(collectionName).doc(caseId);
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(caseRef);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", `${caseType} case ${caseId} not found on server.`);
+    }
+    const existing = snap.data() || {};
+    const decision = validateReviewTransition({
+      currentStatus: String(existing.status || "PENDING_VERIFICATION"),
+      targetStatus,
+      actorUid: uid,
+      submittedByUid: String(existing.submittedByUid || ""),
+      reason,
+      verificationMethod: String(existing.verificationMethod || "MANUAL_REVIEW"),
+      isOfflineDraft: false,
+      requireMakerChecker
+    });
+
+    if (!decision.allowed) {
+      throw new HttpsError("failed-precondition", decision.reason, { code: decision.code });
+    }
+
+    const now = FieldValue.serverTimestamp();
+    tx.set(caseRef, {
+      status: targetStatus,
+      decidedByUid: uid,
+      decisionReason: reason,
+      serverAuthoritative: true,
+      updatedAt: now
+    }, { merge: true });
+
+    const profileId = caseType === "KYB" ? existing.businessProfileId : existing.individualProfileId;
+    if (typeof profileId === "string" && profileId) {
+      const profileCol = caseType === "KYB" ? "trust_business_profiles" : "trust_individual_profiles";
+      const profileStatusKey = caseType === "KYB" ? "kybStatus" : "kycStatus";
+      tx.set(businessRef.collection(profileCol).doc(profileId), {
+        [profileStatusKey]: targetStatus,
+        updatedAt: now
+      }, { merge: true });
+    }
+
+    const memberUids = Array.isArray(business.memberUids) ? business.memberUids : [business.ownerId];
+    const auditRef = businessRef.collection("trust_audit_events").doc();
+    tx.set(auditRef, {
+      businessId,
+      ownerId: business.ownerId,
+      memberUids,
+      targetCaseId: caseId,
+      entityType: `${caseType}_CASE`,
+      action: `SERVER_STATUS_${targetStatus}`,
+      actorUid: uid,
+      actorName: String(member?.displayName || ""),
+      previousState: String(existing.status || ""),
+      newState: targetStatus,
+      detail: reason || `Server transition to ${targetStatus}`,
+      createdAt: now
+    });
+
+    return { ok: true, status: targetStatus, caseId };
+  });
 });
 
-exports.submitTrustKycCase = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.submitTrustKycCase
-);
+exports.runTrustProviderCheck = onCall({ region: "us-central1" }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
 
-exports.submitTrustKybCase = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.submitTrustKybCase
-);
+  const data = request.data ?? {};
+  const businessId = typeof data.businessId === "string" ? data.businessId.trim() : "";
+  const caseId = typeof data.caseId === "string" ? data.caseId.trim() : "";
+  const caseType = data.caseType === "KYB" ? "KYB" : "KYC";
+  const providerKind = typeof data.providerKind === "string" ? data.providerKind.trim().toUpperCase() : "";
 
-exports.resubmitTrustKycCase = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.resubmitTrustKycCase
-);
+  const { businessRef, business, member } = await loadTenantAndMember(uid, businessId);
+  if (!hasTrustPermission(business, member, uid, "TRUST_REVIEW_CASES")) {
+    throw new HttpsError("permission-denied", "Permission TRUST_REVIEW_CASES is required.");
+  }
 
-exports.resubmitTrustKybCase = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.resubmitTrustKybCase
-);
+  const cfgSnap = await businessRef.collection("trust_provider_integrations").doc(`${businessId}_${providerKind}`).get();
+  const cfg = cfgSnap.exists ? cfgSnap.data() : {};
 
-exports.recordTrustVerificationEvidence = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.recordTrustVerificationEvidence
-);
+  // Server environment secret check only (never read from Firestore or hardcode)
+  const envCredKey = `UNIVERSAL_TRUST_${providerKind}_TOKEN`;
+  const hasServerCredential = Boolean((process.env[envCredKey] || "").trim());
 
-exports.reviewTrustVerificationCase = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.reviewTrustVerificationCase
-);
+  let biometricConsentGranted = false;
+  if (caseType === "KYC" && caseId) {
+    const caseSnap = await businessRef.collection("trust_kyc_cases").doc(caseId).get();
+    const profId = caseSnap.exists ? caseSnap.data()?.individualProfileId : "";
+    if (profId) {
+      const profSnap = await businessRef.collection("trust_individual_profiles").doc(profId).get();
+      biometricConsentGranted = profSnap.exists && profSnap.data()?.consentBiometricGranted === true;
+    }
+  }
 
-exports.getTrustDocumentAccess = onCall(
-  { region: "us-central1" },
-  trustVerificationHandlers.getTrustDocumentAccess
-);
+  const result = resolveProviderCheckOutcome({
+    providerKind,
+    providerMode: String(cfg?.mode || "MANUAL_VERIFICATION"),
+    endpointUrl: String(cfg?.endpointUrl || ""),
+    hasServerCredential,
+    biometricConsentGranted
+  });
+
+  if (!result.ok) {
+    throw new HttpsError("failed-precondition", result.summary);
+  }
+
+  const memberUids = Array.isArray(business.memberUids) ? business.memberUids : [business.ownerId];
+  await businessRef.collection("trust_audit_events").add({
+    businessId,
+    ownerId: business.ownerId,
+    memberUids,
+    targetCaseId: caseId,
+    entityType: `${caseType}_CHECK`,
+    action: `SERVER_PROVIDER_CHECK_${providerKind}`,
+    actorUid: uid,
+    newState: result.outcome,
+    detail: result.summary,
+    createdAt: FieldValue.serverTimestamp()
+  });
+
+  return result;
+});
+
+exports.submitTrustDataSubjectRequest = onCall({ region: "us-central1" }, async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Authentication required.");
+
+  const data = request.data ?? {};
+  const businessId = typeof data.businessId === "string" ? data.businessId.trim() : "";
+  const caseId = typeof data.caseId === "string" ? data.caseId.trim() : "";
+  const requestType = typeof data.requestType === "string" ? data.requestType.trim().toUpperCase() : "ACCESS";
+
+  const { businessRef, business, member } = await loadTenantAndMember(uid, businessId);
+  if (!hasTrustPermission(business, member, uid, "TRUST_MANAGE_RISK") &&
+      !hasTrustPermission(business, member, uid, "TRUST_APPROVE_CASES")) {
+    throw new HttpsError("permission-denied", "TRUST_MANAGE_RISK or TRUST_APPROVE_CASES required.");
+  }
+
+  let caseStatus = "";
+  if (caseId) {
+    const kycSnap = await businessRef.collection("trust_kyc_cases").doc(caseId).get();
+    if (kycSnap.exists) {
+      caseStatus = String(kycSnap.data()?.status || "");
+    }
+  }
+
+  const outcome = evaluateDataSubjectRequest({ requestType, caseStatus });
+  const memberUids = Array.isArray(business.memberUids) ? business.memberUids : [business.ownerId];
+  await businessRef.collection("trust_compliance_events").add({
+    businessId,
+    ownerId: business.ownerId,
+    memberUids,
+    caseId,
+    eventType: `DSR_${requestType}`,
+    status: outcome.status,
+    legalBasis: outcome.legalBasis,
+    detail: outcome.summary,
+    actorUid: uid,
+    createdAt: FieldValue.serverTimestamp()
+  });
+
+  return outcome;
+});
 
 exports.__test = {
   businessToday,

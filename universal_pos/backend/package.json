@@ -1,16 +1,31 @@
 {
   "name": "universal-pos-backend-sync",
-  "version": "1.0.0",
-  "description": "PostgreSQL authoritative financial ingestion & conflict detection service for UNIVERSAL POS",
-  "main": "dist/transactionSyncService.js",
+  "version": "1.1.0",
+  "description": "Cloud Run backend API for Universal POS sync and Enterprise UPESI SMS gateway",
+  "main": "dist/server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "build": "tsc",
-    "test": "node --test"
+    "build:prod": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "dev": "tsc && node dist/server.js",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js"
   },
   "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "firebase-admin": "^13.5.0",
+    "helmet": "^8.1.0",
     "pg": "^8.13.0"
   },
   "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.6.3"
   }
 }

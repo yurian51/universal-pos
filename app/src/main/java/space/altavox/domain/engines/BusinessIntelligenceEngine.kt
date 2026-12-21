@@ -8,13 +8,20 @@ import space.altavox.domain.model.BiSnapshot
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.BranchMetricSummary
 import space.altavox.domain.model.Customer
+import space.altavox.domain.model.DataConfidence
 import space.altavox.domain.model.Expense
+import space.altavox.domain.model.ExpenseAnomalyAlert
 import space.altavox.domain.model.NotificationSeverity
 import space.altavox.domain.model.Product
 import space.altavox.domain.model.ProductProfitMetric
+import space.altavox.domain.model.RefundRecord
 import space.altavox.domain.model.Sale
 import space.altavox.domain.model.Supplier
+import space.altavox.domain.model.UnusualTransactionAlert
+import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Engine 01: Business Intelligence Engine.
@@ -22,6 +29,35 @@ import kotlin.math.roundToInt
  * directly from persisted tenant collections without fabricating data.
  */
 object BusinessIntelligenceEngine {
+
+    private fun retainedRatio(sale: Sale): BigDecimal {
+        if (sale.refundedMinor <= 0L || sale.totalMinor <= 0L) return BigDecimal.ONE
+        val retained = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+        if (retained == 0L) return BigDecimal.ZERO
+        return BigDecimal.valueOf(retained).divide(BigDecimal.valueOf(sale.totalMinor), 8, RoundingMode.HALF_UP)
+    }
+
+    private fun scaleMinor(amountMinor: Long, ratio: BigDecimal): Long {
+        if (ratio.compareTo(BigDecimal.ONE) == 0) return amountMinor
+        if (ratio.signum() <= 0 || amountMinor == 0L) return 0L
+        return BigDecimal.valueOf(amountMinor)
+            .multiply(ratio)
+            .setScale(0, RoundingMode.HALF_UP)
+            .toLong()
+    }
+
+    private fun effectiveSaleCogs(sale: Sale, refundsBySaleId: Map<String, List<RefundRecord>>): Long {
+        val rawCogs = sale.costOfGoodsMinor.coerceAtLeast(0L)
+        if (rawCogs == 0L || sale.refundedMinor <= 0L) return rawCogs
+        val matchingRefunds = refundsBySaleId[sale.id].orEmpty()
+        val hasLineReturnInfo = matchingRefunds.any { it.returnedItems.isNotEmpty() }
+        return if (hasLineReturnInfo) {
+            val returnedCogs = PosCalculator.cogsReturnedMinor(matchingRefunds)
+            (rawCogs - returnedCogs).coerceAtLeast(0L)
+        } else {
+            scaleMinor(rawCogs, retainedRatio(sale))
+        }
+    }
 
     fun computeSnapshot(
         products: List<Product>,
@@ -31,13 +67,15 @@ object BusinessIntelligenceEngine {
         suppliers: List<Supplier>,
         branches: List<Branch>,
         currency: String,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        refunds: List<RefundRecord> = emptyList()
     ): BiSnapshot {
         val completedSales = sales.filter {
             it.status == "COMPLETED" || it.status == "PARTIALLY_REFUNDED"
         }
+        val refundsBySaleId = refunds.groupBy { it.saleId }
         val totalRevenue = completedSales.sumOf { (it.totalMinor - it.refundedMinor).coerceAtLeast(0L) }
-        val totalCogs = completedSales.sumOf { it.costOfGoodsMinor }
+        val totalCogs = completedSales.sumOf { effectiveSaleCogs(it, refundsBySaleId) }
         val grossProfit = totalRevenue - totalCogs
         val totalExpenses = expenses.sumOf { it.amountMinor }
         val netProfit = PosCalculator.netProfit(grossProfit, totalExpenses)
@@ -62,24 +100,32 @@ object BusinessIntelligenceEngine {
         val apMinor = suppliers.sumOf { it.outstandingBalanceMinor.coerceAtLeast(0L) }
         val workingCapital = invCost + arMinor - apMinor
 
-        // Per-product unit & profitability aggregation
+        // Per-product unit & profitability aggregation (with partial-refund scaling)
         val unitsSoldByProduct = mutableMapOf<String, Long>()
         val revByProduct = mutableMapOf<String, Long>()
         val cogsByProduct = mutableMapOf<String, Long>()
         val lastSoldMsByProduct = mutableMapOf<String, Long>()
 
         for (sale in completedSales) {
+            val ratio = retainedRatio(sale)
+            if (ratio.signum() <= 0) continue
             val saleMs = sale.createdAt?.toDate()?.time ?: nowMs
             for (line in sale.items) {
                 val pid = line["productId"]?.toString().orEmpty()
                 if (pid.isBlank()) continue
-                val qty = (line["qty"] as? Number)?.toLong() ?: 0L
-                val lineNet = (line["netTotalMinor"] as? Number)?.toLong()
-                    ?: (((line["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * qty)
+                val rawQty = (line["qty"] as? Number)?.toLong() ?: 0L
+                val rawNet = (line["netTotalMinor"] as? Number)?.toLong()
+                    ?: (line["netLineMinor"] as? Number)?.toLong()
+                    ?: (((line["unitPriceMinor"] as? Number)?.toLong() ?: 0L) * rawQty)
                 val unitCost = (line["unitCostMinor"] as? Number)?.toLong() ?: 0L
-                unitsSoldByProduct[pid] = (unitsSoldByProduct[pid] ?: 0L) + qty
-                revByProduct[pid] = (revByProduct[pid] ?: 0L) + lineNet
-                cogsByProduct[pid] = (cogsByProduct[pid] ?: 0L) + (unitCost * qty)
+                val effectiveNet = scaleMinor(rawNet, ratio)
+                val effectiveCost = scaleMinor(unitCost * rawQty, ratio)
+                val effectiveQty = if (ratio.compareTo(BigDecimal.ONE) == 0) rawQty else {
+                    BigDecimal.valueOf(rawQty).multiply(ratio).setScale(0, RoundingMode.HALF_UP).toLong().coerceAtLeast(0L)
+                }
+                unitsSoldByProduct[pid] = (unitsSoldByProduct[pid] ?: 0L) + effectiveQty
+                revByProduct[pid] = (revByProduct[pid] ?: 0L) + effectiveNet
+                cogsByProduct[pid] = (cogsByProduct[pid] ?: 0L) + effectiveCost
                 val prevMs = lastSoldMsByProduct[pid] ?: 0L
                 if (saleMs > prevMs) lastSoldMsByProduct[pid] = saleMs
             }
@@ -120,6 +166,10 @@ object BusinessIntelligenceEngine {
             .filter { it.productId !in serviceIds && it.currentStock > 0L && (it.unitsSold == 0L || it.daysSinceMovement >= 21) }
             .sortedByDescending { it.currentStock }
             .take(8)
+        val fastMovers = productMetrics
+            .filter { it.unitsSold >= 3L }
+            .sortedByDescending { it.unitsSold }
+            .take(8)
 
         val branchMap = branches.associateBy { it.id }
         val branchComparison = (branches.map { it.id } + completedSales.map { it.branchId }).distinct()
@@ -127,7 +177,7 @@ object BusinessIntelligenceEngine {
             .map { bid ->
                 val branchSales = completedSales.filter { it.branchId == bid }
                 val bRev = branchSales.sumOf { (it.totalMinor - it.refundedMinor).coerceAtLeast(0L) }
-                val bCogs = branchSales.sumOf { it.costOfGoodsMinor }
+                val bCogs = branchSales.sumOf { effectiveSaleCogs(it, refundsBySaleId) }
                 val bStockVal = stockProducts.filter { it.branchId == bid }.sumOf { it.stockQty * it.purchasePriceMinor }
                 BranchMetricSummary(
                     branchId = bid,
@@ -139,6 +189,85 @@ object BusinessIntelligenceEngine {
                 )
             }.sortedByDescending { it.revenueMinor }
 
+        // Time-windowed trend deltas (7d vs prior 7d, 30d vs prior 30d)
+        val dayMs = 86_400_000L
+        var revLast7d = 0L
+        var revPrev7d = 0L
+        var revLast30d = 0L
+        var revPrev30d = 0L
+        for (sale in completedSales) {
+            val ms = sale.createdAt?.toDate()?.time ?: continue
+            val net = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+            val ageMs = nowMs - ms
+            if (ageMs in 0L until (7L * dayMs)) revLast7d += net
+            else if (ageMs in (7L * dayMs) until (14L * dayMs)) revPrev7d += net
+            if (ageMs in 0L until (30L * dayMs)) revLast30d += net
+            else if (ageMs in (30L * dayMs) until (60L * dayMs)) revPrev30d += net
+        }
+        val trend7dPct = if (revPrev7d > 0L) ((revLast7d - revPrev7d) * 100.0) / revPrev7d else null
+        val trend30dPct = if (revPrev30d > 0L) ((revLast30d - revPrev30d) * 100.0) / revPrev30d else null
+
+        // Expense anomaly detection (>= 3 expenses in category & item >= 1.75x median/avg baseline)
+        val expenseAnomalies = mutableListOf<ExpenseAnomalyAlert>()
+        expenses.groupBy { it.category.ifBlank { "GENERAL" } }.forEach { (cat, catExpenses) ->
+            if (catExpenses.size >= 3) {
+                val avgMinor = catExpenses.sumOf { it.amountMinor } / catExpenses.size
+                if (avgMinor > 0L) {
+                    catExpenses.filter { it.amountMinor >= (avgMinor * 1.75).roundToLong() }.forEach { exp ->
+                        val mult = exp.amountMinor.toDouble() / avgMinor.toDouble()
+                        expenseAnomalies.add(
+                            ExpenseAnomalyAlert(
+                                id = "exp_anom_${exp.id}",
+                                category = cat,
+                                amountMinor = exp.amountMinor,
+                                baselineAvgMinor = avgMinor,
+                                multiplier = mult,
+                                summary = "${exp.title} (${MoneyFormatter.format(exp.amountMinor, currency)}) is ${String.format("%.1f", mult)}x category average."
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // Unusual transactions (statistical outliers > 3x AOV when >= 5 sales exist, or negative margin)
+        val unusualTransactions = mutableListOf<UnusualTransactionAlert>()
+        for (sale in completedSales) {
+            val net = (sale.totalMinor - sale.refundedMinor).coerceAtLeast(0L)
+            val cogs = effectiveSaleCogs(sale, refundsBySaleId)
+            if (cogs > 0L && net < cogs) {
+                unusualTransactions.add(
+                    UnusualTransactionAlert(
+                        saleId = sale.id,
+                        receiptNumber = sale.receiptNumber.ifBlank { sale.id.take(8) },
+                        totalMinor = net,
+                        reason = "Below-cost receipt (net ${MoneyFormatter.format(net, currency)} < COGS ${MoneyFormatter.format(cogs, currency)})",
+                        severity = NotificationSeverity.CRITICAL
+                    )
+                )
+            } else if (completedSales.size >= 5 && aov > 0L && net >= aov * 3L) {
+                unusualTransactions.add(
+                    UnusualTransactionAlert(
+                        saleId = sale.id,
+                        receiptNumber = sale.receiptNumber.ifBlank { sale.id.take(8) },
+                        totalMinor = net,
+                        reason = "High-value outlier (${String.format("%.1f", net.toDouble() / aov)}x average order value)",
+                        severity = NotificationSeverity.INFO
+                    )
+                )
+            }
+        }
+
+        val expLast30d = expenses.filter {
+            val ms = it.createdAt?.toDate()?.time
+            ms != null && (nowMs - ms) in 0L until (30L * dayMs)
+        }.sumOf { it.amountMinor }
+        val (projectedCashflow30d, cashflowConfidence) = if (completedSales.size >= 5 && revLast30d > 0L) {
+            (revLast30d - expLast30d) to DataConfidence.PROJECTION
+        } else {
+            null to DataConfidence.INSUFFICIENT_DATA
+        }
+
         val insights = buildList {
             if (completedSales.isNotEmpty() && grossMarginPct < 15.0) {
                 add(
@@ -149,8 +278,40 @@ object BusinessIntelligenceEngine {
                         category = "Profitability",
                         severity = NotificationSeverity.WARNING,
                         metricValue = "${((grossMarginPct * 10).roundToInt() / 10.0)}%",
-                        calculationNote = "(Net Revenue - COGS) / Net Revenue",
-                        sourceRefCount = completedSales.size
+                        calculationNote = "(Net Revenue - Adjusted COGS) / Net Revenue",
+                        sourceRefCount = completedSales.size,
+                        confidence = DataConfidence.HISTORICAL_FACT
+                    )
+                )
+            }
+            if (trend7dPct != null) {
+                add(
+                    BiInsight(
+                        id = "bi_sales_trend_7d",
+                        title = if (trend7dPct >= 0.0) "7-Day Sales Momentum Up" else "7-Day Sales Slowdown",
+                        summary = "Last 7 days (${MoneyFormatter.format(revLast7d, currency)}) vs prior 7 days (${MoneyFormatter.format(revPrev7d, currency)}).",
+                        category = "Trends",
+                        severity = if (trend7dPct < -15.0) NotificationSeverity.WARNING else NotificationSeverity.INFO,
+                        metricValue = "${if (trend7dPct >= 0) "+" else ""}${String.format("%.1f", trend7dPct)}%",
+                        calculationNote = "(Trailing 7d Net Sales - Prior 7d Net Sales) / Prior 7d",
+                        sourceRefCount = completedSales.size,
+                        confidence = DataConfidence.HISTORICAL_FACT
+                    )
+                )
+            }
+            if (expenseAnomalies.isNotEmpty()) {
+                val topAnom = expenseAnomalies.maxBy { it.multiplier }
+                add(
+                    BiInsight(
+                        id = "bi_expense_anomaly",
+                        title = "Unusual Expense Spike (${topAnom.category})",
+                        summary = topAnom.summary,
+                        category = "Expenses",
+                        severity = NotificationSeverity.WARNING,
+                        metricValue = MoneyFormatter.format(topAnom.amountMinor, currency),
+                        calculationNote = "Expense >= 1.75x category historical average (n >= 3)",
+                        sourceRefCount = expenseAnomalies.size,
+                        confidence = DataConfidence.STATISTICAL_ESTIMATE
                     )
                 )
             }
@@ -168,7 +329,8 @@ object BusinessIntelligenceEngine {
                         severity = if (trappedCost > totalRevenue && totalRevenue > 0L) NotificationSeverity.CRITICAL else NotificationSeverity.WARNING,
                         metricValue = MoneyFormatter.format(trappedCost, currency),
                         calculationNote = "SUM(stockQty * purchasePriceMinor) for SKUs with 0 sales or >=21d idle",
-                        sourceRefCount = slowMovers.size
+                        sourceRefCount = slowMovers.size,
+                        confidence = DataConfidence.HISTORICAL_FACT
                     )
                 )
             }
@@ -182,7 +344,8 @@ object BusinessIntelligenceEngine {
                         severity = NotificationSeverity.INFO,
                         metricValue = MoneyFormatter.format(arMinor, currency),
                         calculationNote = "SUM(customer.outstandingBalanceMinor)",
-                        sourceRefCount = customers.count { it.outstandingBalanceMinor > 0L }
+                        sourceRefCount = customers.count { it.outstandingBalanceMinor > 0L },
+                        confidence = DataConfidence.HISTORICAL_FACT
                     )
                 )
             }
@@ -197,7 +360,8 @@ object BusinessIntelligenceEngine {
                         severity = NotificationSeverity.INFO,
                         metricValue = MoneyFormatter.format(star.grossProfitMinor, currency),
                         calculationNote = "Line Revenue - (Units Sold * Unit Cost)",
-                        sourceRefCount = 1
+                        sourceRefCount = 1,
+                        confidence = DataConfidence.HISTORICAL_FACT
                     )
                 )
             }
@@ -221,8 +385,15 @@ object BusinessIntelligenceEngine {
             workingCapitalEstimateMinor = workingCapital,
             topProducts = topProducts,
             slowMovingProducts = slowMovers,
+            fastMovingProducts = fastMovers,
             branchComparison = branchComparison,
-            insights = insights
+            insights = insights,
+            salesTrend7dPct = trend7dPct,
+            salesTrend30dPct = trend30dPct,
+            projected30dCashflowMinor = projectedCashflow30d,
+            cashflowConfidence = cashflowConfidence,
+            expenseAnomalies = expenseAnomalies.take(6),
+            unusualTransactions = unusualTransactions.take(8)
         )
     }
 
@@ -249,6 +420,7 @@ object BusinessIntelligenceEngine {
             Accounts Receivable: ${MoneyFormatter.format(snapshot.accountsReceivableMinor, currency)}
             Accounts Payable: ${MoneyFormatter.format(snapshot.accountsPayableMinor, currency)}
             Working Capital Estimate: ${MoneyFormatter.format(snapshot.workingCapitalEstimateMinor, currency)}
+            7d Sales Trend: ${snapshot.salesTrend7dPct?.let { String.format("%.1f%%", it) } ?: "Insufficient baseline"}
             Top Products: ${topLines.ifBlank { "None recorded yet" }}
             Slow Moving Products: ${slowLines.ifBlank { "None flagged" }}
             Branches: ${branchLines.ifBlank { "Single branch" }}

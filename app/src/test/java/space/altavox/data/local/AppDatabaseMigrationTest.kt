@@ -372,6 +372,205 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun migration23To24CreatesTrustTablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_23_24.migrate(db)
+            AppDatabase.MIGRATION_23_24.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "trust_individual_profiles",
+                "trust_business_profiles",
+                "trust_kyc_cases",
+                "trust_kyb_cases",
+                "trust_identity_documents",
+                "trust_business_documents",
+                "trust_audit_events",
+                "trust_retention_policies"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+        }
+    }
+
+    @Test
+    fun migration24To25AddsPaperMovementsProductIdIndexAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_17_18.migrate(db)
+            AppDatabase.MIGRATION_24_25.migrate(db)
+            AppDatabase.MIGRATION_24_25.migrate(db)
+
+            val indexExists = db.query(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name='index_paper_movements_productId'"
+            ).use { it.moveToFirst() }
+            assertTrue("Missing index_paper_movements_productId", indexExists)
+        }
+    }
+
+    @Test
+    fun migration25To27CreatesSecurityAutomationAndSmsTablesIdempotently() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_25_26.migrate(db)
+            AppDatabase.MIGRATION_25_26.migrate(db)
+            AppDatabase.MIGRATION_26_27.migrate(db)
+            AppDatabase.MIGRATION_26_27.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "security_events",
+                "automation_rules",
+                "automation_run_history",
+                "sms_records",
+                "sms_templates",
+                "sms_automation_rules",
+                "sms_business_configs"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_security_events_businessId_createdEpochMs",
+                "index_security_events_businessId_eventType_createdEpochMs",
+                "index_automation_rules_businessId_enabled",
+                "index_automation_rules_businessId_ruleType",
+                "index_automation_run_history_businessId_executedEpochMs",
+                "index_automation_run_history_businessId_ruleId_executedEpochMs",
+                "index_sms_records_businessId_createdEpochMs",
+                "index_sms_records_businessId_status",
+                "index_sms_records_businessId_category",
+                "index_sms_records_businessId_reference",
+                "index_sms_templates_businessId_code",
+                "index_sms_automation_rules_businessId_ruleKey"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+        }
+    }
+
+    @Test
+    fun migration27To28CreatesOmniaTablesAndIndicesIdempotently() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_27_28.migrate(db)
+            AppDatabase.MIGRATION_27_28.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "omnia_action_executions",
+                "omnia_record_versions",
+                "omnia_approval_requests",
+                "omnia_action_policies",
+                "omnia_record_annotations"
+            ).forEach { expected ->
+                assertTrue("Missing table $expected", expected in tables)
+            }
+
+            val indices = db.query("SELECT name FROM sqlite_master WHERE type='index'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            listOf(
+                "index_omnia_action_executions_businessId_idempotencyKey",
+                "index_omnia_action_executions_businessId_createdEpochMs",
+                "index_omnia_action_executions_businessId_entityType_entityId",
+                "index_omnia_action_executions_businessId_state",
+                "index_omnia_record_versions_businessId_entityType_entityId_versionNumber",
+                "index_omnia_record_versions_businessId_createdEpochMs",
+                "index_omnia_approval_requests_businessId_status_createdEpochMs",
+                "index_omnia_approval_requests_businessId_entityType_entityId",
+                "index_omnia_record_annotations_businessId_updatedEpochMs"
+            ).forEach { expected ->
+                assertTrue("Missing index $expected", expected in indices)
+            }
+
+            db.execSQL(
+                """
+                INSERT INTO omnia_action_executions VALUES (
+                    'e1','biz1','br1','product.archive','PRODUCT','p1','Ream','COMPLETED','HIGH',
+                    'idem-1','corr-1','u1','Owner','BUSINESS_OWNER','','{}','{}','{}','ok','',
+                    1,0,5,0,'genesis','hash1',1000,1000,1000
+                )
+                """.trimIndent()
+            )
+            val dupExecBlocked = runCatching {
+                db.execSQL(
+                    """
+                    INSERT INTO omnia_action_executions VALUES (
+                        'e2','biz1','br1','product.archive','PRODUCT','p1','Ream','COMPLETED','HIGH',
+                        'idem-1','corr-2','u1','Owner','BUSINESS_OWNER','','{}','{}','{}','ok','',
+                        1,0,5,0,'hash1','hash2',2000,2000,2000
+                    )
+                    """.trimIndent()
+                )
+            }.isFailure
+            assertTrue("Unique index must block duplicate (businessId, idempotencyKey)", dupExecBlocked)
+
+            db.execSQL(
+                "INSERT INTO omnia_record_versions VALUES ('v1','biz1','PRODUCT','p1',1,'{}','','u1','Owner','','e1',1000)"
+            )
+            val dupVersionBlocked = runCatching {
+                db.execSQL(
+                    "INSERT INTO omnia_record_versions VALUES ('v2','biz1','PRODUCT','p1',1,'{}','','u1','Owner','','e1',2000)"
+                )
+            }.isFailure
+            assertTrue("Unique index must block duplicate record versionNumber", dupVersionBlocked)
+        }
+    }
+
+    @Test
+    fun migration28To29CreatesFimiPayTablesAndIsIdempotent() {
+        withRawDatabase { db ->
+            AppDatabase.MIGRATION_28_29.migrate(db)
+            AppDatabase.MIGRATION_28_29.migrate(db)
+
+            val tables = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'fimipay_%'").use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertEquals(
+                setOf(
+                    "fimipay_configs",
+                    "fimipay_transactions",
+                    "fimipay_attempts",
+                    "fimipay_webhook_events",
+                    "fimipay_refunds",
+                    "fimipay_settlements",
+                    "fimipay_audit_logs"
+                ),
+                tables
+            )
+
+            db.execSQL(
+                """
+                INSERT INTO fimipay_transactions VALUES (
+                    'tx1','biz1','br1','idem1','REF-1','','SALE_PAYMENT','','','','MPESA',
+                    50000,0,0,'TZS','255754123456','Asha','Sale','','PENDING_INITIATION','','sandbox',
+                    0,'',0,0,0,0,'u1','c1',1000,1000
+                )
+                """.trimIndent()
+            )
+            val dupIdemBlocked = runCatching {
+                db.execSQL(
+                    """
+                    INSERT INTO fimipay_transactions VALUES (
+                        'tx2','biz1','br1','idem1','REF-2','','SALE_PAYMENT','','','','MPESA',
+                        50000,0,0,'TZS','255754123456','Asha','Sale','','PENDING_INITIATION','','sandbox',
+                        0,'',0,0,0,0,'u1','c2',2000,2000
+                    )
+                    """.trimIndent()
+                )
+            }.isFailure
+            assertTrue("Unique index must block duplicate idempotencyKey per business", dupIdemBlocked)
+        }
+    }
+
     private fun withRawDatabase(block: (SupportSQLiteDatabase) -> Unit) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-test-${System.nanoTime()}.db"

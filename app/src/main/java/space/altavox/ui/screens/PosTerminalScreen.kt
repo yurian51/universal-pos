@@ -109,6 +109,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -116,6 +118,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -124,6 +127,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import space.altavox.domain.engines.BasketIntelligenceEngine
@@ -138,6 +142,7 @@ import space.altavox.domain.model.RolePermissionMatrix
 import space.altavox.domain.model.Sale
 import space.altavox.ui.components.AnimatedSegmentedToggle
 import space.altavox.ui.components.SegmentedOption
+import space.altavox.ui.components.rememberCheckoutTotalScaleState
 import space.altavox.ui.theme.BrandDeepNavy
 import space.altavox.ui.theme.BrandEmerald
 import space.altavox.ui.PosUiState
@@ -511,6 +516,14 @@ fun PosTerminalScreen(
                                 exit = slideOutVertically { it / 2 } + fadeOut(tween(120))
                             ) {
                                 val totalUnits = remember(state.cartItems) { state.cartItems.sumOf { it.qty.coerceAtLeast(1L) } }
+                                val stickyTotalScale = rememberCheckoutTotalScaleState(
+                                    totalMinor = state.cartTotals.totalMinor,
+                                    itemCount = state.cartItems.size,
+                                    unitsKey = totalUnits.toString(),
+                                    increasePeak = 1.07f,
+                                    decreaseDip = 0.94f
+                                )
+                                val stickyPivotX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else 0f
                                 Surface(
                                     color = MaterialTheme.colorScheme.primary,
                                     shape = RoundedCornerShape(18.dp),
@@ -535,7 +548,15 @@ fun PosTerminalScreen(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = MaterialTheme.colorScheme.onPrimary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .graphicsLayer {
+                                                        val s = stickyTotalScale.value
+                                                        scaleX = s
+                                                        scaleY = s
+                                                        transformOrigin = TransformOrigin(stickyPivotX, 0.5f)
+                                                    }
+                                                    .testTag("pos_compact_sticky_total")
                                             )
                                             Text(
                                                 text = when {
@@ -1436,6 +1457,7 @@ internal fun CatalogPane(
                 }
             }
         } else if (activeListView) {
+            val (thumbWidthPx, thumbHeightPx) = space.altavox.ui.components.rememberCatalogThumbSizePx()
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(bottom = 8.dp),
@@ -1472,22 +1494,23 @@ internal fun CatalogPane(
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Surface(
+                            space.altavox.ui.components.CatalogItemThumbnail(
+                                productId = prod.id,
+                                name = prod.name,
+                                imageUrl = prod.imageUrl,
+                                imageUpdatedEpochMs = prod.imageUpdatedEpochMs,
+                                isService = prod.isService,
+                                localStagedFilePath = pendingImagePathsByProductId[prod.id].orEmpty(),
+                                thumbWidthPx = thumbWidthPx,
+                                thumbHeightPx = thumbHeightPx,
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (prod.isService) posColors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (prod.isService) Icons.Filled.AutoAwesome else Icons.Filled.Storefront,
-                                        contentDescription = null,
-                                        tint = if (prod.isService) posColors.success else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
+                                iconSize = 22.dp,
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .testTag("pos_list_catalog_image_${prod.sku}")
+                            )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     prod.name,
@@ -1544,10 +1567,7 @@ internal fun CatalogPane(
                 }
             }
         } else {
-            val density = LocalDensity.current
-            val (thumbWidthPx, thumbHeightPx) = remember(density.density) {
-                if (density.density >= 2.5f) 360 to 240 else 280 to 220
-            }
+            val (thumbWidthPx, thumbHeightPx) = space.altavox.ui.components.rememberCatalogThumbSizePx()
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 152.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1582,7 +1602,6 @@ internal fun CatalogPane(
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("pos_product_card_${prod.sku}")
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            val context = LocalContext.current
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1591,43 +1610,19 @@ internal fun CatalogPane(
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .testTag("pos_catalog_image_${prod.sku}")
                             ) {
-                                val stagedPath = pendingImagePathsByProductId[prod.id].orEmpty()
-                                val imageModel = remember(prod.imageUrl, stagedPath) {
-                                    space.altavox.ui.components.CatalogImageUtils.resolveCatalogImageSource(
-                                        rawUrl = prod.imageUrl,
-                                        localStagedFilePath = stagedPath
-                                    )
-                                }
-                                val imageRequest = remember(context, imageModel, prod.id, prod.imageUpdatedEpochMs, thumbWidthPx, thumbHeightPx) {
-                                    space.altavox.ui.components.CatalogImageUtils.buildCatalogImageRequest(
-                                        context = context,
-                                        model = imageModel,
-                                        productId = prod.id,
-                                        updatedEpochMs = prod.imageUpdatedEpochMs,
-                                        targetWidthPx = thumbWidthPx,
-                                        targetHeightPx = thumbHeightPx,
-                                        preferRgb565 = true
-                                    )
-                                }
-                                val painter = rememberAsyncImagePainter(model = imageRequest)
-                                val painterState = painter.state
-                                if (imageRequest != null && painterState !is AsyncImagePainter.State.Error) {
-                                    Image(
-                                        painter = painter,
-                                        contentDescription = if (prod.isService) "${prod.name} service image" else "${prod.name} product image",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (prod.isService) Icons.Filled.AutoAwesome else Icons.Filled.Storefront,
-                                            contentDescription = if (prod.isService) "Service image unavailable" else "Product image unavailable",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                            modifier = Modifier.size(42.dp)
-                                        )
-                                    }
-                                }
+                                space.altavox.ui.components.CatalogItemThumbnail(
+                                    productId = prod.id,
+                                    name = prod.name,
+                                    imageUrl = prod.imageUrl,
+                                    imageUpdatedEpochMs = prod.imageUpdatedEpochMs,
+                                    isService = prod.isService,
+                                    localStagedFilePath = pendingImagePathsByProductId[prod.id].orEmpty(),
+                                    thumbWidthPx = thumbWidthPx,
+                                    thumbHeightPx = thumbHeightPx,
+                                    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                                    iconSize = 42.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 Box(
                                     Modifier.fillMaxSize().background(
                                         Brush.verticalGradient(
@@ -2580,6 +2575,12 @@ internal fun CartSummaryFooter(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
+                val grandTotalScale = rememberCheckoutTotalScaleState(
+                    totalMinor = totalMinor,
+                    itemCount = itemCount,
+                    unitsKey = totalUnitsFormatted
+                )
+                val grandTotalPivotX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 0f else 1f
                 Text(
                     text = MoneyFormatter.format(totalMinor, currency),
                     style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
@@ -2588,7 +2589,14 @@ internal fun CartSummaryFooter(
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("pos_grand_total")
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val s = grandTotalScale.value
+                            scaleX = s
+                            scaleY = s
+                            transformOrigin = TransformOrigin(grandTotalPivotX, 0.5f)
+                        }
+                        .testTag("pos_grand_total")
                 )
             }
         }

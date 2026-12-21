@@ -25,9 +25,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.domain.finance.DashboardDisplayHelper
 import space.altavox.domain.finance.MoneyFormatter
+import space.altavox.domain.inventory.InventoryIntelligenceEngine
 import space.altavox.domain.model.Branch
 import space.altavox.domain.model.InventoryStocktake
 import space.altavox.domain.model.Product
+import space.altavox.domain.model.PurchaseOrder
+import space.altavox.domain.model.RefundRecord
+import space.altavox.domain.model.Sale
+import space.altavox.domain.model.StockMovement
 import space.altavox.domain.model.Warehouse
 import space.altavox.ui.components.PosStatusBadge
 import space.altavox.ui.theme.LocalPosColors
@@ -40,12 +45,25 @@ fun InventoryValuationPanel(
     branches: List<Branch>,
     currency: String,
     isSwahili: Boolean,
-    hideAmounts: Boolean = false
+    hideAmounts: Boolean = false,
+    sales: List<Sale> = emptyList(),
+    refunds: List<RefundRecord> = emptyList(),
+    purchases: List<PurchaseOrder> = emptyList(),
+    stockMovements: List<StockMovement> = emptyList()
 ) {
     val posColors = LocalPosColors.current
     fun displayMoney(amountMinor: Long): String =
         DashboardDisplayHelper.maskIfHidden(MoneyFormatter.format(amountMinor, currency), hideAmounts)
     val activeProducts = remember(products) { products.filter { it.isActive && !it.isService && it.stockQty > 0L } }
+    val invIntel = remember(products, sales, refunds, purchases, stockMovements) {
+        InventoryIntelligenceEngine.analyze(
+            products = products,
+            sales = sales,
+            refunds = refunds,
+            purchases = purchases,
+            stockMovements = stockMovements
+        )
+    }
     val defaultWarehouseNameByBranch = remember(warehouses) {
         warehouses.groupBy { it.branchId }.mapValues { (_, rows) ->
             (rows.firstOrNull { it.isDefault } ?: rows.firstOrNull())?.name
@@ -117,6 +135,97 @@ fun InventoryValuationPanel(
             }
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "inventory_intelligence_summary") {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().testTag("inventory_intelligence_card")
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            if (isSwahili) "Akili ya Stoo (Dead / Overstock / Expiry)" else "Inventory Intelligence",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = posColors.warningContainer,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(
+                                        if (isSwahili) "Dead Stock (90d+)" else "Dead Stock (90d+)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.warning
+                                    )
+                                    Text(
+                                        "${invIntel.deadStockSkus.size} SKUs • ${displayMoney(invIntel.deadStockCapitalLockedMinor)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(
+                                        if (isSwahili) "Overstock (>90d)" else "Overstock (>90d)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = posColors.mutedText
+                                    )
+                                    Text(
+                                        "${invIntel.overstockSkus.size} SKUs • ${displayMoney(invIntel.overstockCapitalMinor)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        if (invIntel.expiringSoonCount > 0 || invIntel.expiredCount > 0) {
+                            Text(
+                                if (isSwahili) "Muda wa matumizi: ${invIntel.expiringSoonCount} zinakaribia, ${invIntel.expiredCount} zimeisha"
+                                else "Expiry watch: ${invIntel.expiringSoonCount} expiring <=30d, ${invIntel.expiredCount} expired",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (invIntel.expiredCount > 0) posColors.danger else posColors.warning
+                            )
+                        }
+                    }
+                }
+            }
+            if (invIntel.supplierCostVariances.isNotEmpty()) {
+                item(key = "supplier_cost_variance_title") {
+                    Text(
+                        if (isSwahili) "Tofauti ya Bei za Wasambazaji" else "Supplier PO Cost Variance",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                items(invIntel.supplierCostVariances.take(5), key = { "var-${it.productId}" }) { item ->
+                    ValueBreakdownRow(
+                        label = "${item.productName} • Best: ${item.bestSupplierName} (${displayMoney(item.bestUnitCostMinor)})",
+                        value = "+${String.format(java.util.Locale.US, "%.0f", item.variancePct)}%"
+                    )
+                }
+            }
+            if (invIntel.adjustmentDiscrepancies.isNotEmpty()) {
+                item(key = "adjustment_discrepancy_title") {
+                    Text(
+                        if (isSwahili) "Upungufu wa Marekebisho ya Stoo" else "Stock Adjustment Discrepancies",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                items(invIntel.adjustmentDiscrepancies.take(5), key = { "disc-${it.productId}" }) { item ->
+                    ValueBreakdownRow(
+                        label = "${item.productName} (${item.adjustmentCount}x, ${item.netDiscrepancyUnits} units)",
+                        value = displayMoney(item.estimatedCostImpactMinor)
+                    )
+                }
+            }
             item(key = "valuation_by_warehouse_title") {
                 Text(if (isSwahili) "Thamani kwa ghala" else "Value by warehouse", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
