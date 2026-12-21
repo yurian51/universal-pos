@@ -53,3 +53,35 @@ This is a source-level baseline inspection. It is not a claim that Android, back
 - Promotional consent and opt-out controls remain distinct from transactional notices.
 - Existing working modules and the unrelated open PR #44 must not be overwritten.
 - No production deployment or live SMS send as part of source implementation verification.
+
+
+## Implementation progress on the feature branch
+
+The following source changes have been made on `feat/universal-pos-messaging-engine-2026-12-21` (not merged to `main`):
+
+- Added an Android retry policy capped at three total provider submissions, including a hard cap for older records whose persisted retry setting was higher.
+- Added a backend retry policy capped at three total submissions; the configurable backend retry count can reduce but cannot exceed that cap. The example environment now defaults to two retries after the first attempt.
+- Added an independent message-language resolver: explicit per-message choice, then customer preference, then Kiswahili.
+- Added `Customer.preferredMessageLanguage` with a Kiswahili default.
+- Added single-message language controls and bulk-campaign language resolution per recipient, with separate Swahili and English template bodies.
+- Changed the template editor's initial editing language to Kiswahili without changing the app UI language.
+- Added localized full-date formatting (for example, `25 Desemba 2026` / `25 December 2026`) and tests for valid/invalid date input.
+- Removed the fabricated `Leo` / `Today` due-date sample from compose variable maps. Unresolved placeholders now block sends.
+- Added tenant business phone/secondary phone to eligible single and bulk message variables as the initial support-contact source.
+- Expanded debt template variables and added a combined debt summary template in Android and backend registries.
+- Added combined debt reminder composition that joins all open sales for the customer, excludes fully paid sales, calculates debt age and overdue days, and includes each debt's full due date in the detail string.
+- Decoupled the automated sale receipt language from the application locale and pass customer preference and tenant support contact to the automated event sender.
+- Added backend rejection for unresolved template variables before provider submission.
+- Added focused unit tests for retry policy, language resolution, full-date formatting, unresolved variables, and combined debt aging.
+
+## Remaining work before implementation can be considered complete
+
+- Add a customer-profile UI and authorized persistence flow for changing the saved preferred message language; the model and send-time resolver exist, but the preference editor is not yet complete.
+- Add a dedicated business support phone/WhatsApp settings UI and enforce footer policy centrally for every customer-facing category; the current compose path uses the business phone with secondary-phone fallback.
+- Complete the full Swahili-first catalogue for every requested module and ensure the backend and Android template registries stay in sync.
+- Implement tenant-editable hybrid reminder schedules, including the seven/three/one-day and overdue rules, with persisted execution/idempotency records.
+- Reconcile the Room runtime version (29) against the checked-in exported schema artifact (30) before any schema migration.
+- Complete the remaining template versioning, campaign governance, analytics, provider reconciliation, and multi-channel adapters.
+- Run Android and backend tests plus regression/security gates. GitHub Actions runs created during this work have shown runner startup failures with zero steps in several jobs; this is an infrastructure/runner issue until a job actually starts and reports a source-level failure. Re-run the gates and inspect their logs before treating them as passed.
+
+No production SMS was sent and no production deployment was performed.
