@@ -498,9 +498,9 @@ fun SmsSingleComposePanel(
                     if (unresolvedVars.isNotEmpty()) {
                         Text(
                             if (isSwahili) {
-                                "Tahadhari: Alama ambazo hazijajazwa zitatumwa zilivyo (${unresolvedVars.joinToString(", ")})."
+                                "Kutuma kumesimamishwa hadi taarifa hizi zijazwe: ${unresolvedVars.joinToString(", ")}."
                             } else {
-                                "Warning: Unfilled placeholders will be sent literally (${unresolvedVars.joinToString(", ")})."
+                                "Sending is blocked until these values are resolved: ${unresolvedVars.joinToString(", ")}."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = posColors.warning
@@ -668,7 +668,24 @@ fun SmsBulkComposePanel(
     }
     val sampleUnresolved = remember(sampleRendered) { SmsTemplateEngine.extractUnresolvedPlaceholders(sampleRendered) }
     val sampleMetrics = remember(sampleRendered) { SmsPartsCalculator.calculate(sampleRendered) }
-    val estimatedParts = selectedTargets.size * sampleMetrics.partsCount.coerceAtLeast(1)
+    val targetPreviews = remember(selectedTargets, messageTemplateSw, messageTemplateEn, messageLanguageMode) {
+        selectedTargets.map { target ->
+            val language = SmsMessageLanguageResolver.resolve(
+                manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
+                customerPreference = target.preferredMessageLanguage
+            )
+            val body = if (language.code == "sw") messageTemplateSw else messageTemplateEn
+            val vars = target.variables.toMutableMap().apply {
+                this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+            }
+            val rendered = SmsTemplateEngine.render(body, vars)
+            val unresolved = SmsTemplateEngine.extractUnresolvedPlaceholders(rendered)
+            val metrics = SmsPartsCalculator.calculate(rendered)
+            unresolved to metrics
+        }
+    }
+    val invalidTargetCount = targetPreviews.count { it.first.isNotEmpty() || !it.second.isValid }
+    val estimatedParts = targetPreviews.sumOf { it.second.partsCount.coerceAtLeast(1) }
 
     Column(
         modifier = Modifier
@@ -921,9 +938,21 @@ fun SmsBulkComposePanel(
                 }
 
                 SmsPartsMeterCard(metrics = sampleMetrics, isSwahili = isSwahili)
+                Text(
+                    if (isSwahili) "Makadirio ya jumla: $estimatedParts sehemu za SMS kwa wapokeaji ${selectedTargets.size}." else "Estimated total: $estimatedParts SMS parts for ${selectedTargets.size} recipients.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = posColors.mutedText
+                )
+                if (invalidTargetCount > 0) {
+                    Text(
+                        if (isSwahili) "Kuna wapokeaji $invalidTargetCount wenye taarifa za template ambazo hazijakamilika. Kamilisha taarifa kabla ya kutuma." else "$invalidTargetCount recipients have unresolved template values or messages over the provider limit. Complete the data before sending.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = posColors.warning
+                    )
+                }
 
                 Button(
-                    enabled = canSendBulk && !state.isBusy && selectedTargets.isNotEmpty() && sampleMetrics.isValid,
+                    enabled = canSendBulk && !state.isBusy && selectedTargets.isNotEmpty() && invalidTargetCount == 0 && sampleMetrics.isValid,
                     onClick = { showBulkConfirmDialog = true },
                     modifier = Modifier.fillMaxWidth().testTag("sms_bulk_send_button")
                 ) {
