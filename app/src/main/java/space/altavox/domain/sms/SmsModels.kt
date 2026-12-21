@@ -65,6 +65,36 @@ object SmsRetryPolicy {
     }
 }
 
+enum class SmsMessageLanguage(val code: String, val labelSw: String, val labelEn: String) {
+    SWAHILI("sw", "Kiswahili", "Swahili"),
+    ENGLISH("en", "Kiingereza", "English");
+
+    companion object {
+        fun fromCode(raw: String?): SmsMessageLanguage? = when (raw?.trim()?.lowercase()) {
+            "sw", "swahili", "kiswahili" -> SWAHILI
+            "en", "english", "kiingereza" -> ENGLISH
+            else -> null
+        }
+    }
+}
+
+/**
+ * Resolves message language independently from the application's UI locale.
+ * Explicit per-message override wins, then the customer's saved preference,
+ * then the platform default (Kiswahili).
+ */
+object SmsMessageLanguageResolver {
+    fun resolve(
+        manualOverride: String? = null,
+        customerPreference: String? = null,
+        defaultLanguage: String = "sw"
+    ): SmsMessageLanguage =
+        SmsMessageLanguage.fromCode(manualOverride)
+            ?: SmsMessageLanguage.fromCode(customerPreference)
+            ?: SmsMessageLanguage.fromCode(defaultLanguage)
+            ?: SmsMessageLanguage.SWAHILI
+}
+
 enum class SmsEncodingType {
     GSM7,
     UNICODE
