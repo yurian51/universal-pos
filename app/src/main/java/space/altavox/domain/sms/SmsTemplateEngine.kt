@@ -124,7 +124,7 @@ object SmsTemplateEngine {
             code = "DAILY_SUMMARY",
             titleEn = "Daily Business Summary",
             titleSw = "Muhtasari wa Mauzo wa Siku",
-            category = SmsCategory.CUSTOM,
+            category = SmsCategory.INTERNAL_ALERT,
             bodyEn = "{business_name} Daily Summary ({transaction_date}): Sales {currency} {total_amount}, Balance Due {currency} {balance}.",
             bodySw = "Muhtasari wa {business_name} ({transaction_date}): Mauzo {currency} {total_amount}, Madeni {currency} {balance}."
         ),
