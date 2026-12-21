@@ -74,8 +74,9 @@ object DebtReminderEvaluator {
         nowEpochMs: Long = System.currentTimeMillis()
     ): DebtReminderDigest {
         val openCreditSales = sales.filter { CustomerDebtEngine.saleUnpaidMinor(it) > 0L }
-        val overdue = openCreditSales.filter { (CreditControlEngine.daysOverdue(it.dueDateIso, today) ?: 0L) > 0L }
-        val dueToday = openCreditSales.filter { CreditControlEngine.daysOverdue(it.dueDateIso, today) == 0L }
+        val datedOpenSales = openCreditSales.filter { SmsTemplateEngine.isValidDateInput(it.dueDateIso) }
+        val overdue = datedOpenSales.filter { (CreditControlEngine.daysOverdue(it.dueDateIso, today) ?: 0L) > 0L }
+        val dueToday = datedOpenSales.filter { CreditControlEngine.daysOverdue(it.dueDateIso, today) == 0L }
         val missedPromises = promises.filter {
             CustomerDebtEngine.evaluatePromiseStatus(it, today) == PromiseEvaluationStatus.MISSED
         }
