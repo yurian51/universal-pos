@@ -382,7 +382,7 @@ export class SmsService {
       });
     }
     const category = params.category || 'TRANSACTIONAL';
-    const requiresSupportContact = !['LOW_STOCK_ALERT', 'SECURITY_ALERT', 'OTP', 'TEST'].includes(category);
+    const requiresSupportContact = !['LOW_STOCK_ALERT', 'SECURITY_ALERT', 'INTERNAL_ALERT', 'OTP', 'TEST'].includes(category);
     if (requiresSupportContact && !containsTanzaniaSupportContact(renderedBody)) {
       throw new UpesiApiError({
         httpStatus: 422,
