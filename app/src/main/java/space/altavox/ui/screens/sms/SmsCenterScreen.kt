@@ -266,7 +266,7 @@ fun SmsCenterScreen(
                     isSwahili = isSwahili,
                     canSendSms = canSendSms,
                     state = smsState,
-                    onSendSingle = { phone, msg, cat, senderId, tplCode, custId, custName ->
+                    onSendSingle = { phone, msg, cat, senderId, tplCode, custId, custName, messageLanguage ->
                         viewModel.sendSingleSms(
                             businessId = businessId,
                             branchId = branch?.id.orEmpty(),
@@ -277,6 +277,8 @@ fun SmsCenterScreen(
                             templateCode = tplCode,
                             customerId = custId,
                             customerName = custName,
+                            messageLanguage = messageLanguage,
+                            businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty()
                         )
