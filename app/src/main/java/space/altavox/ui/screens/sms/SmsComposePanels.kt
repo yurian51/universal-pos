@@ -45,14 +45,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import space.altavox.data.sms.BulkSmsTarget
+import java.time.ZoneId
+import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.model.Customer
+import space.altavox.domain.model.Sale
 import space.altavox.domain.sms.SmsCategory
 import space.altavox.domain.sms.SmsEncodingType
 import space.altavox.domain.sms.SmsIntelligenceEngine
 import space.altavox.domain.sms.SmsPartsCalculator
 import space.altavox.domain.sms.SmsRecipientParser
 import space.altavox.domain.sms.SmsTemplateEngine
+import space.altavox.domain.sms.SmsMessageLanguage
 import space.altavox.domain.sms.SmsMessageLanguageResolver
 import space.altavox.ui.components.ContactPhonePickerIconButton
 import space.altavox.ui.theme.JetBrainsMonoFamily
@@ -76,7 +80,9 @@ fun SmsSingleComposePanel(
         templateCode: String,
         customerId: String,
         customerName: String
-    ) -> Unit
+    ) -> Unit,
+    sales: List<Sale> = emptyList(),
+    businessTimezone: String = "Africa/Dar_es_Salaam"
 ) {
     val posColors = LocalPosColors.current
     val cfg = state.config
@@ -95,6 +101,33 @@ fun SmsSingleComposePanel(
         )
     }
     var showConfirmDialog by remember { mutableStateOf(false) }
+
+    fun buildMessageVariables(customer: Customer?, language: SmsMessageLanguage): Map<String, String> {
+        if (customer == null) {
+            return mapOf(
+                "business_name" to businessName.ifBlank { "Universal POS" },
+                "business_support_phone" to businessSupportPhone,
+                "support_contact" to businessSupportPhone,
+                "customer_name" to if (language == SmsMessageLanguage.SWAHILI) "Mteja" else "Customer",
+                "currency" to currency,
+                "amount" to "0",
+                "balance" to "0",
+                "remaining_balance" to "0",
+                "reference" to "POS"
+            )
+        }
+        val zone = runCatching { ZoneId.of(businessTimezone) }
+            .getOrDefault(ZoneId.of("Africa/Dar_es_Salaam"))
+        return CustomerDebtEngine.buildSmsMessageVariables(
+            customer = customer,
+            sales = sales,
+            businessName = businessName,
+            currency = currency,
+            supportPhone = businessSupportPhone,
+            languageOverride = language.code,
+            zoneId = zone
+        )
+    }
 
     val availableSenders = remember(state.senderIds, cfg?.senderIdsJson) {
         val remote = state.senderIds.map { it.senderId }
@@ -173,17 +206,16 @@ fun SmsSingleComposePanel(
                                         val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
                                         if (tpl != null && messageLanguageMode == "AUTO") {
                                             val language = SmsMessageLanguageResolver.resolve(customerPreference = cust.preferredMessageLanguage)
-                                            val vars = mapOf(
-                                                "business_name" to businessName.ifBlank { "Universal POS" },
-                                                "business_support_phone" to businessSupportPhone,
-                                                "support_contact" to businessSupportPhone,
-                                                "customer_name" to cust.name.ifBlank { if (language.code == "sw") "Mteja" else "Customer" },
-                                                "currency" to currency,
-                                                "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
-                                                "balance" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
-                                                "reference" to cust.id.take(8)
+                                            val vars = buildMessageVariables(cust, language)
+                                            val effectiveTemplate = if (
+                                                tpl.code == "DEBT_REMINDER" && (vars["debt_count"]?.toIntOrNull() ?: 0) > 1
+                                            ) state.templates.firstOrNull { it.code == "DEBT_SUMMARY" } ?: tpl else tpl
+                                            selectedTemplateCode = effectiveTemplate.code
+                                            selectedCategory = SmsCategory.fromCode(effectiveTemplate.category)
+                                            messageInput = SmsTemplateEngine.render(
+                                                if (language.code == "sw") effectiveTemplate.bodySw else effectiveTemplate.bodyEn,
+                                                vars
                                             )
-                                            messageInput = SmsTemplateEngine.render(if (language.code == "sw") tpl.bodySw else tpl.bodyEn, vars)
                                         }
                                     }
                                 },
@@ -257,16 +289,7 @@ fun SmsSingleComposePanel(
                             val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
                             if (tpl != null) {
                                 val language = SmsMessageLanguageResolver.resolve(customerPreference = selectedCustomer?.preferredMessageLanguage)
-                                val vars = mapOf(
-                                    "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "business_support_phone" to businessSupportPhone,
-                                    "support_contact" to businessSupportPhone,
-                                    "customer_name" to (selectedCustomer?.name?.ifBlank { if (language.code == "sw") "Mteja" else "Customer" } ?: if (language.code == "sw") "Mteja" else "Customer"),
-                                    "currency" to currency,
-                                    "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
-                                    "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
-                                    "reference" to (selectedCustomer?.id?.take(8) ?: "POS")
-                                )
+                                val vars = buildMessageVariables(selectedCustomer, language)
                                 messageInput = SmsTemplateEngine.render(if (language.code == "sw") tpl.bodySw else tpl.bodyEn, vars)
                             }
                         },
@@ -278,16 +301,7 @@ fun SmsSingleComposePanel(
                             messageLanguageMode = "sw"
                             val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
                             if (tpl != null) {
-                                val vars = mapOf(
-                                    "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "business_support_phone" to businessSupportPhone,
-                                    "support_contact" to businessSupportPhone,
-                                    "customer_name" to (selectedCustomer?.name?.ifBlank { "Mteja" } ?: "Mteja"),
-                                    "currency" to currency,
-                                    "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
-                                    "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
-                                    "reference" to (selectedCustomer?.id?.take(8) ?: "POS")
-                                )
+                                val vars = buildMessageVariables(selectedCustomer, SmsMessageLanguage.SWAHILI)
                                 messageInput = SmsTemplateEngine.render(tpl.bodySw, vars)
                             }
                         },
@@ -299,16 +313,7 @@ fun SmsSingleComposePanel(
                             messageLanguageMode = "en"
                             val tpl = state.templates.firstOrNull { it.code == selectedTemplateCode }
                             if (tpl != null) {
-                                val vars = mapOf(
-                                    "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "business_support_phone" to businessSupportPhone,
-                                    "support_contact" to businessSupportPhone,
-                                    "customer_name" to (selectedCustomer?.name?.ifBlank { "Customer" } ?: "Customer"),
-                                    "currency" to currency,
-                                    "amount" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
-                                    "balance" to MoneyFormatter.formatAmountOnly(selectedCustomer?.outstandingBalanceMinor ?: 0L, currency),
-                                    "reference" to (selectedCustomer?.id?.take(8) ?: "POS")
-                                )
+                                val vars = buildMessageVariables(selectedCustomer, SmsMessageLanguage.ENGLISH)
                                 messageInput = SmsTemplateEngine.render(tpl.bodyEn, vars)
                             }
                         },
@@ -333,17 +338,13 @@ fun SmsSingleComposePanel(
                                     manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
                                     customerPreference = cust?.preferredMessageLanguage
                                 )
-                                val vars = mapOf(
-                                    "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "business_support_phone" to businessSupportPhone,
-                                    "support_contact" to businessSupportPhone,
-                                    "customer_name" to (cust?.name?.ifBlank { if (language.code == "sw") "Mteja" else "Customer" } ?: if (language.code == "sw") "Mteja" else "Customer"),
-                                    "currency" to currency,
-                                    "amount" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
-                                    "balance" to MoneyFormatter.formatAmountOnly(cust?.outstandingBalanceMinor ?: 0L, currency),
-                                    "reference" to (cust?.id?.take(8) ?: "POS")
-                                )
-                                val rawBody = if (language.code == "sw") tpl.bodySw else tpl.bodyEn
+                                val vars = buildMessageVariables(cust, language)
+                                val effectiveTemplate = if (
+                                    tpl.code == "DEBT_REMINDER" && (vars["debt_count"]?.toIntOrNull() ?: 0) > 1
+                                ) state.templates.firstOrNull { it.code == "DEBT_SUMMARY" } ?: tpl else tpl
+                                selectedTemplateCode = effectiveTemplate.code
+                                selectedCategory = SmsCategory.fromCode(effectiveTemplate.category)
+                                val rawBody = if (language.code == "sw") effectiveTemplate.bodySw else effectiveTemplate.bodyEn
                                 messageInput = SmsTemplateEngine.render(rawBody, vars)
                             },
                             label = { Text(if (isSwahili) tpl.titleSw else tpl.titleEn) }
