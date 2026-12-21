@@ -57,6 +57,7 @@ import space.altavox.domain.sms.SmsIntelligenceEngine
 import space.altavox.domain.sms.SmsPartsCalculator
 import space.altavox.domain.sms.SmsRecipientParser
 import space.altavox.domain.sms.SmsTemplateEngine
+import space.altavox.domain.sms.SmsMessageFooter
 import space.altavox.domain.sms.SmsMessageLanguage
 import space.altavox.domain.sms.SmsMessageLanguageResolver
 import space.altavox.ui.components.ContactPhonePickerIconButton
@@ -80,7 +81,8 @@ fun SmsSingleComposePanel(
         senderId: String,
         templateCode: String,
         customerId: String,
-        customerName: String
+        customerName: String,
+        messageLanguage: String
     ) -> Unit,
     sales: List<Sale> = emptyList(),
     businessTimezone: String = "Africa/Dar_es_Salaam"
@@ -142,16 +144,30 @@ fun SmsSingleComposePanel(
         }.take(8)
     }
     val normalizedPhone = remember(phoneInput) { SmsPartsCalculator.normalizeTanzaniaPhone(phoneInput) }
-    val metrics = remember(messageInput) { SmsPartsCalculator.calculate(messageInput) }
-    val unresolvedVars = remember(messageInput) { SmsTemplateEngine.extractUnresolvedPlaceholders(messageInput) }
-    val intelligence = remember(messageInput, normalizedPhone, state.records) {
-        SmsIntelligenceEngine.analyze(
+    val resolvedMessageLanguage = SmsMessageLanguageResolver.resolve(
+        manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
+        customerPreference = selectedCustomer?.preferredMessageLanguage
+    )
+    val messageWithSupportFooter = remember(messageInput, selectedCategory, businessSupportPhone, resolvedMessageLanguage) {
+        SmsMessageFooter.appendIfRequired(
             message = messageInput,
+            category = selectedCategory,
+            businessSupportPhone = businessSupportPhone,
+            language = resolvedMessageLanguage
+        )
+    }
+    val finalMessage = messageWithSupportFooter.orEmpty()
+    val metrics = remember(finalMessage) { SmsPartsCalculator.calculate(finalMessage) }
+    val unresolvedVars = remember(finalMessage) { SmsTemplateEngine.extractUnresolvedPlaceholders(finalMessage) }
+    val intelligence = remember(finalMessage, normalizedPhone, state.records) {
+        SmsIntelligenceEngine.analyze(
+            message = finalMessage,
             normalizedPhone = normalizedPhone,
             recentRecords = state.records
         )
     }
-    val canSubmit = canSendSms && !state.isBusy && normalizedPhone != null && metrics.isValid && unresolvedVars.isEmpty() && !intelligence.hasBlockingRisk
+    val canSubmit = canSendSms && !state.isBusy && normalizedPhone != null &&
+        messageWithSupportFooter != null && metrics.isValid && unresolvedVars.isEmpty() && !intelligence.hasBlockingRisk
 
     Column(
         modifier = Modifier
@@ -537,7 +553,7 @@ fun SmsSingleComposePanel(
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            messageInput,
+                            finalMessage,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -550,12 +566,13 @@ fun SmsSingleComposePanel(
                         showConfirmDialog = false
                         onSendSingle(
                             normalizedPhone,
-                            messageInput,
+                            finalMessage,
                             selectedCategory,
                             senderIdInput,
                             selectedTemplateCode,
                             selectedCustomer?.id.orEmpty(),
-                            selectedCustomer?.name.orEmpty()
+                            selectedCustomer?.name.orEmpty(),
+                            resolvedMessageLanguage.code
                         )
                     },
                     modifier = Modifier.testTag("sms_confirm_single_send")
@@ -719,7 +736,13 @@ fun SmsBulkComposePanel(
             if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
             this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, sampleLanguage) }.orEmpty()
         }
-        SmsTemplateEngine.render(sampleBody, vars)
+        val rendered = SmsTemplateEngine.render(sampleBody, vars)
+        SmsMessageFooter.appendIfRequired(
+            message = rendered,
+            category = SmsCategory.BULK_CAMPAIGN,
+            businessSupportPhone = businessSupportPhone,
+            language = sampleLanguage
+        ).orEmpty()
     }
     val sampleUnresolved = remember(sampleRendered) { SmsTemplateEngine.extractUnresolvedPlaceholders(sampleRendered) }
     val sampleMetrics = remember(sampleRendered) { SmsPartsCalculator.calculate(sampleRendered) }
@@ -735,8 +758,16 @@ fun SmsBulkComposePanel(
                 if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
                 this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
             }
-            val rendered = SmsTemplateEngine.render(body, vars)
-            val unresolved = SmsTemplateEngine.extractUnresolvedPlaceholders(rendered)
+            val renderedTemplate = SmsTemplateEngine.render(body, vars)
+            val rendered = SmsMessageFooter.appendIfRequired(
+                message = renderedTemplate,
+                category = SmsCategory.BULK_CAMPAIGN,
+                businessSupportPhone = businessSupportPhone,
+                language = language
+            ).orEmpty()
+            val unresolved = SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).toMutableList().apply {
+                if (rendered.isBlank() && businessSupportPhone.isBlank()) add("business_support_phone")
+            }
             val metrics = SmsPartsCalculator.calculate(rendered)
             unresolved to metrics
         }
