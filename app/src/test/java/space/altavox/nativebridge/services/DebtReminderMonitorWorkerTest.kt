@@ -38,7 +38,7 @@ class DebtReminderMonitorWorkerTest {
 
     @Test
     fun combinesAllOpenCustomerDebtsAndShowsFullDatesAndAgingInSwahili() {
-        val customer = Customer(id = "customer-1", name = "Asha", preferredMessageLanguage = "sw")
+        val customer = Customer(id = "customer-1", name = "Asha", outstandingBalanceMinor = 300_000L, preferredMessageLanguage = "sw")
         val reminders = listOf(
             DebtReminder(
                 id = "reminder-1",
@@ -107,7 +107,7 @@ class DebtReminderMonitorWorkerTest {
 
     @Test
     fun combinedDebtDetailsRespectCustomerEnglishPreference() {
-        val customer = Customer(id = "customer-1", name = "Asha", preferredMessageLanguage = "en")
+        val customer = Customer(id = "customer-1", name = "Asha", outstandingBalanceMinor = 100_000L, preferredMessageLanguage = "en")
         val reminder = DebtReminder(
             id = "reminder-1",
             customerId = "customer-1",
