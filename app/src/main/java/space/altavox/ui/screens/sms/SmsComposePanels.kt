@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -607,6 +608,7 @@ fun SmsBulkComposePanel(
     }
     var messageLanguageMode by remember { mutableStateOf("AUTO") }
     var templateEditorLanguage by remember { mutableStateOf("sw") }
+    var selectedBulkTemplateCode by remember { mutableStateOf("") }
     val messageTemplate = if (templateEditorLanguage == "sw") messageTemplateSw else messageTemplateEn
     var senderIdInput by remember(cfg?.defaultSenderId, state.senderIds) {
         mutableStateOf(
@@ -652,6 +654,18 @@ fun SmsBulkComposePanel(
             }
             val queryOk = q.isBlank() || cust.name.contains(q, ignoreCase = true) || cust.phone.contains(q, ignoreCase = true)
             phoneOk && audienceOk && queryOk
+        }
+    }
+
+    LaunchedEffect(selectedBulkTemplateCode, selectedTargets, state.templates) {
+        val hasMultipleDebts = selectedTargets.any { (it.variables["debt_count"]?.toIntOrNull() ?: 0) > 1 }
+        if (selectedBulkTemplateCode == "DEBT_REMINDER" && hasMultipleDebts) {
+            val summaryTemplate = state.templates.firstOrNull { it.code == "DEBT_SUMMARY" && it.isActive }
+            if (summaryTemplate != null) {
+                selectedBulkTemplateCode = summaryTemplate.code
+                messageTemplateSw = summaryTemplate.bodySw
+                messageTemplateEn = summaryTemplate.bodyEn
+            }
         }
     }
 
@@ -934,10 +948,15 @@ fun SmsBulkComposePanel(
                     ) {
                         bulkTemplates.forEach { tpl ->
                             FilterChip(
-                                selected = false,
+                                selected = selectedBulkTemplateCode == tpl.code,
                                 onClick = {
-                                    messageTemplateSw = tpl.bodySw
-                                    messageTemplateEn = tpl.bodyEn
+                                    val hasMultipleDebts = selectedTargets.any { (it.variables["debt_count"]?.toIntOrNull() ?: 0) > 1 }
+                                    val effectiveTemplate = if (tpl.code == "DEBT_REMINDER" && hasMultipleDebts) {
+                                        state.templates.firstOrNull { it.code == "DEBT_SUMMARY" && it.isActive } ?: tpl
+                                    } else tpl
+                                    selectedBulkTemplateCode = effectiveTemplate.code
+                                    messageTemplateSw = effectiveTemplate.bodySw
+                                    messageTemplateEn = effectiveTemplate.bodyEn
                                 },
                                 label = { Text(if (isSwahili) tpl.titleSw else tpl.titleEn) },
                                 modifier = Modifier.testTag("sms_bulk_tpl_${tpl.code.lowercase()}")
