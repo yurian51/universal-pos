@@ -28,8 +28,8 @@ export const DEFAULT_SMS_TEMPLATES: readonly DefaultSmsTemplateSeed[] = [
     titleEn: 'Customer Debt Reminder',
     titleSw: 'Ukumbusho wa Deni',
     category: 'DEBT_REMINDER',
-    bodyEn: 'Hello {customer_name}, your outstanding balance at {business_name} is {currency} {remaining_balance}. Debt age: {debt_age_days} days. Due date: {due_date}. Ref: {invoice_number}. Support: {business_support_phone}.',
-    bodySw: 'Habari {customer_name}, unakumbushwa kuwa salio la deni lako katika {business_name} ni {currency} {remaining_balance}. Deni limekaa siku {debt_age_days}. Tarehe ya mwisho ya malipo: {due_date}. Kumb: {invoice_number}. Kwa msaada: {business_support_phone}.',
+    bodyEn: 'Hello {customer_name}, your outstanding balance at {business_name} is {currency} {remaining_balance}. Debt age: {debt_age_days} days; overdue by {days_overdue} days. Due date: {due_date}. Ref: {invoice_number}. Support: {business_support_phone}.',
+    bodySw: 'Habari {customer_name}, unakumbushwa kuwa salio la deni lako katika {business_name} ni {currency} {remaining_balance}. Deni limekaa siku {debt_age_days} na limechelewa kwa siku {days_overdue}. Tarehe ya mwisho ya malipo: {due_date}. Kumb: {invoice_number}. Kwa msaada: {business_support_phone}.',
     isSystemProtected: false,
   },
   {
