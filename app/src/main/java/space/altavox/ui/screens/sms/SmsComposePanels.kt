@@ -557,7 +557,9 @@ fun SmsBulkComposePanel(
     state: SmsCenterUiState,
     onSendBulk: (
         senderId: String,
-        templateBody: String,
+        templateBodySw: String,
+        templateBodyEn: String,
+        messageLanguageMode: String,
         targets: List<BulkSmsTarget>
     ) -> Unit
 ) {
