@@ -355,6 +355,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Receipt #1001 paid.",
             category = SmsCategory.SALES_RECEIPT,
+            businessSupportPhone = "0712345678",
             reference = "sale-idem-1001"
         ).getOrThrow()
 
@@ -369,6 +370,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Receipt #1001 paid.",
             category = SmsCategory.SALES_RECEIPT,
+            businessSupportPhone = "0712345678",
             reference = "sale-idem-1001"
         ).getOrThrow()
 
@@ -411,6 +413,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Test paused behavior",
             category = SmsCategory.CUSTOM,
+            businessSupportPhone = "0712345678",
             reference = "ref-paused-1"
         ).getOrThrow()
 
@@ -444,6 +447,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Low credit test",
             category = SmsCategory.CUSTOM,
+            businessSupportPhone = "0712345678",
             reference = "ref-credit-1"
         ).getOrThrow()
         assertEquals("FAILED", failedOutcome.record.status)
