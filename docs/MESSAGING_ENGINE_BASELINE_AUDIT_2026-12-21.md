@@ -111,3 +111,17 @@ The latest Android release workflow and Quality Gates reruns still terminate bef
 - Added the new variables to the Android registry and sample preview values.
 - Added a test that every placeholder in every default Android template is registered, and tests that customer-facing default templates include support contact in both languages.
 - Verified by source comparison that Android and backend template code sets currently match (38 unique codes each), with no duplicate template codes.
+
+
+## Follow-up execution (10:20 EAT)
+
+- Added customer message-language preference to the actual `Customer` Firestore model (not the user profile) and exposed Kiswahili/English selection in the CRM customer editor.
+- Connected the saved preference to the existing single-recipient and bulk-recipient language resolver.
+- Connected the tenant's existing SMS reminder and push reminder settings to the manual debt-check worker invocation.
+- Added recurring six-hour debt-monitor scheduling after successful business-settings saves. The scheduler cancels its unique work when both channels are disabled.
+- Moved worker quiet-hours evaluation to the tenant's configured timezone rather than the device timezone.
+- Added a strict aggregate balance reconciliation guard to scheduled combined debt reminders. The worker will not send a calculated summary when loaded open sales do not reconcile to the customer's stored outstanding balance.
+- Added a test covering that mismatch guard.
+- Removed fabricated support phone and support email values from template preview variables.
+
+Verification remains blocked by GitHub Actions runner startup failures: latest attempts failed with empty step lists, and no test commands executed. Failed jobs were retried; the retry status must be checked again before any verification claim.
