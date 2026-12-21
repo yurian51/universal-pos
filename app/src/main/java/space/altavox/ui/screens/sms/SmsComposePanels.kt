@@ -587,7 +587,9 @@ fun SmsBulkComposePanel(
         templateBodyEn: String,
         messageLanguageMode: String,
         targets: List<BulkSmsTarget>
-    ) -> Unit
+    ) -> Unit,
+    sales: List<Sale> = emptyList(),
+    businessTimezone: String = "Africa/Dar_es_Salaam"
 ) {
     val posColors = LocalPosColors.current
     val cfg = state.config
@@ -617,6 +619,19 @@ fun SmsBulkComposePanel(
         val remote = state.senderIds.map { it.senderId }
         if (remote.isNotEmpty()) remote else parseSenderIdsJson(cfg?.senderIdsJson.orEmpty())
     }
+    val businessZone = remember(businessTimezone) {
+        runCatching { ZoneId.of(businessTimezone) }.getOrDefault(ZoneId.of("Africa/Dar_es_Salaam"))
+    }
+
+    fun buildCustomerVariables(customer: Customer): Map<String, String> =
+        CustomerDebtEngine.buildSmsMessageVariables(
+            customer = customer,
+            sales = sales,
+            businessName = businessName,
+            currency = currency,
+            supportPhone = businessSupportPhone,
+            zoneId = businessZone
+        )
 
     val pastedParseResult = remember(pastedRecipientsRaw) {
         SmsRecipientParser.parseAndDeduplicate(pastedRecipientsRaw)
@@ -638,7 +653,7 @@ fun SmsBulkComposePanel(
         }
     }
 
-    val selectedTargets = remember(audienceMode, eligibleCustomers, excludedIds, pastedParseResult, currency, businessName, isSwahili) {
+    val selectedTargets = remember(audienceMode, eligibleCustomers, excludedIds, pastedParseResult, currency, businessName, businessSupportPhone, businessTimezone, sales, isSwahili) {
         if (audienceMode == "PASTE") {
             pastedParseResult.validRecipients.mapIndexed { idx, rec ->
                 BulkSmsTarget(
@@ -667,15 +682,7 @@ fun SmsBulkComposePanel(
                     customerName = cust.name,
                     rawPhone = e164,
                     preferredMessageLanguage = cust.preferredMessageLanguage,
-                    variables = mapOf(
-                        "customer_name" to cust.name.ifBlank { if (isSwahili) "Mteja" else "Customer" },
-                        "business_name" to businessName.ifBlank { "Universal POS" },
-                        "business_support_phone" to businessSupportPhone,
-                        "support_contact" to businessSupportPhone,
-                        "currency" to currency,
-                        "amount" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency),
-                        "balance" to MoneyFormatter.formatAmountOnly(cust.outstandingBalanceMinor, currency)
-                    )
+                    variables = buildCustomerVariables(cust)
                 )
             }
         }
