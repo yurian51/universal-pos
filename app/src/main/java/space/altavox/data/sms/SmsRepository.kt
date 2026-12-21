@@ -716,6 +716,12 @@ class SmsRepository @Inject constructor(
             )
             val selectedBody = if (language == SmsMessageLanguage.SWAHILI) templateBody else templateBodyEn
             val localizedVars = vars.toMutableMap().apply {
+                val localizedDebtDetails = if (language == SmsMessageLanguage.SWAHILI) {
+                    this["debt_details_sw"]
+                } else {
+                    this["debt_details_en"]
+                }
+                if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
                 this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
             }
             val rendered = SmsTemplateEngine.render(selectedBody, localizedVars).trim()
