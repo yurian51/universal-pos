@@ -110,12 +110,12 @@ object SmsMessageFooter {
 
         val normalizedPhone = SmsPartsCalculator.normalizeTanzaniaPhone(businessSupportPhone)
         if (normalizedPhone.isNullOrBlank()) {
-            val bodyDigits = trimmed.filter(Char::isDigit)
+            val bodyDigits = trimmed.filter { it.isDigit() }
             return trimmed.takeIf { tanzaniaPhonePattern.containsMatchIn(bodyDigits) }
         }
 
         val bodyDigits = trimmed.filter(Char::isDigit)
-        val phoneDigits = normalizedPhone.filter(Char::isDigit)
+        val phoneDigits = normalizedPhone.filter { it.isDigit() }
         val variants = buildSet {
             add(phoneDigits)
             if (phoneDigits.startsWith("255")) add("0${phoneDigits.drop(3)}")
@@ -123,10 +123,11 @@ object SmsMessageFooter {
         }
         if (variants.any { it.isNotBlank() && bodyDigits.contains(it) }) return trimmed
 
+        val displayPhone = if (normalizedPhone.startsWith("255")) "+$normalizedPhone" else normalizedPhone
         val footer = if (language == SmsMessageLanguage.ENGLISH) {
-            "For assistance: $normalizedPhone"
+            "For assistance: $displayPhone"
         } else {
-            "Kwa msaada zaidi: $normalizedPhone"
+            "Kwa msaada zaidi: $displayPhone"
         }
         return "$trimmed\n$footer"
     }
