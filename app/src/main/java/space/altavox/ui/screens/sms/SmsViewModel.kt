@@ -256,6 +256,8 @@ class SmsViewModel @Inject constructor(
         templateCode: String = "",
         customerId: String = "",
         customerName: String = "",
+        messageLanguage: String = "sw",
+        businessSupportPhone: String = "",
         queuedByUid: String = "",
         queuedByName: String = ""
     ) {
@@ -274,7 +276,9 @@ class SmsViewModel @Inject constructor(
                 customerName = customerName,
                 sourceEntityType = "MANUAL_COMPOSE",
                 queuedByUid = queuedByUid,
-                queuedByName = queuedByName
+                queuedByName = queuedByName,
+                businessSupportPhone = businessSupportPhone,
+                messageLanguage = messageLanguage
             )
             res.onSuccess { outcome ->
                 if (!outcome.sentImmediately) {
@@ -303,11 +307,14 @@ class SmsViewModel @Inject constructor(
         branchId: String,
         senderId: String,
         templateBody: String,
+        templateBodyEn: String = templateBody,
+        messageLanguageMode: String = "AUTO",
         targets: List<BulkSmsTarget>,
         queuedByUid: String,
         queuedByName: String,
         businessName: String,
-        currency: String
+        currency: String,
+        businessSupportPhone: String = ""
     ) {
         if (businessId.isBlank()) return
         viewModelScope.launch {
@@ -317,11 +324,14 @@ class SmsViewModel @Inject constructor(
                 branchId = branchId,
                 senderId = senderId,
                 templateBody = templateBody,
+                templateBodyEn = templateBodyEn,
+                messageLanguageMode = messageLanguageMode,
                 targets = targets,
                 queuedByUid = queuedByUid,
                 queuedByName = queuedByName,
                 businessName = businessName,
-                currency = currency
+                currency = currency,
+                businessSupportPhone = businessSupportPhone
             )
             res.onSuccess { outcome ->
                 if (outcome.sentCount < outcome.queuedCount) {

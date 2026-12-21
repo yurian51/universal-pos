@@ -1277,6 +1277,7 @@ private fun CustomerEditorDialog(
     var creditEligible by remember { mutableStateOf(existing?.creditEligible ?: true) }
     var status by remember { mutableStateOf(existing?.status?.ifBlank { "ACTIVE" } ?: "ACTIVE") }
     var preferredContact by remember { mutableStateOf(existing?.preferredContactMethod?.ifBlank { "WHATSAPP" } ?: "WHATSAPP") }
+    var preferredMessageLanguage by remember { mutableStateOf(existing?.preferredMessageLanguage?.ifBlank { "sw" } ?: "sw") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var openingBalance by remember { mutableStateOf(existing?.openingBalanceMinor?.takeIf { it != 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
     var creditLimit by remember { mutableStateOf(existing?.creditLimitMinor?.takeIf { it > 0L }?.let { MoneyFormatter.minorToPlainInput(it, currency) } ?: "") }
@@ -1418,6 +1419,24 @@ private fun CustomerEditorDialog(
                         FilterChip(selected = preferredContact == ch, onClick = { preferredContact = ch }, label = { Text(ch, style = MaterialTheme.typography.labelSmall) })
                     }
                 }
+                Text(
+                    if (isSwahili) "Lugha ya ujumbe wa mteja" else "Customer message language",
+                    style = MaterialTheme.typography.labelSmall
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = preferredMessageLanguage == "sw",
+                        onClick = { preferredMessageLanguage = "sw" },
+                        label = { Text("Kiswahili") },
+                        modifier = Modifier.testTag("customer_message_language_sw")
+                    )
+                    FilterChip(
+                        selected = preferredMessageLanguage == "en",
+                        onClick = { preferredMessageLanguage = "en" },
+                        label = { Text("English") },
+                        modifier = Modifier.testTag("customer_message_language_en")
+                    )
+                }
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -1459,6 +1478,7 @@ private fun CustomerEditorDialog(
                             creditEligible = creditEligible,
                             status = status,
                             preferredContactMethod = preferredContact,
+                            preferredMessageLanguage = preferredMessageLanguage,
                             notes = notes.trim(),
                             openingBalanceMinor = existing?.openingBalanceMinor ?: openingMinor,
                             outstandingBalanceMinor = existing?.outstandingBalanceMinor ?: openingMinor,

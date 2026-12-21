@@ -97,6 +97,146 @@ class SmsDomainAndOfflineQueueTest {
     }
 
     @Test
+    fun retryPolicyAllowsAtMostThreeTotalProviderAttempts() {
+        assertTrue(SmsRetryPolicy.canRetryAfterFailedAttempt(1, 5))
+        assertTrue(SmsRetryPolicy.canRetryAfterFailedAttempt(2, 5))
+        assertFalse(SmsRetryPolicy.canRetryAfterFailedAttempt(3, 5))
+        assertFalse(SmsRetryPolicy.canRetryAfterFailedAttempt(1, 1))
+        assertFalse(SmsRetryPolicy.canRetryAfterFailedAttempt(0, 3))
+    }
+
+    @Test
+    fun messageLanguageResolutionIsIndependentAndUsesSwahiliFallback() {
+        assertEquals(SmsMessageLanguage.SWAHILI, SmsMessageLanguageResolver.resolve())
+        assertEquals(SmsMessageLanguage.ENGLISH, SmsMessageLanguageResolver.resolve(customerPreference = "en"))
+        assertEquals(SmsMessageLanguage.SWAHILI, SmsMessageLanguageResolver.resolve(customerPreference = "sw"))
+        assertEquals(
+            SmsMessageLanguage.ENGLISH,
+            SmsMessageLanguageResolver.resolve(manualOverride = "en", customerPreference = "sw")
+        )
+        assertEquals(SmsMessageLanguage.SWAHILI, SmsMessageLanguageResolver.resolve(manualOverride = "auto"))
+    }
+
+    @Test
+    fun formatsFullDueDatesInSwahiliAndEnglishWithoutInventingDates() {
+        assertEquals("25 Desemba 2026", SmsTemplateEngine.formatFullDate("2026-12-25", SmsMessageLanguage.SWAHILI))
+        assertEquals("25 December 2026", SmsTemplateEngine.formatFullDate("2026-12-25", SmsMessageLanguage.ENGLISH))
+        assertEquals("25 Desemba 2026", SmsTemplateEngine.formatFullDate("25/12/2026", SmsMessageLanguage.SWAHILI))
+        assertEquals("", SmsTemplateEngine.formatFullDate("", SmsMessageLanguage.SWAHILI))
+        assertEquals("", SmsTemplateEngine.formatFullDate("not-a-date", SmsMessageLanguage.SWAHILI))
+        assertFalse(SmsTemplateEngine.isValidDateInput("not-a-date"))
+        assertTrue(SmsTemplateEngine.isValidDateInput("2026-12-25"))
+    }
+
+    @Test
+    fun everyDefaultTemplatePlaceholderIsRegistered() {
+        val usedVariables = SmsTemplateEngine.DEFAULT_TEMPLATES.flatMap { template ->
+            Regex("""\{([A-Za-z0-9_]+)""").findAll(template.bodySw + " " + template.bodyEn)
+                .map { it.groupValues[1] }
+                .toList()
+        }.toSet()
+        assertTrue((usedVariables - SmsTemplateEngine.AVAILABLE_VARIABLES.toSet()).isEmpty())
+    }
+
+    @Test
+    fun everyDefaultTemplateHasCompleteSwahiliAndEnglishPreviewData() {
+        SmsTemplateEngine.DEFAULT_TEMPLATES.forEach { template ->
+            val swahiliPreview = SmsTemplateEngine.samplePreview(template.bodySw, isSwahili = true)
+            val englishPreview = SmsTemplateEngine.samplePreview(template.bodyEn, isSwahili = false)
+            assertTrue("${template.code} Swahili preview unresolved", SmsTemplateEngine.extractUnresolvedPlaceholders(swahiliPreview).isEmpty())
+            assertTrue("${template.code} English preview unresolved", SmsTemplateEngine.extractUnresolvedPlaceholders(englishPreview).isEmpty())
+        }
+    }
+
+    @Test
+    fun supportFooterIsLocalizedMandatoryAndIdempotent() {
+        val swahili = SmsMessageFooter.appendIfRequired(
+            message = "Habari Asha",
+            category = SmsCategory.DEBT_REMINDER,
+            businessSupportPhone = "0712345678",
+            language = SmsMessageLanguage.SWAHILI
+        )
+        assertEquals("Habari Asha\nKwa msaada zaidi: +255712345678", swahili)
+
+        val alreadyIncluded = SmsMessageFooter.appendIfRequired(
+            message = "Hello Asha\nFor assistance: +255 712 345 678",
+            category = SmsCategory.DEBT_REMINDER,
+            businessSupportPhone = "0712345678",
+            language = SmsMessageLanguage.ENGLISH
+        )
+        assertEquals("Hello Asha\nFor assistance: +255 712 345 678", alreadyIncluded)
+
+        assertEquals(
+            "OTP 123456",
+            SmsMessageFooter.appendIfRequired(
+                message = "OTP 123456",
+                category = SmsCategory.OTP,
+                businessSupportPhone = "",
+                language = SmsMessageLanguage.SWAHILI
+            )
+        )
+        assertEquals(
+            "Backup completed",
+            SmsMessageFooter.appendIfRequired(
+                message = "Backup completed",
+                category = SmsCategory.INTERNAL_ALERT,
+                businessSupportPhone = "",
+                language = SmsMessageLanguage.SWAHILI
+            )
+        )
+        assertEquals(
+            null,
+            SmsMessageFooter.appendIfRequired(
+                message = "Habari Asha",
+                category = SmsCategory.DEBT_REMINDER,
+                businessSupportPhone = "",
+                language = SmsMessageLanguage.SWAHILI
+            )
+        )
+    }
+
+    @Test
+    fun customerFacingDefaultTemplatesIncludeTenantSupportContactInBothLanguages() {
+        val customerFacingCodes = setOf(
+            "WELCOME",
+            "DEBT_REMINDER",
+            "PAYMENT_CONFIRMATION",
+            "PARTIAL_PAYMENT",
+            "PAYMENT_FAILED",
+            "REFUND_CONFIRMATION",
+            "ORDER_CONFIRMATION",
+            "INVOICE_NOTIFICATION",
+            "INVOICE_OVERDUE",
+            "DEBT_SUMMARY",
+            "SALES_RECEIPT",
+            "FEEDBACK_REQUEST",
+            "ACCOUNT_VERIFICATION",
+            "DEBT_CLEARED",
+            "DEBT_STATEMENT",
+            "PAYMENT_PENDING",
+            "PAYMENT_REVERSAL",
+            "PURCHASE_ORDER_SENT",
+            "SUPPLIER_PAYMENT",
+            "LOYALTY_REWARD"
+        )
+        val templates = SmsTemplateEngine.DEFAULT_TEMPLATES.filter { it.code in customerFacingCodes }
+        assertEquals(customerFacingCodes.size, templates.size)
+        templates.forEach { template ->
+            assertTrue("${template.code} Swahili support footer", template.bodySw.contains("{support_contact}"))
+            assertTrue("${template.code} English support footer", template.bodyEn.contains("{support_contact}"))
+        }
+    }
+
+    @Test
+    fun combinedDebtSummaryTemplateIncludesSwahiliAndEnglishVariants() {
+        val template = SmsTemplateEngine.DEFAULT_TEMPLATES.first { it.code == "DEBT_SUMMARY" }
+        assertTrue(template.bodySw.contains("Jumla ya salio"))
+        assertTrue(template.bodyEn.contains("Total outstanding"))
+        assertTrue(template.bodySw.contains("{overdue_debt_count}"))
+        assertTrue(template.bodySw.contains("{support_contact}"))
+    }
+
+    @Test
     fun calculatesGsm7AndUnicode5PartLimitsAccurately() {
         val gsmSingle = SmsPartsCalculator.calculate("A".repeat(160))
         assertEquals(SmsEncodingType.GSM7, gsmSingle.encoding)
@@ -251,6 +391,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Receipt #1001 paid.",
             category = SmsCategory.SALES_RECEIPT,
+            businessSupportPhone = "0712345678",
             reference = "sale-idem-1001"
         ).getOrThrow()
 
@@ -265,6 +406,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Receipt #1001 paid.",
             category = SmsCategory.SALES_RECEIPT,
+            businessSupportPhone = "0712345678",
             reference = "sale-idem-1001"
         ).getOrThrow()
 
@@ -307,6 +449,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Test paused behavior",
             category = SmsCategory.CUSTOM,
+            businessSupportPhone = "0712345678",
             reference = "ref-paused-1"
         ).getOrThrow()
 
@@ -340,6 +483,7 @@ class SmsDomainAndOfflineQueueTest {
             rawPhone = "0712345678",
             message = "Low credit test",
             category = SmsCategory.CUSTOM,
+            businessSupportPhone = "0712345678",
             reference = "ref-credit-1"
         ).getOrThrow()
         assertEquals("FAILED", failedOutcome.record.status)

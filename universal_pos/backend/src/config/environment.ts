@@ -137,6 +137,10 @@ export function loadEnvironment(): AppEnvironment {
     !isProduction,
   );
   const fimiEncryptionMaster = (process.env.FIMIPAY_ENCRYPTION_MASTER_SECRET || '').trim();
+  const smsMaxRetriesRaw = Number.parseInt(process.env.SMS_MAX_RETRIES ?? '2', 10);
+  const smsMaxRetries = Number.isFinite(smsMaxRetriesRaw)
+    ? Math.max(0, Math.min(2, smsMaxRetriesRaw))
+    : 2;
 
   return {
     port,
@@ -156,7 +160,7 @@ export function loadEnvironment(): AppEnvironment {
     firebaseProjectId: (process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '').trim(),
     corsAllowedOrigins,
     smsRetryBaseMs: Math.max(500, Number.parseInt(process.env.SMS_RETRY_BASE_MS || '2000', 10) || 2000),
-    smsMaxRetries: Math.max(1, Math.min(8, Number.parseInt(process.env.SMS_MAX_RETRIES || '4', 10) || 4)),
+    smsMaxRetries,
     enableInProcessRetryWorker: (process.env.ENABLE_IN_PROCESS_RETRY_WORKER || (isProduction ? 'false' : 'false')).trim().toLowerCase() === 'true',
     internalJobSecret: (process.env.INTERNAL_JOB_SECRET || '').trim(),
     trustProxyHops: Math.max(0, Number.parseInt(process.env.TRUST_PROXY_HOPS || (isProduction ? '1' : '0'), 10) || 0),

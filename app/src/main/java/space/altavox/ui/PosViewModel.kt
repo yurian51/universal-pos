@@ -2415,14 +2415,14 @@ class PosViewModel @AssistedInject constructor(
                         is SaleSubmissionResult.Synchronized -> sub.saleId
                         is SaleSubmissionResult.QueuedOffline -> sub.localId
                     }
-                    if (reminderAtEpochMs > 0L && creditDue > 0L && saleCustomer != null && sub is SaleSubmissionResult.Synchronized) {
+                    if (reminderAtEpochMs > 0L && creditDue > 0L && saleCustomer != null && sub is SaleSubmissionResult.Synchronized && state.selectedDueDateIso.isNotBlank()) {
                         val reminderMsg = CustomerDebtEngine.renderReminderMessage(
                             business = biz,
                             customer = saleCustomer,
                             amountDueMinor = creditDue,
                             dueDateIso = state.selectedDueDateIso,
                             invoiceRef = receiptNum,
-                            isSwahili = state.language == "sw"
+                            isSwahili = saleCustomer.preferredMessageLanguage != "en"
                         )
                         repository.suiteRepo.saveDebtReminder(
                             business = biz,
@@ -2445,7 +2445,6 @@ class PosViewModel @AssistedInject constructor(
                         )
                     }
                     if (saleCustomerPhone.isNotBlank() && totals.totalMinor > 0L) {
-                        val smsLangSw = state.language == "sw"
                         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             runCatching {
                                 val smsRepo = space.altavox.data.sms.SmsRepository.createStandalone(appContext)
@@ -2463,9 +2462,13 @@ class PosViewModel @AssistedInject constructor(
                                         "customer_name" to saleCustomerName.ifBlank { "Customer" },
                                         "receipt_number" to receiptNum,
                                         "currency" to biz.currency,
-                                        "amount" to MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency)
+                                        "amount" to MoneyFormatter.formatAmountOnly(totals.totalMinor, biz.currency),
+                                        "business_support_phone" to biz.phone.ifBlank { biz.secondaryPhone },
+                                        "support_contact" to biz.phone.ifBlank { biz.secondaryPhone }
                                     ),
-                                    isSwahili = smsLangSw,
+                                    isSwahili = true,
+                                    customerLanguage = saleCustomer?.preferredMessageLanguage,
+                                    businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                                     respectQuietHours = false
                                 )
                             }
@@ -2986,7 +2989,9 @@ class PosViewModel @AssistedInject constructor(
                 sourceEntityType = "DEBT_REMINDER",
                 sourceEntityId = saleId.ifBlank { customer.id },
                 queuedByUid = currentUserId,
-                queuedByName = actorName
+                queuedByName = actorName,
+                businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
+                messageLanguage = customer.preferredMessageLanguage
             )
             result.onSuccess { outcome ->
                 suite.logDebtFollowUp(

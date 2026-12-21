@@ -204,6 +204,7 @@ class UpesiDirectApiTest {
             rawPhone = "0754123456",
             message = "Habari, karibu!",
             category = SmsCategory.CUSTOM,
+            businessSupportPhone = "0712345678",
             senderId = "ALTA"
         ).getOrThrow()
         assertEquals("msg_001", single.record.providerMessageId)
@@ -232,7 +233,8 @@ class UpesiDirectApiTest {
             queuedByUid = "u1",
             queuedByName = "Owner",
             businessName = "Test Shop",
-            currency = "TZS"
+            currency = "TZS",
+            businessSupportPhone = "0712345678"
         ).getOrThrow()
         assertEquals(2, bulk.queuedCount)
         assertEquals(1, bulk.sentCount)

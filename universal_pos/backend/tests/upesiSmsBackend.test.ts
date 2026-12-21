@@ -9,10 +9,12 @@ import { validateUpesiBaseUrl } from '../src/config/environment';
 import { decryptTenantSecret, encryptTenantSecret, maskApiKey } from '../src/infrastructure/cryptoVault';
 import { redactStringValue, sanitizeForLog } from '../src/infrastructure/logging';
 import { UpesiSmsClient } from '../src/modules/sms/providers/upesi/upesi.client';
-import { SmsService } from '../src/modules/sms/sms.service';
+import { canRetrySmsSubmission, MAX_SMS_TOTAL_ATTEMPTS, SmsService } from '../src/modules/sms/sms.service';
 import { InMemorySmsStore } from '../src/modules/sms/sms.store';
 import {
   calculateSmsParts,
+  containsTanzaniaSupportContact,
+  extractUnresolvedSmsTemplateVariables,
   isInsideQuietHoursEat,
   normalizeTanzaniaPhone,
   renderSmsTemplate,
@@ -20,6 +22,50 @@ import {
   validateSenderId,
   validateTemplateVariables,
 } from '../src/modules/sms/sms.validation';
+
+describe('SMS retry policy', () => {
+  test('caps provider submissions at three total attempts even when configuration is higher', () => {
+    assert.equal(MAX_SMS_TOTAL_ATTEMPTS, 3);
+    assert.equal(canRetrySmsSubmission(1, 4), true);
+    assert.equal(canRetrySmsSubmission(2, 4), true);
+    assert.equal(canRetrySmsSubmission(3, 4), false);
+    assert.equal(canRetrySmsSubmission(1, 1), true);
+    assert.equal(canRetrySmsSubmission(2, 1), false);
+    assert.equal(canRetrySmsSubmission(0, 4), false);
+  });
+});
+
+describe('Business support contact validation', () => {
+  test('accepts international and local Tanzanian support numbers', () => {
+    assert.equal(containsTanzaniaSupportContact('For assistance: +255 712 345 678'), true);
+    assert.equal(containsTanzaniaSupportContact('Kwa msaada: 0712-345-678'), true);
+    assert.equal(containsTanzaniaSupportContact('For assistance: contact support'), false);
+  });
+});
+
+describe('SMS template completeness', () => {
+  test('detects unresolved placeholders but ignores resolved fallback values', () => {
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello Asha, due {{due_date}}.'), ['due_date']);
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello Customer, due date not provided.'), []);
+    const fallbackRendered = renderSmsTemplate('Hello {{customer_name|Customer}}.', {});
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables(fallbackRendered), []);
+  });
+});
+
+describe('Swahili-first debt messaging templates', () => {
+  test('renders combined debt summary with tenant support contact aliases', () => {
+    const rendered = renderSmsTemplate(
+      'Habari {customer_name}, una madeni {debt_count}. Jumla: {total_outstanding_balance}. Msaada: {business_support_phone}.',
+      {
+        customer_name: 'Asha',
+        debt_count: 2,
+        total_outstanding_balance: '150,000',
+        support_contact: '255712345678',
+      },
+    );
+    assert.equal(rendered, 'Habari Asha, una madeni 2. Jumla: 150,000. Msaada: 255712345678.');
+  });
+});
 
 describe('UPESI SMS Validation, Parts, Vault & Logging', () => {
   test('normalizes Tanzania numbers to 255XXXXXXXXX and rejects invalid formats', () => {
@@ -417,7 +463,7 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
       },
       body: JSON.stringify({
         to: '0712345678',
-        message: 'Asante kwa malipo yako ya TZS 15,000.',
+        message: 'Asante kwa malipo yako ya TZS 15,000. Kwa msaada: +255712345678.',
         reference: 'pay_ref_unique_001',
         category: 'PAYMENT_CONFIRMATION',
       }),
@@ -472,7 +518,7 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
       },
       body: JSON.stringify({
         to: '255712345678',
-        message: 'Reminder during pause',
+        message: 'Reminder during pause. For assistance: +255712345678.',
         reference: 'paused_ref_001',
       }),
     });
@@ -496,7 +542,7 @@ describe('UPESI SMS Express API, Auth, RBAC, Idempotency & Provider Failure Mode
       },
       body: JSON.stringify({
         to: '255712345678',
-        message: 'Low credits check',
+        message: 'Low credits check. For assistance: +255712345678.',
         reference: 'low_credit_ref_001',
       }),
     });

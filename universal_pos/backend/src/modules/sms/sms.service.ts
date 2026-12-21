@@ -19,6 +19,8 @@ import {
 } from './sms.types';
 import { analyzeMessageIntelligence } from './sms.intelligence';
 import {
+  containsTanzaniaSupportContact,
+  extractUnresolvedSmsTemplateVariables,
   calculateSmsParts,
   normalizeTanzaniaPhone,
   renderSmsTemplate,
@@ -27,6 +29,19 @@ import {
   validateReference,
   validateSenderId,
 } from './sms.validation';
+
+/**
+ * retryCount is the number of failed provider submissions already observed.
+ * A maximum of three total submissions allows retries after failures 1 and 2 only.
+ * SMS_MAX_RETRIES may lower this limit but cannot raise the platform safety cap.
+ */
+export const MAX_SMS_TOTAL_ATTEMPTS = 3;
+
+export function canRetrySmsSubmission(failedAttempts: number, configuredMaxRetries: number): boolean {
+  if (!Number.isInteger(failedAttempts) || failedAttempts < 1) return false;
+  const retryLimit = Math.max(0, Math.min(MAX_SMS_TOTAL_ATTEMPTS - 1, configuredMaxRetries));
+  return failedAttempts < MAX_SMS_TOTAL_ATTEMPTS && failedAttempts <= retryLimit;
+}
 
 export interface SafeSmsSettingsView {
   businessId: string;
@@ -358,6 +373,23 @@ export class SmsService {
     }
 
     const renderedBody = params.vars ? renderSmsTemplate(params.message, params.vars) : params.message;
+    const unresolvedVariables = extractUnresolvedSmsTemplateVariables(renderedBody);
+    if (unresolvedVariables.length > 0) {
+      throw new UpesiApiError({
+        httpStatus: 422,
+        providerCode: 'missing_template_variables',
+        message: `Message contains unresolved template variables: ${unresolvedVariables.join(', ')}.`,
+      });
+    }
+    const category = params.category || 'TRANSACTIONAL';
+    const requiresSupportContact = !['LOW_STOCK_ALERT', 'SECURITY_ALERT', 'INTERNAL_ALERT', 'OTP', 'TEST'].includes(category);
+    if (requiresSupportContact && !containsTanzaniaSupportContact(renderedBody)) {
+      throw new UpesiApiError({
+        httpStatus: 422,
+        providerCode: 'missing_support_contact',
+        message: 'Customer-facing SMS must include a Tanzanian business support contact number.',
+      });
+    }
     const metrics = calculateSmsParts(renderedBody);
     if (metrics.charCount === 0) {
       throw new UpesiApiError({
@@ -495,7 +527,7 @@ export class SmsService {
     } catch (err) {
       if (err instanceof UpesiApiError) {
         const retryCount = baseRecord.retryCount + 1;
-        const shouldRetry = err.retryable && retryCount <= this.env.smsMaxRetries;
+        const shouldRetry = err.retryable && canRetrySmsSubmission(retryCount, this.env.smsMaxRetries);
         const backoffMs = err.sendingPaused
           ? 5 * 60 * 1000
           : this.env.smsRetryBaseMs * Math.pow(2, retryCount - 1);
@@ -576,6 +608,13 @@ export class SmsService {
             httpStatus: 422,
             providerCode: 'invalid_phone',
             message: `Invalid Tanzanian phone at index ${idx}: ${item.to}`,
+          });
+        }
+        if (!containsTanzaniaSupportContact(item.message)) {
+          throw new UpesiApiError({
+            httpStatus: 422,
+            providerCode: 'missing_support_contact',
+            message: `Bulk message at index ${idx} must include a Tanzanian business support contact number.`,
           });
         }
         const metrics = calculateSmsParts(item.message);
@@ -684,6 +723,13 @@ export class SmsService {
         });
       }
       const rendered = r.vars ? renderSmsTemplate(templateMsg, r.vars) : templateMsg;
+      if (!containsTanzaniaSupportContact(rendered)) {
+        throw new UpesiApiError({
+          httpStatus: 422,
+          providerCode: 'missing_support_contact',
+          message: `Rendered bulk message for ${phone} must include the business support contact number.`,
+        });
+      }
       const metrics = calculateSmsParts(rendered);
       if (!metrics.withinLimit) {
         throw new UpesiApiError({

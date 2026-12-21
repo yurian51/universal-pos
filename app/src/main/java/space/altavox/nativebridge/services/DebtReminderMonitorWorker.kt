@@ -28,6 +28,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,9 +43,14 @@ import space.altavox.domain.finance.CreditControlEngine
 import space.altavox.domain.finance.CustomerDebtEngine
 import space.altavox.domain.finance.MoneyFormatter
 import space.altavox.domain.finance.PromiseEvaluationStatus
+import space.altavox.domain.model.Business
+import space.altavox.domain.model.Customer
 import space.altavox.domain.model.DebtReminder
 import space.altavox.domain.model.PromiseToPay
 import space.altavox.domain.model.Sale
+import space.altavox.domain.sms.SmsMessageLanguage
+import space.altavox.domain.sms.SmsMessageLanguageResolver
+import space.altavox.domain.sms.SmsTemplateEngine
 
 data class DebtReminderDigest(
     val overdueInvoiceCount: Int,
@@ -66,8 +74,9 @@ object DebtReminderEvaluator {
         nowEpochMs: Long = System.currentTimeMillis()
     ): DebtReminderDigest {
         val openCreditSales = sales.filter { CustomerDebtEngine.saleUnpaidMinor(it) > 0L }
-        val overdue = openCreditSales.filter { (CreditControlEngine.daysOverdue(it.dueDateIso, today) ?: 0L) > 0L }
-        val dueToday = openCreditSales.filter { CreditControlEngine.daysOverdue(it.dueDateIso, today) == 0L }
+        val datedOpenSales = openCreditSales.filter { SmsTemplateEngine.isValidDateInput(it.dueDateIso) }
+        val overdue = datedOpenSales.filter { (CreditControlEngine.daysOverdue(it.dueDateIso, today) ?: 0L) > 0L }
+        val dueToday = datedOpenSales.filter { CreditControlEngine.daysOverdue(it.dueDateIso, today) == 0L }
         val missedPromises = promises.filter {
             CustomerDebtEngine.evaluatePromiseStatus(it, today) == PromiseEvaluationStatus.MISSED
         }
@@ -105,6 +114,100 @@ object DebtReminderEvaluator {
     }
 }
 
+data class CombinedDebtReminderLine(
+    val saleId: String,
+    val balanceMinor: Long,
+    val daysOverdue: Long,
+    val debtAgeDays: Long?,
+    val detail: String
+)
+
+object CombinedDebtReminderComposer {
+    fun buildVariables(
+        businessName: String,
+        supportPhone: String,
+        customer: Customer?,
+        customerId: String,
+        reminders: List<DebtReminder>,
+        sales: List<Sale>,
+        currency: String,
+        today: LocalDate,
+        businessZone: ZoneId
+    ): Map<String, String>? {
+        if (reminders.isEmpty()) return null
+        val language = SmsMessageLanguageResolver.resolve(
+            customerPreference = customer?.preferredMessageLanguage,
+            defaultLanguage = "sw"
+        )
+        val remindersBySale = reminders.associateBy { it.saleId }
+        val customerSales = if (customerId.isNotBlank()) {
+            sales.filter { it.customerId == customerId && CustomerDebtEngine.saleUnpaidMinor(it) > 0L }
+        } else {
+            reminders.mapNotNull { remindersBySale[it.saleId]?.let { reminder -> sales.firstOrNull { sale -> sale.id == reminder.saleId } } }
+                .distinctBy { it.id }
+                .filter { CustomerDebtEngine.saleUnpaidMinor(it) > 0L }
+        }
+        val lines = customerSales.mapNotNull { sale ->
+            val balance = CustomerDebtEngine.saleUnpaidMinor(sale)
+            if (balance <= 0L) return@mapNotNull null
+            val reminder = remindersBySale[sale.id]
+            val dueDateIso = sale.dueDateIso.ifBlank { reminder?.dueDateIso.orEmpty() }
+            val dueDateLabel = when {
+                dueDateIso.isBlank() -> if (language == SmsMessageLanguage.SWAHILI) "tarehe haijawekwa" else "due date not set"
+                !SmsTemplateEngine.isValidDateInput(dueDateIso) -> if (language == SmsMessageLanguage.SWAHILI) "tarehe haijathibitishwa" else "due date unverified"
+                else -> SmsTemplateEngine.formatFullDate(dueDateIso, language)
+            }
+            val overdue = if (!SmsTemplateEngine.isValidDateInput(dueDateIso)) 0L
+                else CreditControlEngine.daysOverdue(dueDateIso, today)?.coerceAtLeast(0L) ?: 0L
+            val createdDate = sale.createdAt?.toDate()?.toInstant()?.atZone(businessZone)?.toLocalDate()
+            val ageDays = createdDate?.let { ChronoUnit.DAYS.between(it, today).coerceAtLeast(0L) }
+            val reference = sale.receiptNumber.ifBlank { reminder?.receiptNumber?.ifBlank { sale.id } ?: sale.id }
+            val amount = MoneyFormatter.formatAmountOnly(balance, currency)
+            val detail = if (language == SmsMessageLanguage.SWAHILI) {
+                val ageText = ageDays?.let { "umri siku $it" } ?: "umri haujathibitishwa"
+                val overdueText = if (SmsTemplateEngine.isValidDateInput(dueDateIso)) "kuchelewa siku $overdue" else "hali ya kuchelewa haijathibitishwa"
+                "$reference: $currency $amount, $ageText, $overdueText, mwisho $dueDateLabel"
+            } else {
+                val ageText = ageDays?.let { "age $it days" } ?: "age unavailable"
+                val overdueText = if (SmsTemplateEngine.isValidDateInput(dueDateIso)) "overdue $overdue days" else "overdue status unverified"
+                "$reference: $currency $amount, $ageText, $overdueText, due $dueDateLabel"
+            }
+            CombinedDebtReminderLine(
+                saleId = sale.id,
+                balanceMinor = balance,
+                daysOverdue = overdue,
+                debtAgeDays = ageDays,
+                detail = detail
+            )
+        }
+        if (lines.isEmpty() || customer == null) return null
+        val firstReminder = reminders.first()
+        val customerName = customer.name.ifBlank { firstReminder.customerName }
+        val resolvedSupportPhone = supportPhone.trim()
+        val totalOutstanding = lines.sumOf { it.balanceMinor }
+        // Never send a partial/incorrect debt total when the customer's aggregate balance
+        // does not reconcile with the open sale ledger loaded by this worker.
+        if (customer.outstandingBalanceMinor < 0L || totalOutstanding != customer.outstandingBalanceMinor) return null
+        if (customer != null && customer.outstandingBalanceMinor.coerceAtLeast(0L) != totalOutstanding) return null
+        val overdueCount = lines.count { it.daysOverdue > 0L }
+        val maxDebtAge = lines.mapNotNull { it.debtAgeDays }.maxOrNull()
+        val maxDaysOverdue = lines.maxOfOrNull { it.daysOverdue } ?: 0L
+        return mapOf(
+            "business_name" to businessName.ifBlank { "Universal POS" },
+            "customer_name" to customerName.ifBlank { if (language == SmsMessageLanguage.SWAHILI) "Mteja" else "Customer" },
+            "currency" to currency,
+            "debt_count" to lines.size.toString(),
+            "total_outstanding_balance" to MoneyFormatter.formatAmountOnly(totalOutstanding, currency),
+            "overdue_debt_count" to overdueCount.toString(),
+            "debt_details" to lines.joinToString("; ") { it.detail },
+            "debt_age_days" to maxDebtAge?.toString().orEmpty(),
+            "days_overdue" to maxDaysOverdue.toString(),
+            "business_support_phone" to resolvedSupportPhone,
+            "support_contact" to resolvedSupportPhone
+        )
+    }
+}
+
 class DebtReminderMonitorWorker(
     appContext: Context,
     params: WorkerParameters
@@ -115,27 +218,20 @@ class DebtReminderMonitorWorker(
         val businessName = inputData.getString(KEY_BUSINESS_NAME).orEmpty().trim()
         val currency = inputData.getString(KEY_CURRENCY).orEmpty().ifBlank { "TZS" }
         val notificationsEnabled = inputData.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+        val smsRemindersEnabled = inputData.getBoolean(KEY_SMS_REMINDERS_ENABLED, true)
         val lockScreenMasked = inputData.getBoolean(KEY_LOCK_SCREEN_MASKED, true)
         val quietStartHour = inputData.getInt(KEY_QUIET_START_HOUR, 21)
         val quietEndHour = inputData.getInt(KEY_QUIET_END_HOUR, 7)
 
-        if (!notificationsEnabled || businessId.isEmpty()) {
+        if (businessId.isEmpty() || (!notificationsEnabled && !smsRemindersEnabled)) {
             return Result.success(workDataOf(KEY_ALERT_COUNT to 0))
-        }
-
-        val currentHour = LocalTime.now().hour
-        if (CustomerDebtEngine.isInsideQuietHours(currentHour, quietStartHour, quietEndHour)) {
-            return Result.success(
-                workDataOf(
-                    KEY_ALERT_COUNT to 0,
-                    KEY_RESULT_MESSAGE to "Skipped inside quiet hours ($quietStartHour:00-$quietEndHour:00)"
-                )
-            )
         }
 
         return try {
             val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull().orEmpty()
             val dbRoom = AppDatabase.getInstance(applicationContext)
+            var business: Business? = null
+            var customers = emptyList<Customer>()
             var sales = emptyList<Sale>()
             var promises = emptyList<PromiseToPay>()
             var reminders = emptyList<DebtReminder>()
@@ -144,6 +240,17 @@ class DebtReminderMonitorWorker(
                 val databaseId = applicationContext.getString(R.string.firestore_database_id)
                 val fs = FirebaseFirestore.getInstance(databaseId)
                 val bizRef = fs.collection("businesses").document(businessId)
+                business = runCatching {
+                    bizRef.get().await().toObject(Business::class.java)
+                }.getOrNull()
+                customers = runCatching {
+                    bizRef.collection("customers")
+                        .whereArrayContains("memberUids", uid)
+                        .get()
+                        .await()
+                        .documents
+                        .mapNotNull { it.toObject(Customer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                }.getOrDefault(emptyList())
 
                 sales = runCatching {
                     bizRef.collection("sales")
@@ -195,41 +302,82 @@ class DebtReminderMonitorWorker(
                 }
             }
 
-            val digest = DebtReminderEvaluator.buildDigest(sales, promises, reminders, currency)
+            val businessZone = runCatching {
+                ZoneId.of(business?.timezone?.ifBlank { "Africa/Dar_es_Salaam" } ?: "Africa/Dar_es_Salaam")
+            }.getOrDefault(ZoneId.of("Africa/Dar_es_Salaam"))
+            val today = LocalDate.now(businessZone)
+            val currentHour = LocalTime.now(businessZone).hour
+            if (CustomerDebtEngine.isInsideQuietHours(currentHour, quietStartHour, quietEndHour)) {
+                return Result.success(
+                    workDataOf(
+                        KEY_ALERT_COUNT to 0,
+                        KEY_RESULT_MESSAGE to "Skipped inside business quiet hours ($quietStartHour:00-$quietEndHour:00)"
+                    )
+                )
+            }
+            val digest = DebtReminderEvaluator.buildDigest(
+                sales = sales,
+                promises = promises,
+                reminders = reminders,
+                currency = currency,
+                today = today
+            )
             if (digest.totalAlerts > 0) {
-                postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
-                val smsRepo = runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
+                if (notificationsEnabled) {
+                    postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
+                }
+                val smsRepo = if (smsRemindersEnabled) {
+                    runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
+                } else null
                 if (smsRepo != null) {
                     val nowMs = System.currentTimeMillis()
                     val dueReminders = reminders.filter {
                         it.customerPhone.isNotBlank() &&
                             ((it.status == "SCHEDULED" && it.scheduledEpochMs <= nowMs) ||
                                 (it.status == "SNOOZED" && it.snoozedUntilEpochMs in 1L..nowMs))
-                    }.take(10)
-                    dueReminders.forEach { reminder ->
-                        runCatching {
-                            smsRepo.dispatchAutomatedEventIfEligible(
-                                businessId = businessId,
-                                branchId = "",
-                                category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
-                                rawPhone = reminder.customerPhone,
-                                customerId = reminder.customerId,
-                                customerName = reminder.customerName,
-                                sourceEntityType = "DEBT_REMINDER",
-                                sourceEntityId = reminder.id.ifBlank { reminder.saleId.ifBlank { reminder.customerId } },
-                                variables = mapOf(
-                                    "business_name" to businessName.ifBlank { "Universal POS" },
-                                    "customer_name" to reminder.customerName.ifBlank { "Customer" },
-                                    "currency" to currency,
-                                    "amount" to MoneyFormatter.formatAmountOnly(reminder.amountDueMinor, currency),
-                                    "due_date" to reminder.dueDateIso.ifBlank { "Today" },
-                                    "reference" to reminder.receiptNumber.ifBlank { reminder.saleId }
-                                ),
-                                isSwahili = false,
-                                respectQuietHours = true
-                            )
-                        }
                     }
+                    val customersById = customers.associateBy { it.id }
+                    dueReminders.groupBy { it.customerId.ifBlank { it.customerPhone } }
+                        .values
+                        .take(10)
+                        .forEach { customerReminders ->
+                            runCatching {
+                                val first = customerReminders.first()
+                                val customer = customersById[first.customerId]
+                                val phone = customer?.phone?.ifBlank { first.customerPhone } ?: first.customerPhone
+                                val supportPhone = business?.phone?.ifBlank { business?.secondaryPhone.orEmpty() }.orEmpty()
+                                val variables = CombinedDebtReminderComposer.buildVariables(
+                                    businessName = business?.name?.ifBlank { businessName } ?: businessName,
+                                    supportPhone = supportPhone,
+                                    customer = customer,
+                                    customerId = first.customerId,
+                                    reminders = customerReminders,
+                                    sales = sales,
+                                    currency = currency,
+                                    today = today,
+                                    businessZone = businessZone
+                                ) ?: return@runCatching
+                                val saleIds = sales.filter {
+                                    it.customerId == first.customerId && CustomerDebtEngine.saleUnpaidMinor(it) > 0L
+                                }.map { it.id }.filter { it.isNotBlank() }.distinct().sorted()
+                                val fingerprint = UUID.nameUUIDFromBytes(saleIds.joinToString("|").toByteArray()).toString()
+                                smsRepo.dispatchAutomatedEventIfEligible(
+                                    businessId = businessId,
+                                    branchId = sales.firstOrNull { it.id in saleIds }?.branchId.orEmpty(),
+                                    category = space.altavox.domain.sms.SmsCategory.DEBT_REMINDER,
+                                    rawPhone = phone,
+                                    customerId = first.customerId,
+                                    customerName = customer?.name?.ifBlank { first.customerName } ?: first.customerName,
+                                    sourceEntityType = "COMBINED_DEBT_REMINDER",
+                                    sourceEntityId = "combined_${first.customerId}_$fingerprint",
+                                    variables = variables,
+                                    isSwahili = true,
+                                    customerLanguage = customer?.preferredMessageLanguage,
+                                    businessSupportPhone = supportPhone,
+                                    respectQuietHours = true
+                                )
+                            }
+                        }
                 }
             }
             Result.success(
@@ -324,6 +472,7 @@ class DebtReminderMonitorWorker(
         const val KEY_BUSINESS_NAME = "business_name"
         const val KEY_CURRENCY = "currency"
         const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+        const val KEY_SMS_REMINDERS_ENABLED = "sms_reminders_enabled"
         const val KEY_LOCK_SCREEN_MASKED = "lock_screen_masked"
         const val KEY_QUIET_START_HOUR = "quiet_start_hour"
         const val KEY_QUIET_END_HOUR = "quiet_end_hour"
@@ -367,10 +516,11 @@ class DebtReminderScheduler @Inject constructor(
         lockScreenMasked: Boolean,
         quietStartHour: Int,
         quietEndHour: Int,
-        intervalHours: Long = 6L
+        intervalHours: Long = 6L,
+        smsRemindersEnabled: Boolean = true
     ) {
         if (businessId.isBlank()) return
-        if (!notificationsEnabled) {
+        if (!notificationsEnabled && !smsRemindersEnabled) {
             cancel(businessId)
             return
         }
@@ -384,7 +534,8 @@ class DebtReminderScheduler @Inject constructor(
                     DebtReminderMonitorWorker.KEY_BUSINESS_ID to businessId,
                     DebtReminderMonitorWorker.KEY_BUSINESS_NAME to businessName,
                     DebtReminderMonitorWorker.KEY_CURRENCY to currency,
-                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to true,
+                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to notificationsEnabled,
+                    DebtReminderMonitorWorker.KEY_SMS_REMINDERS_ENABLED to smsRemindersEnabled,
                     DebtReminderMonitorWorker.KEY_LOCK_SCREEN_MASKED to lockScreenMasked,
                     DebtReminderMonitorWorker.KEY_QUIET_START_HOUR to quietStartHour,
                     DebtReminderMonitorWorker.KEY_QUIET_END_HOUR to quietEndHour
@@ -406,16 +557,19 @@ class DebtReminderScheduler @Inject constructor(
         currency: String,
         lockScreenMasked: Boolean = true,
         quietStartHour: Int = 21,
-        quietEndHour: Int = 7
+        quietEndHour: Int = 7,
+        notificationsEnabled: Boolean = true,
+        smsRemindersEnabled: Boolean = true
     ) {
-        if (businessId.isBlank()) return
+        if (businessId.isBlank() || (!notificationsEnabled && !smsRemindersEnabled)) return
         val request = OneTimeWorkRequestBuilder<DebtReminderMonitorWorker>()
             .setInputData(
                 workDataOf(
                     DebtReminderMonitorWorker.KEY_BUSINESS_ID to businessId,
                     DebtReminderMonitorWorker.KEY_BUSINESS_NAME to businessName,
                     DebtReminderMonitorWorker.KEY_CURRENCY to currency,
-                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to true,
+                    DebtReminderMonitorWorker.KEY_NOTIFICATIONS_ENABLED to notificationsEnabled,
+                    DebtReminderMonitorWorker.KEY_SMS_REMINDERS_ENABLED to smsRemindersEnabled,
                     DebtReminderMonitorWorker.KEY_LOCK_SCREEN_MASKED to lockScreenMasked,
                     DebtReminderMonitorWorker.KEY_QUIET_START_HOUR to quietStartHour,
                     DebtReminderMonitorWorker.KEY_QUIET_END_HOUR to quietEndHour

@@ -260,12 +260,13 @@ fun SmsCenterScreen(
                 )
                 1 -> SmsSingleComposePanel(
                     businessName = biz.name,
+                    businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                     currency = biz.currency,
                     customers = posState.customers,
                     isSwahili = isSwahili,
                     canSendSms = canSendSms,
                     state = smsState,
-                    onSendSingle = { phone, msg, cat, senderId, tplCode, custId, custName ->
+                    onSendSingle = { phone, msg, cat, senderId, tplCode, custId, custName, messageLanguage ->
                         viewModel.sendSingleSms(
                             businessId = businessId,
                             branchId = branch?.id.orEmpty(),
@@ -276,31 +277,41 @@ fun SmsCenterScreen(
                             templateCode = tplCode,
                             customerId = custId,
                             customerName = custName,
+                            messageLanguage = messageLanguage,
+                            businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty()
                         )
-                    }
+                    },
+                    sales = posState.sales,
+                    businessTimezone = biz.timezone
                 )
                 2 -> SmsBulkComposePanel(
                     businessName = biz.name,
+                    businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                     currency = biz.currency,
                     customers = posState.customers,
                     isSwahili = isSwahili,
                     canSendBulk = canSendBulk,
                     state = smsState,
-                    onSendBulk = { senderId, templateBody, targets ->
+                    onSendBulk = { senderId, templateBodySw, templateBodyEn, messageLanguageMode, targets ->
                         viewModel.sendBulkCampaign(
                             businessId = businessId,
                             branchId = branch?.id.orEmpty(),
                             senderId = senderId,
-                            templateBody = templateBody,
+                            templateBody = templateBodySw,
+                            templateBodyEn = templateBodyEn,
+                            messageLanguageMode = messageLanguageMode,
                             targets = targets,
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty(),
                             businessName = biz.name,
-                            currency = biz.currency
+                            currency = biz.currency,
+                            businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone }
                         )
-                    }
+                    },
+                    sales = posState.sales,
+                    businessTimezone = biz.timezone
                 )
                 3 -> SmsHistoryPanel(
                     businessId = businessId,
@@ -355,6 +366,8 @@ fun SmsCenterScreen(
                             message = msg,
                             category = SmsCategory.CUSTOM,
                             senderId = senderId,
+                            messageLanguage = "sw",
+                            businessSupportPhone = biz.phone.ifBlank { biz.secondaryPhone },
                             queuedByUid = posState.userProfile?.userId.orEmpty(),
                             queuedByName = posState.userProfile?.displayName.orEmpty()
                         )

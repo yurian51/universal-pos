@@ -166,7 +166,24 @@ const TEMPLATE_VAR_ALIASES: Record<string, readonly string[]> = {
   cashier_name: ['cashierName'],
   transaction_date: ['transactionDate', 'date'],
   transaction_time: ['transactionTime', 'time'],
-  support_contact: ['supportContact', 'business_phone'],
+  support_contact: ['supportContact', 'business_phone', 'business_support_phone'],
+  business_support_phone: ['support_contact', 'supportContact', 'business_phone'],
+  paid_amount: ['paidAmount', 'amount'],
+  paidAmount: ['paid_amount', 'amount'],
+  remaining_balance: ['remainingBalance'],
+  remainingBalance: ['remaining_balance'],
+  debt_age_days: ['debtAgeDays'],
+  debtAgeDays: ['debt_age_days'],
+  days_overdue: ['daysOverdue'],
+  daysOverdue: ['days_overdue'],
+  total_outstanding_balance: ['totalOutstandingBalance'],
+  totalOutstandingBalance: ['total_outstanding_balance'],
+  debt_count: ['debtCount'],
+  debtCount: ['debt_count'],
+  overdue_debt_count: ['overdueDebtCount'],
+  overdueDebtCount: ['overdue_debt_count'],
+  debt_details: ['debtDetails'],
+  debtDetails: ['debt_details'],
 };
 
 export function renderSmsTemplate(template: string, vars: Record<string, string | number | undefined | null>): string {
@@ -200,6 +217,21 @@ export function renderSmsTemplate(template: string, vars: Record<string, string 
     }
     return resolved;
   });
+}
+
+export function containsTanzaniaSupportContact(message: string): boolean {
+  const digits = message.replace(/\D/g, '');
+  return /(?:255|0)[17]\d{8}/.test(digits);
+}
+
+export function extractUnresolvedSmsTemplateVariables(renderedMessage: string): string[] {
+  return Array.from(
+    new Set(
+      Array.from(
+        renderedMessage.matchAll(/\{\{?([A-Za-z0-9_]+)(?:\|[^}]*)?\}?\}/g),
+      ).map((match) => match[1]),
+    ),
+  );
 }
 
 export function validateTemplateVariables(template: string): {

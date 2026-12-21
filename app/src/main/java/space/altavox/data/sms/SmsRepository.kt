@@ -27,6 +27,9 @@ import space.altavox.domain.sms.SmsDeliveryStatus
 import space.altavox.domain.sms.SmsPartsCalculator
 import space.altavox.domain.sms.SmsSenderIdInfo
 import space.altavox.domain.sms.SmsTemplateEngine
+import space.altavox.domain.sms.SmsRetryPolicy
+import space.altavox.domain.sms.SmsMessageLanguageResolver
+import space.altavox.domain.sms.SmsMessageLanguage
 
 data class SmsDispatchOutcome(
     val record: SmsRecordEntity,
@@ -39,7 +42,8 @@ data class BulkSmsTarget(
     val customerId: String = "",
     val customerName: String = "",
     val rawPhone: String,
-    val variables: Map<String, String> = emptyMap()
+    val variables: Map<String, String> = emptyMap(),
+    val preferredMessageLanguage: String = "sw"
 )
 
 data class BulkSmsDispatchOutcome(
@@ -418,13 +422,23 @@ class SmsRepository @Inject constructor(
         reference: String = "",
         queuedByUid: String = "",
         queuedByName: String = "",
-        messageType: String = if (category == SmsCategory.BULK_CAMPAIGN) "promotional" else "transactional"
+        messageType: String = if (category == SmsCategory.BULK_CAMPAIGN) "promotional" else "transactional",
+        businessSupportPhone: String = "",
+        messageLanguage: String = "sw"
     ): Result<SmsDispatchOutcome> {
         val normalizedPhone = SmsPartsCalculator.normalizeTanzaniaPhone(rawPhone)
             ?: return Result.failure(
                 IllegalArgumentException("Invalid Tanzania phone format. Use 07XXXXXXXX or 255XXXXXXXXX.")
             )
-        val trimmedMessage = message.trim()
+        val resolvedLanguage = SmsMessageLanguageResolver.resolve(manualOverride = messageLanguage)
+        val trimmedMessage = SmsMessageFooter.appendIfRequired(
+            message = message,
+            category = category,
+            businessSupportPhone = businessSupportPhone,
+            language = resolvedLanguage
+        ) ?: return Result.failure(
+            IllegalStateException("A valid business support number is required for this customer-facing message.")
+        )
         val parts = SmsPartsCalculator.calculate(trimmedMessage)
         if (!parts.isValid) {
             return Result.failure(IllegalArgumentException(parts.rejectionReason))
@@ -589,7 +603,7 @@ class SmsRepository @Inject constructor(
                 }
                 val nextStatus = when {
                     res.isOffline -> SmsDeliveryStatus.LOCALLY_QUEUED.code
-                    res.isRetryable && nextRetries < record.maxRetries -> SmsDeliveryStatus.AWAITING_RETRY.code
+                    res.isRetryable && SmsRetryPolicy.canRetryAfterFailedAttempt(nextRetries, record.maxRetries) -> SmsDeliveryStatus.AWAITING_RETRY.code
                     else -> SmsDeliveryStatus.FAILED.code
                 }
                 val updated = record.copy(
@@ -673,11 +687,14 @@ class SmsRepository @Inject constructor(
         branchId: String,
         senderId: String,
         templateBody: String,
+        templateBodyEn: String = templateBody,
+        messageLanguageMode: String = "AUTO",
         targets: List<BulkSmsTarget>,
         queuedByUid: String,
         queuedByName: String,
         businessName: String,
-        currency: String
+        currency: String,
+        businessSupportPhone: String = ""
     ): Result<BulkSmsDispatchOutcome> {
         if (targets.isEmpty()) {
             return Result.failure(IllegalArgumentException("Select at least one customer recipient."))
@@ -704,7 +721,35 @@ class SmsRepository @Inject constructor(
                 putIfAbsent("business_name", businessName)
                 putIfAbsent("currency", currency)
             }
-            val rendered = SmsTemplateEngine.render(templateBody, vars).trim()
+            val language = SmsMessageLanguageResolver.resolve(
+                manualOverride = messageLanguageMode.takeIf { it != "AUTO" },
+                customerPreference = target.preferredMessageLanguage
+            )
+            val selectedBody = if (language == SmsMessageLanguage.SWAHILI) templateBody else templateBodyEn
+            val localizedVars = vars.toMutableMap().apply {
+                val localizedDebtDetails = if (language == SmsMessageLanguage.SWAHILI) {
+                    this["debt_details_sw"]
+                } else {
+                    this["debt_details_en"]
+                }
+                if (!localizedDebtDetails.isNullOrBlank()) this["debt_details"] = localizedDebtDetails
+                this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+            }
+            val renderedTemplate = SmsTemplateEngine.render(selectedBody, localizedVars).trim()
+            val rendered = SmsMessageFooter.appendIfRequired(
+                message = renderedTemplate,
+                category = SmsCategory.BULK_CAMPAIGN,
+                businessSupportPhone = businessSupportPhone,
+                language = language
+            )
+            if (rendered == null) {
+                rejected.add("${target.customerName.ifBlank { normalized }} (missing business support number)")
+                continue
+            }
+            if (SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).isNotEmpty()) {
+                rejected.add("${target.customerName.ifBlank { normalized }} (missing template data)")
+                continue
+            }
             val parts = SmsPartsCalculator.calculate(rendered)
             if (!parts.isValid) {
                 rejected.add("${target.customerName.ifBlank { normalized }} (${parts.rejectionReason})")
@@ -1025,6 +1070,7 @@ class SmsRepository @Inject constructor(
         return refreshed
     }
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun dispatchAutomatedEventIfEligible(
         businessId: String,
         branchId: String,
@@ -1036,6 +1082,9 @@ class SmsRepository @Inject constructor(
         sourceEntityId: String,
         variables: Map<String, String>,
         isSwahili: Boolean,
+        customerLanguage: String? = null,
+        messageLanguageOverride: String? = null,
+        businessSupportPhone: String? = null,
         respectQuietHours: Boolean = true
     ): SmsDispatchOutcome? {
         if (businessId.isBlank() || rawPhone.isBlank()) return null
@@ -1072,10 +1121,31 @@ class SmsRepository @Inject constructor(
             }
         }
 
-        val tpl = smsDao.getTemplateByCode(businessId, category.code) ?: return null
+        val preferredTemplateCode = if (
+            category == SmsCategory.DEBT_REMINDER && variables.containsKey("total_outstanding_balance")
+        ) "DEBT_SUMMARY" else category.code
+        val tpl = smsDao.getTemplateByCode(businessId, preferredTemplateCode)
+            ?: smsDao.getTemplateByCode(businessId, category.code)
+            ?: return null
         if (!tpl.isActive) return null
-        val bodyTemplate = if (isSwahili && tpl.bodySw.isNotBlank()) tpl.bodySw else tpl.bodyEn
-        val rendered = SmsTemplateEngine.render(bodyTemplate, variables).trim()
+        val language = SmsMessageLanguageResolver.resolve(
+            manualOverride = messageLanguageOverride,
+            customerPreference = customerLanguage,
+            defaultLanguage = "sw"
+        )
+        val bodyTemplate = if (language == SmsMessageLanguage.SWAHILI && tpl.bodySw.isNotBlank()) tpl.bodySw else tpl.bodyEn
+        val localizedVariables = variables.toMutableMap().apply {
+            this["due_date"] = this["due_date"]?.let { SmsTemplateEngine.formatFullDate(it, language) }.orEmpty()
+            val supportPhone = businessSupportPhone?.trim().orEmpty()
+                .ifBlank { this["business_support_phone"].orEmpty() }
+                .ifBlank { this["support_contact"].orEmpty() }
+            if (supportPhone.isNotBlank()) {
+                this["business_support_phone"] = supportPhone
+                this["support_contact"] = supportPhone
+            }
+        }
+        val rendered = SmsTemplateEngine.render(bodyTemplate, localizedVariables).trim()
+        if (SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).isNotEmpty()) return null
         val ref = "auto_${category.code}_${businessId}_${sourceEntityId.ifBlank { UUID.randomUUID().toString() }}"
 
         return enqueueAndAttemptSend(
@@ -1092,7 +1162,9 @@ class SmsRepository @Inject constructor(
             sourceEntityId = sourceEntityId,
             reference = ref,
             queuedByUid = "SYSTEM_AUTOMATION",
-            queuedByName = "Universal POS Automation"
+            queuedByName = "Universal POS Automation",
+            businessSupportPhone = businessSupportPhone.orEmpty(),
+            messageLanguage = language.code
         ).getOrNull()
     }
 
