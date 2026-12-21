@@ -756,7 +756,7 @@ fun SmsTemplatesAndAutomationPanel(
         var categoryInput by remember(existing?.id) { mutableStateOf(existing?.category ?: SmsCategory.CUSTOM.code) }
         var bodyEnInput by remember(existing?.id) { mutableStateOf(existing?.bodyEn.orEmpty()) }
         var bodySwInput by remember(existing?.id) { mutableStateOf(existing?.bodySw.orEmpty()) }
-        var insertTargetSw by remember(existing?.id) { mutableStateOf(isSwahili) }
+        var insertTargetSw by remember(existing?.id) { mutableStateOf(true) }
 
         val previewBodyRaw = if (insertTargetSw) bodySwInput.ifBlank { bodyEnInput } else bodyEnInput
         val previewRendered = remember(previewBodyRaw, insertTargetSw) {
