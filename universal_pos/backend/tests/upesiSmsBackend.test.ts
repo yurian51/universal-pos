@@ -38,7 +38,8 @@ describe('SMS template completeness', () => {
   test('detects unresolved placeholders but ignores resolved fallback values', () => {
     assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello Asha, due {{due_date}}.'), ['due_date']);
     assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello Customer, due date not provided.'), []);
-    assert.deepEqual(extractUnresolvedSmsTemplateVariables('Hello {{customer_name|Customer}}.'), []);
+    const fallbackRendered = renderSmsTemplate('Hello {{customer_name|Customer}}.', {});
+    assert.deepEqual(extractUnresolvedSmsTemplateVariables(fallbackRendered), []);
   });
 });
 
