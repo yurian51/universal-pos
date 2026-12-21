@@ -19,6 +19,7 @@ import {
 } from './sms.types';
 import { analyzeMessageIntelligence } from './sms.intelligence';
 import {
+  extractUnresolvedSmsTemplateVariables,
   calculateSmsParts,
   normalizeTanzaniaPhone,
   renderSmsTemplate,
@@ -371,6 +372,14 @@ export class SmsService {
     }
 
     const renderedBody = params.vars ? renderSmsTemplate(params.message, params.vars) : params.message;
+    const unresolvedVariables = extractUnresolvedSmsTemplateVariables(renderedBody);
+    if (unresolvedVariables.length > 0) {
+      throw new UpesiApiError({
+        httpStatus: 422,
+        providerCode: 'missing_template_variables',
+        message: `Message contains unresolved template variables: ${unresolvedVariables.join(', ')}.`,
+      });
+    }
     const metrics = calculateSmsParts(renderedBody);
     if (metrics.charCount === 0) {
       throw new UpesiApiError({
