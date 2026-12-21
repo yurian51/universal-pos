@@ -216,7 +216,7 @@ class DebtReminderMonitorWorker(
         val quietStartHour = inputData.getInt(KEY_QUIET_START_HOUR, 21)
         val quietEndHour = inputData.getInt(KEY_QUIET_END_HOUR, 7)
 
-        if (!notificationsEnabled || businessId.isEmpty()) {
+        if (businessId.isEmpty()) {
             return Result.success(workDataOf(KEY_ALERT_COUNT to 0))
         }
 
@@ -317,7 +317,9 @@ class DebtReminderMonitorWorker(
                 today = today
             )
             if (digest.totalAlerts > 0) {
-                postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
+                if (notificationsEnabled) {
+                    postDebtReminderNotification(businessId, businessName, currency, digest, lockScreenMasked)
+                }
                 val smsRepo = runCatching { space.altavox.data.sms.SmsRepository.createStandalone(applicationContext) }.getOrNull()
                 if (smsRepo != null) {
                     val nowMs = System.currentTimeMillis()
