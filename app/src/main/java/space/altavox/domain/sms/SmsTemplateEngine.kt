@@ -332,17 +332,21 @@ object SmsTemplateEngine {
     }
 
     /**
-     * Formats an actual due date as a complete localized date. Invalid or missing
-     * values are returned unchanged so callers can reject unresolved/invalid data;
-     * this function never invents a replacement date.
+     * Formats a valid due date as a complete localized date. Invalid or missing
+     * values return an empty string so a caller can block the send; no date is invented.
      */
-    fun formatFullDate(rawDate: String?, language: SmsMessageLanguage): String {
+    fun isValidDateInput(rawDate: String?): Boolean = parseDate(rawDate) != null
+
+    private fun parseDate(rawDate: String?): LocalDate? {
         val value = rawDate?.trim().orEmpty()
-        if (value.isEmpty()) return ""
-        val date = runCatching { LocalDate.parse(value.take(10)) }.getOrNull()
+        if (value.isEmpty()) return null
+        return runCatching { LocalDate.parse(value.take(10)) }.getOrNull()
             ?: runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern("d/M/uuuu")) }.getOrNull()
             ?: runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern("d-M-uuuu")) }.getOrNull()
-            ?: return value
+    }
+
+    fun formatFullDate(rawDate: String?, language: SmsMessageLanguage): String {
+        val date = parseDate(rawDate) ?: return ""
         val monthsSw = listOf(
             "Januari", "Februari", "Machi", "Aprili", "Mei", "Juni",
             "Julai", "Agosti", "Septemba", "Oktoba", "Novemba", "Desemba"
