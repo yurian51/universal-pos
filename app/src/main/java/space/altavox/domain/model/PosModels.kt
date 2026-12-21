@@ -19,7 +19,8 @@ data class UserProfile(
     val language: String = "en",
     val photoPath: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val preferredMessageLanguage: String = "sw" // sw or en; independent of application language
 )
 
 @Keep
@@ -438,7 +439,6 @@ data class Customer(
     val visitCountInitialized: Boolean = false,
     val source: String = "CRM",
     val marketingConsent: Boolean = false,
-    val preferredMessageLanguage: String = "sw", // sw or en; independent of application language
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
