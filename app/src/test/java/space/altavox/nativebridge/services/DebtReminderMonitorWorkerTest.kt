@@ -118,6 +118,31 @@ class DebtReminderMonitorWorkerTest {
     }
 
     @Test
+    fun unverifiedCustomerBalanceDoesNotResolveRemainingBalancePlaceholder() {
+        val customer = Customer(
+            id = "customer-1",
+            name = "Asha",
+            outstandingBalanceMinor = 999_000L,
+            preferredMessageLanguage = "sw"
+        )
+        val variables = CustomerDebtEngine.buildSmsMessageVariables(
+            customer = customer,
+            sales = listOf(sale("sale-1", "INV-001", "2026-12-25", 100_000L, 0L, LocalDate.of(2026, 11, 1))),
+            businessName = "Sammena Stationery",
+            currency = "TZS",
+            supportPhone = "255712345678",
+            today = today,
+            zoneId = zone
+        )
+        val rendered = space.altavox.domain.sms.SmsTemplateEngine.render(
+            "Salio: {remaining_balance}",
+            variables
+        )
+        assertTrue(rendered.contains("{remaining_balance}"))
+        assertTrue(space.altavox.domain.sms.SmsTemplateEngine.extractUnresolvedPlaceholders(rendered).contains("remaining_balance"))
+    }
+
+    @Test
     fun missingDueDateIsNotMisclassifiedAsDueToday() {
         val undatedSale = sale(
             id = "sale-undated",
