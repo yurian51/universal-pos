@@ -100,6 +100,20 @@ object ServiceQueueEngine {
         return ticket.copy(status = target)
     }
 
+    /** Returns a 1-based position among waiting tickets for the same tenant, branch and service. */
+    fun positionInQueue(ticket: ServiceQueueTicket, tickets: List<ServiceQueueTicket>): Int? {
+        if (ticket.status != ServiceQueueStatus.WAITING) return null
+        val ordered = tickets.asSequence()
+            .filter {
+                it.tenantId == ticket.tenantId && it.branchId == ticket.branchId &&
+                    it.serviceId == ticket.serviceId && it.status == ServiceQueueStatus.WAITING
+            }
+            .sortedWith(compareBy<ServiceQueueTicket> { it.queueNumber }.thenBy { it.createdEpochMs })
+            .toList()
+        val index = ordered.indexOfFirst { it.id == ticket.id }
+        return if (index < 0) null else index + 1
+    }
+
     fun nextWaiting(tickets: List<ServiceQueueTicket>, tenantId: String, branchId: String): ServiceQueueTicket? =
         tickets.asSequence()
             .filter { it.tenantId == tenantId && it.branchId == branchId && it.status == ServiceQueueStatus.WAITING }
