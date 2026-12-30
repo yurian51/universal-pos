@@ -33,6 +33,12 @@ class ServiceSubscriptionEngineTest {
         }
     }
 
+    @Test fun rejectsNegativeEvaluationTime() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ServiceSubscriptionEngine.evaluateDue(subscription(), -1, "2026-12")
+        }
+    }
+
     @Test fun rejectsOneTimeBillingCycle() {
         assertThrows(IllegalArgumentException::class.java) {
             ServiceSubscription("SUB-2", "T", "C", "S", "B", ServiceBillingCycle.ONE_TIME, 100,
