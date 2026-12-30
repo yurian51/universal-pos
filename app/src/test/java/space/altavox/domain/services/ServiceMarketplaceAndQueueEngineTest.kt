@@ -33,6 +33,16 @@ class ServiceMarketplaceAndQueueEngineTest {
         }
     }
 
+    @Test fun tenantCustomerListingCannotBeBookedOutsideItsTenantScope() {
+        val listing = MarketplaceServiceListing("T1", "B1", "S1",
+            ServiceMarketplaceCategory.STATIONERY_OFFICE, "Printing", "Customer printing",
+            ServiceMarketplaceVisibility.TENANT_CUSTOMERS, true)
+        ServiceMarketplaceEngine.validateBookingRequest(listing, "S1", "T1")
+        assertThrows(IllegalArgumentException::class.java) {
+            ServiceMarketplaceEngine.validateBookingRequest(listing, "S1", "T2")
+        }
+    }
+
     @Test fun queueCallsOldestWaitingTicketForSameBranch() {
         val first = ServiceQueueTicket("Q1", "T1", "B1", "S1", "C1", 1, createdEpochMs = 100)
         val second = first.copy(id = "Q2", customerId = "C2", queueNumber = 2, createdEpochMs = 200)
