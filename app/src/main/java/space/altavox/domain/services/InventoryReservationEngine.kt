@@ -51,12 +51,13 @@ object InventoryReservationEngine {
         return nextPosition to reservation.copy(fulfilledQuantity = fulfilled, status = nextStatus)
     }
 
-    fun release(position: InventoryPosition, reservation: InventoryReservation): InventoryPosition {
+    fun release(position: InventoryPosition, reservation: InventoryReservation): Pair<InventoryPosition, InventoryReservation> {
         validate(reservation)
         require(reservation.status == ReservationStatus.ACTIVE || reservation.status == ReservationStatus.PARTIALLY_FULFILLED)
         val outstanding = reservation.quantity - reservation.fulfilledQuantity
         require(position.reservedQuantity >= outstanding)
-        return position.copy(reservedQuantity = position.reservedQuantity - outstanding)
+        return position.copy(reservedQuantity = position.reservedQuantity - outstanding) to
+            reservation.copy(status = ReservationStatus.RELEASED)
     }
 
     private fun validate(r: InventoryReservation) {
