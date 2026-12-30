@@ -60,11 +60,20 @@ object ServiceMarketplaceEngine {
         }
     }
 
-    fun validateBookingRequest(listing: MarketplaceServiceListing, requestedServiceId: String) {
+    fun validateBookingRequest(
+        listing: MarketplaceServiceListing,
+        requestedServiceId: String,
+        requestingTenantId: String? = null
+    ) {
         require(listing.active && listing.acceptingBookings) { "Service is not accepting bookings." }
         require(listing.serviceId == requestedServiceId) { "Requested service does not match listing." }
         require(listing.visibility != ServiceMarketplaceVisibility.PRIVATE) {
             "Private services cannot be booked from the marketplace."
+        }
+        if (listing.visibility == ServiceMarketplaceVisibility.TENANT_CUSTOMERS) {
+            require(requestingTenantId == listing.tenantId) {
+                "Service is only available within its tenant."
+            }
         }
     }
 }
