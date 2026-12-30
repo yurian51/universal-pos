@@ -39,6 +39,7 @@ object ServiceSubscriptionEngine {
         nowEpochMs: Long,
         periodKey: String
     ): SubscriptionBillingDecision {
+        require(nowEpochMs >= 0L) { "Evaluation time cannot be negative." }
         require(periodKey.isNotBlank())
         val eligible = subscription.status == ServiceSubscriptionStatus.ACTIVE ||
             subscription.status == ServiceSubscriptionStatus.PAST_DUE
