@@ -42,6 +42,15 @@ class ServiceMarketplaceAndQueueEngineTest {
         assertEquals("Q2", ServiceQueueEngine.transition(first, ServiceQueueStatus.CALLED).copy(id = "Q2").id)
     }
 
+    @Test fun queuePositionIsScopedToTenantBranchAndService() {
+        val first = ServiceQueueTicket("Q1", "T1", "B1", "S1", "C1", 1, createdEpochMs = 100)
+        val second = first.copy(id = "Q2", customerId = "C2", queueNumber = 3, createdEpochMs = 300)
+        val otherService = first.copy(id = "Q3", serviceId = "S2", queueNumber = 2)
+        val called = first.copy(id = "Q4", queueNumber = 4, status = ServiceQueueStatus.CALLED)
+        assertEquals(2, ServiceQueueEngine.positionInQueue(second, listOf(second, otherService, first, called)))
+        assertNull(ServiceQueueEngine.positionInQueue(called, listOf(second, otherService, first, called)))
+    }
+
     @Test fun terminalQueueTicketCannotBeReopened() {
         val ticket = ServiceQueueTicket("Q4", "T1", "B1", "S1", "C1", 4, createdEpochMs = 100)
         val completed = ServiceQueueEngine.transition(
